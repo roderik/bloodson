@@ -195,21 +195,50 @@ pub fn connecting(host: str) -> bool needs { http.Client } fails { Error } {
     state == "TRANSITIONING" || state == "PLAYING"
 }
 
-/// The parts of `Now` that tell whether anything changed, in two or three short questions instead of six.
+/// The parts of `Now` that tell whether anything changed, in three short questions instead of six.
 @derive(Eq, Show)
-pub struct Pulse { pub state: str = "", pub track: str = "", pub volume: u64 = 0 }
+pub struct Pulse { pub state: str = "", pub track: str = "", pub volume: u64 = 0, pub elapsed: u64 = 0, pub seconds: u64 = 0 }
 
 pub fn pulse(host: str) -> Pulse needs { http.Client } fails { Error } {
-    let transport = call(host, .Transport, "GetTransportInfo", [instance()])?
+    pulse_step(host, Pulse {}, 0, true)?
+}
+
+/// Polls playback state in 1–3 SOAP calls: skips `GetTransportInfo` when a timed track's `RelTime`
+/// is advancing smoothly on the same track, and skips `GetGroupVolume` when `check_volume` is false.
+pub fn pulse_step(host: str, prev: Pulse, dt_s: u64, check_volume: bool) -> Pulse needs { http.Client } fails { Error } {
     let position = call(host, .Transport, "GetPositionInfo", [instance()])?
     let place = bloodson.soap.field(position, "Track") ?? ""
     let uri = bloodson.soap.field(position, "TrackURI") ?? ""
     // A radio stream changes only its title.
     let words = bloodson.soap.field(position, "TrackMetaData") ?? ""
-    Pulse {
-        state: bloodson.soap.field(transport, "CurrentTransportState") ?? "", track: "$place $uri $words"
-        volume: number(call(host, .GroupVolume, "GetGroupVolume", [instance()])?, "CurrentVolume")
+    let track = "$place $uri $words"
+    let elapsed = bloodson.model.parse_time(bloodson.soap.field(position, "RelTime") ?? "")
+    let seconds = bloodson.model.parse_time(bloodson.soap.field(position, "TrackDuration") ?? "")
+    let steady = prev.state == "PLAYING" && seconds > 0 && track == prev.track && dt_s > 0 && elapsed > prev.elapsed && {
+        let expected = prev.elapsed + dt_s
+        let drift = if elapsed >= expected { elapsed - expected } else { expected - elapsed }
+        drift <= 2
     }
+    let state = if steady {
+        "PLAYING"
+    } else {
+        bloodson.soap.field(call(host, .Transport, "GetTransportInfo", [instance()])?, "CurrentTransportState") ?? ""
+    }
+    let volume = if check_volume {
+        number(call(host, .GroupVolume, "GetGroupVolume", [instance()])?, "CurrentVolume")
+    } else {
+        prev.volume
+    }
+    Pulse { state, track, volume, elapsed, seconds }
+}
+
+/// Queue update counter without fetching or parsing track items.
+pub fn queue_version(host: str) -> u64 needs { http.Client } fails { Error } {
+    let doc = call(host, .Content, "Browse", [
+        bloodson.soap.arg("ObjectID", "Q:0"), bloodson.soap.arg("BrowseFlag", "BrowseMetadata"), bloodson.soap.arg("Filter", ""),
+        bloodson.soap.arg("StartingIndex", "0"), bloodson.soap.arg("RequestedCount", "1"), bloodson.soap.arg("SortCriteria", ""),
+    ])?
+    number(doc, "UpdateID")
 }
 
 /// One page of a list, and how long the whole list is. `version` changes with every edit.
