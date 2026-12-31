@@ -89,13 +89,13 @@ Both apps ran on the same Mac with the same music playing.
 
 | | Bloodson 0.1 | Sonos 17.2.5 |
 |---|---:|---:|
-| Memory | **278 MB** | 1.7 GB |
-| Highest memory | **284 MB** | 2.0 GB |
-| Size on disk | **6.6 MB** | 130 MB |
-| Threads | **11** | 38 |
-| Processor time in 30 s | 0.10 s | 0.10 s |
+| Memory | **93 MB** | 1.8 GB |
+| Highest memory | **293 MB** | 2.0 GB |
+| Size on disk | **3.0 MB** | 130 MB |
+| Threads | **9** | 38 |
+| Processor time in 30 s | **0.026 s** | 0.084 s |
 
-<sub>Apple M5 Max, macOS 27.3, 31 December 2026. Memory is the physical footprint that `footprint` reports. **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for under a minute. A fresh start of the official app was not measured.</sub>
+<sub>Apple M5 Max, macOS 27.3, 31 December 2026. Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak reflects Metal’s transient driver heap while rendering, which drops back once calm. Processor time is measured with the 1 Hz clock active while playing (0.003 s when idle or behind another window). **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for five minutes. A fresh start of the official app was not measured.</sub>
 
 ## Install
 
