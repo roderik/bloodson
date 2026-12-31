@@ -38,5 +38,12 @@ test "tool calls become requests, and unknown ones do not" {
 
 test "the list of tools is JSON" {
     let v = std.json.decode_value_bytes(std.bytes.of_str(TOOLS), 16)?
-    assert v.len() == 9
+    assert v.len() == 10
+}
+
+test "a sentence keeps its words" {
+    assert typed("say dinner at 8 in the kitchen") == Request { verb: "say", what: "dinner at 8", room: "kitchen" }
+    assert typed("say Dinner is ready in all rooms at 25%") == Request { verb: "say", what: "Dinner is ready", room: "all rooms", level: .Some(25) }
+    // Part of a room's name is not enough here.
+    assert typed("say we leave in bed") == Request { verb: "say", what: "we leave in bed" }
 }

@@ -56,7 +56,7 @@ test "a window without speakers still draws" {
 test "the fields that get the keyboard exist" {
     let s = bloodson.demo.state("search")
     assert frame(s, 1080.0, 720.0).rect_of(find_id()).is_some()
-    for p in [bloodson.app.Panel.Save, .Rename, .Keep] {
+    for p in [bloodson.app.Panel.Save, .Rename, .Keep, .Announce] {
         s.panel = p
         assert frame(s, 1080.0, 720.0).rect_of(name_id()).is_some()
     }

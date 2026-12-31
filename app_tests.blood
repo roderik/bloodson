@@ -516,3 +516,21 @@ test "one room is muted and the others play on" {
     update(mut s, .MuteRoom(1))
     assert s.outbox[1] is .MuteRoom { on: false, .. }
 }
+
+test "an announcement goes to the chosen rooms at its own volume" {
+    let s = bloodson.demo.state("rooms")
+    update(mut s, .Announce)
+    assert s.panel == .Announce && s.say_level >= 15 && s.say_level <= 40
+    update(mut s, .Say)
+    assert s.says.is_empty() && s.panel == .Announce
+    s.name.set(" Dinner is ready ")
+    update(mut s, .SayLevel(0.25))
+    update(mut s, .Say)
+    assert s.panel == .None && s.outbox.is_empty() && s.says[0] is .Say { text: "Dinner is ready", volume: .Some(25), .. }
+    if s.says[0] is .Say { rooms, .. } { assert rooms == s.members() }
+    update(mut s, .Announce)
+    update(mut s, .SayAll(true))
+    s.name.set("Bye")
+    update(mut s, .Say)
+    if s.says[1] is .Say { rooms, .. } { assert rooms == s.rooms() && rooms.len() > s.members().len() }
+}

@@ -55,6 +55,10 @@ uint64_t bloodson_net_send(const uint8_t *m, uint64_t mn, const uint8_t *u, uint
     (void)m; (void)mn; (void)u; (void)un; (void)h; (void)hn; (void)b; (void)bn; (void)t; (void)mx;
     if (st) *st = 0; if (len) *len = 0; return 0;
 }
+uint32_t bloodson_net_tell(const uint8_t *u, uint64_t un, const uint8_t *n, uint64_t nn, const uint8_t *m, uint64_t mn, const uint8_t *k, uint64_t kn, const uint8_t *b, uint64_t bn) {
+    (void)u; (void)un; (void)n; (void)nn; (void)m; (void)mn; (void)k; (void)kn; (void)b; (void)bn;
+    return 0;
+}
 void bloodson_net_take(uint64_t h, uint8_t *dst, uint64_t n) { (void)h; (void)dst; (void)n; }
 int32_t bloodson_wake_open(void) { return -1; }
 void bloodson_wake_ring(void) {}

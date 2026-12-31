@@ -1,0 +1,197 @@
+/// Says a sentence in rooms while their music goes on. The system's own voice makes the sound, and the
+/// speakers fetch it from this computer, which listens for them only until they have it.
+namespace bloodson.herald
+
+pub enum Ask {
+    /// Without a volume each room uses the one it has.
+    Say { text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64> }
+    Quit
+}
+
+pub enum Error { Why { text: str } }
+
+/// The longest sentence, in bytes.
+pub const TEXT_MAX: u64 = 600
+/// How long the speakers get to fetch the sound. A firewall may first ask the person.
+priv const FETCH_NS: u64 = 12_000_000_000
+/// The players want some key here and take any. This one is the example from the documentation of UUIDs.
+priv const KEY: str = "123e4567-e89b-12d3-a456-426655440000"
+
+priv fn why(text: str) -> Error { Error.Why { text: text.clone() } }
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    loop {
+        let ask = asks.recv() catch { _ => return }
+        let .Say { text, rooms, volume } = ask else { return }
+        let done = try say(text, rooms, volume, folder)
+        let _ = match done {
+            .Ok(_) => out.send(.Note { text: "Said in ${names(rooms)}" })
+            .Err(.Why { text }) => out.send(.Trouble { text: text.clone(), order: .None })
+        }
+        bloodson.wake.WakeSys.ring()
+    }
+}
+
+pub fn names(rooms: Vec<bloodson.model.Member>) -> str {
+    let out = ""
+    for i in 0..rooms.len() {
+        if i > 0 { out.push(if i + 1 == rooms.len() { " and " } else { ", " }) }
+        out.push(rooms[i].name)
+    }
+    out
+}
+
+/// Returns when every room has fetched the sentence.
+pub fn say(text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Error } {
+    let words = text.trim().clone()
+    if words.is_empty() { fail why("Say what to announce.") }
+    if words.len() > TEXT_MAX { fail why("This is too long for an announcement.") }
+    if rooms.is_empty() { fail why("Say in which room.") }
+    if folder.is_empty() { fail why("There is no folder for the sound of the announcement.") }
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let mark = mark_of("${std.perf.now_ns()} $words")
+    let sound = spoken(words, "$folder/say-$mark")?
+
+    let .Some(own) = bloodson.events.local_ip_for(rooms[0].host) else { fail why("This computer has no address that the speakers can reach.") }
+    let ip = std.sys.Ipv4Addr.parse(own) catch { _ => fail why("This computer has no address that the speakers can reach.") }
+    let listener = std.sys.Net.listen(.V4 { ip, port: 0 }, std.sys.ListenOptions {}) catch { _ => fail why("The speakers cannot fetch the announcement: this computer does not let Bloodson listen.") }
+    defer { std.sys.Net.close_quiet(move listener) }
+    let port = std.sys.Net.local_port(listener) catch { _ => fail why("The speakers cannot fetch the announcement: this computer does not let Bloodson listen.") }
+
+    for i in 0..rooms.len() {
+        let level = volume ?? (bloodson.player.room_volume(rooms[i].host) catch { _ => 20 })
+        ask(rooms[i], order(level, "http://$own:$port${place(mark, i)}"), "$folder/say-$mark")?
+    }
+    let missing = serve(listener, mark, sound, rooms.len())
+    if missing.is_empty() { return }
+    let late: Vec<bloodson.model.Member> = []
+    for i in missing { late.push(rooms[i].clone()) }
+    fail why("${names(late)} could not fetch the announcement from this computer. If your firewall asks, allow Bloodson, and say it again.")
+}
+
+priv fn mark_of(seed: str) -> str {
+    let sum: Vec<u8> = []
+    for b in std.crypto.sha256(std.bytes.of_str(seed)) { sum.push(b) }
+    std.text.to_hex(sum)[0..24].clone()
+}
+
+/// Where room `i` finds the sentence. `mark` is new each time.
+pub fn place(mark: str, i: u64) -> str { "/$mark/$i.wav" }
+
+pub fn order(level: u64, url: str) -> str {
+    "{\"name\":\"Announcement\",\"appId\":\"app.bloodson\",\"clipType\":\"CUSTOM\",\"volume\":$level,\"streamUrl\":${std.json.encode(url)}}"
+}
+
+/// Asks one player to fetch and play, after it proved to be that player.
+priv fn ask(room: bloodson.model.Member, body: str, stem: str) needs { bloodson.net.NetSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } fails { Error } {
+    let .Some(name) = bloodson.trust.name_of(room.uuid) else { fail why("${room.name} does not take announcements.") }
+    let path = "/api/v1/players/${room.uuid}/audioClip"
+    if std.os.target() is .MacOs {
+        let b = std.bytes.of_str(body)
+        match bloodson.net.NetSys.tell(std.bytes.of_str("https://${room.host}:1443$path"), std.bytes.of_str(name), std.bytes.of_str(bloodson.trust.MAKER), std.bytes.of_str(KEY), b) {
+            200 => return
+            3 => fail why("${room.name} could not prove that it is your speaker, so nothing was announced there.")
+            0 => fail why("${room.name} does not take announcements. Older speakers cannot.")
+            _ => fail why("${room.name} refused the announcement.")
+        }
+    }
+    let curl = bloodson.update.curl()
+    if !(std.sys.Fs.exists(curl) catch { _ => false }) { fail why("Announcements need curl, which is not installed.") }
+    let (order, maker) = ("$stem.json", "$stem.pem")
+    defer { let _ = try std.sys.Fs.remove(order); let _ = try std.sys.Fs.remove(maker) }
+    std.sys.Fs.write(order, std.bytes.of_str(body)) catch { _ => fail why("The announcement could not be written to disk.") }
+    std.sys.Fs.write(maker, std.bytes.of_str(bloodson.trust.MAKER)) catch { _ => fail why("The announcement could not be written to disk.") }
+    let args: Vec<str> = [
+        "--silent", "--show-error", "--fail", "--noproxy", "*", "--proto", "=https", "--max-time", "6", "--cacert", maker.clone(), "--resolve", "$name:1443:${room.host}"
+        "--header", "Content-Type: application/json", "--header", "X-Sonos-Api-Key: $KEY", "--data", "@$order"
+    ]
+    // Windows also wants a list of withdrawn certificates, and the maker publishes none.
+    if std.os.target() is .Windows { args.push("--ssl-no-revoke") }
+    args.push("https://$name:1443$path")
+    let reply = bloodson.update.run(curl, args, 8) catch { e => fail why("${room.name} did not take the announcement: ${e.text()}") }
+    if !accepted(reply) { fail why("${room.name} refused the announcement.") }
+}
+
+pub fn accepted(reply: str) -> bool { reply.contains("\"_objectType\":\"audioClip\"") }
+
+/// The sentence as a sound, made by the voice of the system.
+priv fn spoken(words: str, stem: str) -> Vec<u8> needs { bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } fails { Error } {
+    let text = "$stem.txt"
+    let wav = "$stem.wav"
+    std.sys.Fs.write(text, std.bytes.of_str(words)) catch { _ => fail why("The announcement could not be written to disk.") }
+    defer { let _ = try std.sys.Fs.remove(text); let _ = try std.sys.Fs.remove(wav) }
+    let program = ""
+    let args: Vec<str> = []
+    match std.os.target() {
+        .MacOs => { program = "/usr/bin/say"; args = ["--input-file=$text", "--output-file=$wav", "--data-format=LEI16@22050"] }
+        .Windows => { program = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; args = ["-NoProfile", "-NonInteractive", "-Command", windows_script(text, wav)] }
+        _ => {
+            for p in ["/usr/bin/espeak-ng", "/usr/bin/espeak"] { if program.is_empty() && (std.sys.Fs.exists(p) catch { _ => false }) { program = p.clone() } }
+            if program.is_empty() { fail why("Announcements need a voice. Install the package espeak-ng.") }
+            args = ["-f", text.clone(), "-w", wav.clone()]
+        }
+    }
+    let _ = bloodson.update.run(program, args, 30) catch { _ => fail why("The voice of this computer did not work.") }
+    let sound = std.sys.Fs.read(wav) catch { _ => fail why("The voice of this computer did not work.") }
+    if sound.len() < 100 { fail why("The voice of this computer said nothing.") }
+    sound
+}
+
+pub fn windows_script(text: str, wav: str) -> str {
+    let (from, to) = (text.replace("'", "''"), wav.replace("'", "''"))
+    "Add-Type -AssemblyName System.Speech; $$v = New-Object System.Speech.Synthesis.SpeechSynthesizer; $$v.SetOutputToWaveFile('$to'); $$v.Speak([IO.File]::ReadAllText('$from')); $$v.Dispose()"
+}
+
+/// Hands the sound to each of `count` rooms, and returns the ones that did not come for it.
+priv fn serve(listener: std.os.Fd, mark: str, sound: Vec<u8>, count: u64) -> Vec<u64> needs { std.sys.Net, std.sys.Poll } {
+    let missing: Vec<u64> = []
+    for i in 0..count { missing.push(i) }
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => return missing }
+    let end = std.perf.now_ns() + FETCH_NS
+    while !missing.is_empty() {
+        let now = std.perf.now_ns()
+        if now >= end || !readable(listener, end - now) { break }
+        let conn = std.sys.Net.accept_nonblocking(listener) catch { _ => continue }
+        if hand(move conn, mark, sound, count) is .Some(i) { missing.retain { m => m != i } }
+    }
+    missing
+}
+
+priv fn readable(fd: std.os.Fd, ns: u64) -> bool needs { std.sys.Poll } {
+    let p = std.sys.Poll.open() catch { _ => return false }
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => return false }
+    let evs: Vec<std.sys.PollEvent> = Vec.with_capacity(2)
+    (std.sys.Poll.wait(mut p, mut evs, .Some(ns)) catch { _ => 0 }) > 0
+}
+
+/// Answers one request. Returns the room that got the whole sound.
+priv fn hand(move conn: std.os.Fd, mark: str, sound: Vec<u8>, count: u64) -> Option<u64> needs { std.sys.Net, std.sys.Poll } {
+    defer { std.sys.Net.close_quiet(move conn) }
+    std.sys.Net.set_nonblocking(conn, true) catch { _ => return .None }
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    let head = ""
+    while !head.contains("\r\n\r\n") {
+        if buf.len() > 8192 || !readable(conn, 2_000_000_000) { return .None }
+        let got = std.sys.Net.recv_upto(conn, mut buf, 4096) catch { _ => return .None }
+        if got == 0 { return .None }
+        head = std.text.from_utf8_lossy(buf.view_of())
+    }
+    std.sys.Net.set_nonblocking(conn, false) catch { _ => return .None }
+    let .Some((i, whole)) = wanted(head, mark, count) else {
+        let _ = try std.sys.Net.send(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return .None
+    }
+    std.sys.Net.send(conn, "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: ${sound.len()}\r\nConnection: close\r\n\r\n") catch { _ => return .None }
+    if !whole { return .None }
+    std.sys.Net.send(conn, sound) catch { _ => return .None }
+    .Some(i)
+}
+
+/// The room whose sound a request asks for, and whether it wants more than the head.
+pub fn wanted(head: str, mark: str, count: u64) -> Option<(u64, bool)> {
+    let parts = head.split(" ")
+    if parts.len() < 3 || parts[0] != "GET" && parts[0] != "HEAD" { return .None }
+    for i in 0..count { if parts[1] == place(mark, i) { return .Some((i, parts[0] == "GET")) } }
+    .None
+}

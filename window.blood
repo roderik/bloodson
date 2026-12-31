@@ -8,6 +8,7 @@ struct Lines {
     orders: std.sync.Channel<bloodson.worker.Order>
     asks: std.sync.Channel<bloodson.finder.Ask>
     clerks: std.sync.Channel<bloodson.clerk.Ask>
+    says: std.sync.Channel<bloodson.herald.Ask>
     news: std.sync.Channel<bloodson.worker.News>
 }
 
@@ -282,7 +283,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             let was = s.panel
             bloodson.app.update(mut s, move msg)
             if find { cmds.focus(bloodson.view.find_id()) }
-            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename || s.panel == .Announce) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
             if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
         },
     ) {
@@ -317,10 +318,12 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.asks.send(.Update { ask: k.clone() }) }
             for k in s.clerks { let _ = l.clerks.send(k.clone()) }
+            for k in s.says { let _ = l.says.send(k.clone()) }
         }
         if lines is .None {
             for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
             for k in s.clerks.clone() { bloodson.demo.serve(mut s, k); r.invalidate_all() }
+            for k in s.says.clone() { if k is .Say { rooms, .. } { let _ = bloodson.app.hear(mut s, .Note { text: "Said in ${bloodson.herald.names(rooms)}" }); r.invalidate_all() } }
             bloodson.app.turn_cover(mut s)
             if s.art_url != s.now.track.art {
                 let url = s.now.track.art.clone()
@@ -333,6 +336,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         s.asks.clear()
         s.keeps.clear()
         s.clerks.clear()
+        s.says.clear()
         let .Some(l) = lines else { continue }
         let heard = false
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()

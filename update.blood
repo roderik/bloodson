@@ -75,7 +75,8 @@ pub fn bundle_of(path: str) -> Option<str> {
 
 pub fn requirement() -> str { "identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGNER\"" }
 
-priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+/// Runs a program of the system and returns what it wrote.
+pub fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
     if std.os.target() is .Windows { return hidden(program, args, seconds)? }
     let cmd = std.sys.command(program)
     for a in args { std.sys.arg(mut cmd, a) }
@@ -91,7 +92,8 @@ priv fn hidden(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sy
     let line = "\"$program\""
     for a in args { line.push(" \"$a\"") }
     let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
-    let out = "$own.output"
+    // More than one may run at a time.
+    let out = "$own.${std.perf.now_ns()}.output"
     let code = UpdateSys.quiet(std.bytes.of_str(line), std.bytes.of_str(out), seconds * 1000)
     let text = std.sys.Fs.read_text(out) catch { _ => "" }
     let _ = try std.sys.Fs.remove(out)
@@ -99,9 +101,12 @@ priv fn hidden(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sy
     fail .Failed { why: if text.trim().is_empty() { "$program could not be run." } else { text.trim().clone() } }
 }
 
+/// The curl that belongs to the system.
+pub fn curl() -> str { if std.os.target() is .Windows { "C:/Windows/System32/curl.exe" } else { "/usr/bin/curl" } }
+
 /// Reads `url` with the system's own curl: into `file`, or as text when `file` is empty.
 priv fn fetch(url: str, file: str, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
-    let curl = if std.os.target() is .Windows { "C:/Windows/System32/curl.exe" } else { "/usr/bin/curl" }
+    let curl = curl()
     if !(std.sys.Fs.exists(curl) catch { _ => false }) { fail .Off { why: "Updates need curl, which is not installed." } }
     let args: Vec<str> = ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "$seconds"]
     if !file.is_empty() { args.push("--output"); args.push(file.clone()) }

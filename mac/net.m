@@ -4,6 +4,7 @@
 // - `https://` (Apple Music, TuneIn, HTTPS artwork) lazily initializes an ephemeral
 //   NSURLSession with full macOS system TLS certificate verification (no trust bypasses).
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
@@ -623,4 +624,71 @@ void bloodson_net_take(uint64_t handle, uint8_t *dst, uint64_t dst_n) {
     }
     free(nb->data);
     free(nb);
+}
+
+// Lets a connection go on only when the other side proves to be `name`, by a certificate that `maker` signed.
+@interface BloodsonProof : NSObject <NSURLSessionTaskDelegate>
+@property (copy) NSString *name;
+@property (strong) NSData *maker;
+@property (atomic) BOOL refused;
+@end
+@implementation BloodsonProof
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))done {
+    (void)session; (void)task;
+    SecTrustRef trust = challenge.protectionSpace.serverTrust;
+    SecCertificateRef maker = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)self.maker);
+    bool ok = false;
+    if (trust && maker) {
+        SecPolicyRef policy = SecPolicyCreateSSL(true, (__bridge CFStringRef)self.name);
+        ok = SecTrustSetPolicies(trust, policy) == errSecSuccess
+            && SecTrustSetAnchorCertificates(trust, (__bridge CFArrayRef)@[(__bridge id)maker]) == errSecSuccess
+            && SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess && SecTrustEvaluateWithError(trust, NULL);
+        CFRelease(policy);
+    }
+    if (maker) CFRelease(maker);
+    if (!ok) self.refused = YES;
+    done(ok ? NSURLSessionAuthChallengeUseCredential : NSURLSessionAuthChallengeCancelAuthenticationChallenge, ok ? [NSURLCredential credentialForTrust:trust] : nil);
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))done {
+    (void)session; (void)task; (void)response; (void)request;
+    done(nil);
+}
+@end
+
+static NSString *text_of(const uint8_t *p, uint64_t n) { return [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding]; }
+
+// Sends JSON to a speaker. `maker_p` is a certificate as PEM.
+uint32_t bloodson_net_tell(const uint8_t *url_p, uint64_t url_n, const uint8_t *name_p, uint64_t name_n, const uint8_t *maker_p, uint64_t maker_n,
+                           const uint8_t *key_p, uint64_t key_n, const uint8_t *body_p, uint64_t body_n) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:text_of(url_p, url_n) ?: @""];
+        NSMutableString *pem = [text_of(maker_p, maker_n) mutableCopy];
+        for (NSString *edge in @[@"-----BEGIN CERTIFICATE-----", @"-----END CERTIFICATE-----"]) [pem replaceOccurrencesOfString:edge withString:@"" options:0 range:NSMakeRange(0, pem.length)];
+        BloodsonProof *proof = [BloodsonProof new];
+        proof.name = text_of(name_p, name_n);
+        proof.maker = [[NSData alloc] initWithBase64EncodedString:pem ?: @"" options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (![url.scheme isEqualToString:@"https"] || !proof.name.length || !proof.maker.length) return 0;
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:6];
+        req.HTTPMethod = @"POST";
+        req.HTTPBody = [NSData dataWithBytes:body_p length:(NSUInteger)body_n];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:text_of(key_p, key_n) forHTTPHeaderField:@"X-Sonos-Api-Key"];
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        __block uint32_t status = 0;
+        // A session of its own: a connection that proved itself is not left open for other requests.
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]];
+        NSURLSessionDataTask *task = [session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            (void)data;
+            if (!error && [response isKindOfClass:[NSHTTPURLResponse class]]) status = (uint32_t)((NSHTTPURLResponse *)response).statusCode;
+            dispatch_semaphore_signal(sem);
+        }];
+        task.delegate = proof;
+        [task resume];
+        long late = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 8 * (int64_t)NSEC_PER_SEC));
+        [session invalidateAndCancel];
+        if (late) return 0;
+        return proof.refused ? 3 : status;
+    }
 }

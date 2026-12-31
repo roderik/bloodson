@@ -27,7 +27,7 @@ pub enum Shelf { Songs, Albums, Stations, More(u64) }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce }
 
 pub enum Msg {
     Tick
@@ -72,6 +72,11 @@ pub enum Msg {
     Look(bloodson.look.Look)
     RoomVolume(u64, f32)
     MuteRoom(u64)
+    /// Opens the panel for an announcement.
+    Announce
+    SayAll(bool)
+    SayLevel(f32)
+    Say
     /// A click on a list row or a result: the first one selects it, a second one soon after plays it.
     Click(u64)
     ClickFound(Shelf, u64)
@@ -269,6 +274,10 @@ pub struct State {
     /// Chosen services that have not all answered yet.
     pub asking: bool = false
     pub clerks: Vec<bloodson.clerk.Ask> = []
+    pub says: Vec<bloodson.herald.Ask> = []
+    /// Whether an announcement goes to every room, and how loud it is.
+    pub say_all: bool = false
+    pub say_level: u64 = 20
     pub sleep_ms: u64 = 0
     pub sound_room: str = ""
     pub sound_name: str = ""
@@ -694,6 +703,23 @@ pub fn update(mut s: State, move msg: Msg) {
             s.grouped = []
             for m in s.members() { s.grouped.push(m.uuid.clone()) }
             s.panel = .Group
+        }
+        .Announce => if s.ready() {
+            s.name = ui.TextField {}
+            s.say_all = false
+            // Loud enough to be heard over music, never louder than a normal voice in the room.
+            s.say_level = std.num.clamp(s.now.volume, 15, 40)
+            s.panel = .Announce
+        }
+        .SayAll(all) => s.say_all = all
+        .SayLevel(x) => s.say_level = (std.num.clamp(x, 0.0, 1.0) * 100.0).round().to_u64()
+        .Say => {
+            let text = s.name.value.trim().clone()
+            if text.is_empty() || !s.ready() { return }
+            s.panel = .None
+            s.trouble = ""
+            let rooms = if s.say_all { s.rooms() } else { s.members() }
+            s.says.push(.Say { text, rooms, volume: .Some(s.say_level) })
         }
         .GroupRoom(i) => {
             let all = s.rooms()
