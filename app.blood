@@ -21,9 +21,10 @@ pub struct Crumb {
     pub item: bloodson.model.Item = bloodson.model.Item {}
 }
 
-/// A group of search results. `More` counts the services that answered.
+/// A group of search results. `More` counts the services that answered. `Top` and `Discs` are the songs
+/// and albums of the artist or album page on screen, and `Whole` is its album as one entry.
 @derive(Copy, Eq, Show)
-pub enum Shelf { Songs, Albums, Stations, More(u64) }
+pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
@@ -146,6 +147,10 @@ pub enum Msg {
     Quit
     /// Searches for these words.
     Find(str)
+    /// Opens the page of the artist or album of an entry, or of the playing track.
+    OpenPage(bloodson.catalog.Kind, Option<(Shelf, u64)>)
+    /// Looks the page on screen up again.
+    PageAgain
     /// Opens the front page of a music service.
     OpenService(u64)
     SignIn(u64)
@@ -217,6 +222,8 @@ pub struct State {
     pub elapsed_ms: u64 = 0
     pub section: Section = .Now
     pub path: Vec<Crumb> = []
+    /// The artist and album pages in `path`.
+    pub leaves: Vec<bloodson.catalog.Page> = []
     pub items: Vec<bloodson.model.Item> = []
     pub total: u64 = 0
     /// Tracks in the queue, whatever list is on screen.
@@ -348,6 +355,16 @@ pub fn State.list_title(s: State) -> str {
     if s.path.is_empty() { section_title(s.section) } else { s.path[s.path.len() - 1].title.clone() }
 }
 
+/// Which of `leaves` is on screen, when it is an artist or album page.
+pub fn State.leaf(s: State) -> Option<u64> {
+    if s.path.is_empty() || s.leaves.is_empty() { return .None }
+    for i in 0..s.leaves.len() { if s.leaves[i].id == s.path[s.path.len() - 1].id { return .Some(i) } }
+    .None
+}
+
+/// Whether Now Playing itself is on screen, and not a page opened from it.
+pub fn State.on_now(s: State) -> bool { s.section == .Now && s.path.is_empty() }
+
 /// Whether folders open with one click here.
 pub fn State.browsing(s: State) -> bool { s.section == .Library || s.section == .Services || s.section == .Playlists }
 
@@ -446,7 +463,7 @@ pub fn turn_cover(mut s: State) {
 
 /// The song whose lyrics are on screen now, when they are.
 pub fn State.singing(s: State) -> Option<bloodson.lyrics.Song> {
-    if !s.words.open || s.section != .Now || s.mini || !s.ready() { return .None }
+    if !s.words.open || !s.on_now() || s.mini || !s.ready() { return .None }
     bloodson.lyrics.song_of(s.now.track)
 }
 
@@ -485,7 +502,12 @@ priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
 }
 
 pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
-    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone(), .More(i) => if i < s.more.len() { s.more[i].items.clone() } else { [] } }
+    if k == .Top || k == .Discs || k == .Whole {
+        let .Some(at) = s.leaf() else { return [] }
+        let p = s.leaves[at]
+        return if k == .Top { p.songs.clone() } else if k == .Discs { p.albums.clone() } else if p.whole.id.is_empty() { [] } else { [p.whole.clone()] }
+    }
+    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone(), .More(i) => if i < s.more.len() { s.more[i].items.clone() } else { [] }, _ => [] }
 }
 
 /// Whether half a second between redraws is enough.
@@ -577,6 +599,60 @@ priv fn open(mut s: State, kept: bool) {
     fetch(mut s)
 }
 
+/// Opens an artist or album page over what is on screen.
+priv fn open_page(mut s: State, kind: bloodson.catalog.Kind, from: Option<(Shelf, u64)>) {
+    let it = s.now.track.clone()
+    let number = ""
+    if from is .Some((k, i)) {
+        let list = s.shelf(k)
+        if i >= list.len() { return }
+        it = list[i].clone()
+        if k == .Whole && kind == .Artist { if s.leaf() is .Some(at) { number = s.leaves[at].artist_number.clone() } }
+    }
+    let seek = bloodson.catalog.seek_for(kind, it)
+    if !number.is_empty() { seek.number = number }
+    if seek.number.is_empty() && seek.near.is_empty() && (if kind == .Artist { seek.artist.is_empty() } else { seek.album.is_empty() }) { return }
+    let id = seek.id()
+    let used: Vec<str> = [id.clone()]
+    for c in s.path { used.push(c.id.clone()) }
+    s.leaves.retain { p => used.contains(p.id) }
+    s.path.push(Crumb { id, title: if kind == .Artist { "Artist" } else { "Album" } })
+    s.panel = .None
+    s.picked_found = .None
+    if s.leaf().is_some() { page_covers(mut s) } else { look_up(mut s, seek) }
+}
+
+priv fn look_up(mut s: State, seek: bloodson.catalog.Seek) {
+    let id = seek.id()
+    s.leaves.retain { p => p.id != id }
+    s.leaves.push(bloodson.catalog.Page { id, seek: seek.clone(), waiting: true })
+    let country = s.country.clone()
+    let account = s.apple.clone()
+    s.asks.push(.Page { seek: seek.clone(), country, account })
+}
+
+/// Asks for the covers the page on screen shows and the window does not hold.
+priv fn page_covers(mut s: State) {
+    let .Some(at) = s.leaf() else { return }
+    let p = s.leaves[at].clone()
+    if p.seek.kind == .Album {
+        if !p.art.is_empty() && s.asked.insert(p.art.clone()) { s.asks.push(.Large { url: p.art.clone() }) }
+        return
+    }
+    want(mut s, p.songs)
+    want(mut s, p.albums)
+}
+
+/// Goes back from an artist or album page to what lies under it.
+priv fn page_back(mut s: State) {
+    let _ = s.path.pop() catch { _ => return }
+    s.picked_found = .None
+    if s.leaf().is_some() { page_covers(mut s); return }
+    if s.section == .Search { let f = s.found.clone(); want(mut s, f.songs); want(mut s, f.albums); want(mut s, f.stations); return }
+    let kept = !s.items.is_empty()
+    open(mut s, kept)
+}
+
 /// Asks for the list on screen: from the service it belongs to, or from the player.
 priv fn fetch(mut s: State) {
     let id = s.list_id()
@@ -626,6 +702,7 @@ priv fn learn(mut s: State, uri: str) {
     if !s.apple.is_empty() { return }
     if bloodson.catalog.account_in(uri, bloodson.catalog.APPLE) is .Some(sn) {
         s.apple = sn.clone()
+        for i in 0..s.leaves.len() { bloodson.catalog.sign(mut s.leaves[i], sn) }
         // Results found before now carry no account number.
         if !s.searched.is_empty() { ask(mut s) }
     }
@@ -807,7 +884,8 @@ pub fn update(mut s: State, move msg: Msg) {
             let again = s.click_left > 0 && s.picked_found == .Some((k, i))
             s.picked_found = .Some((k, i))
             s.click_left = if again { 0 } else { 2 }
-            if again { update(mut s, .PlayFound(k, i)) }
+            // An album on an artist's page opens like a folder.
+            if k == .Discs { open_page(mut s, .Album, .Some((k, i))) } else if again { update(mut s, .PlayFound(k, i)) }
         }
         .Drag(i, rows, drop) => {
             if !s.sortable() || i >= s.items.len() { return }
@@ -818,7 +896,7 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .DragOff => s.drag = .None
         .Typing(change) => {
-            if s.section != .Search { s.section = .Search; s.path = []; s.panel = .None }
+            if s.section != .Search || !s.path.is_empty() { s.section = .Search; s.path = []; s.panel = .None }
             let _ = s.query.apply_change(change)
             if s.query.value.trim() != s.searched { s.search_wait = 2 }
         }
@@ -848,7 +926,9 @@ pub fn update(mut s: State, move msg: Msg) {
             let version = s.update.clone()
             s.keeps.push(.Install { version })
         }
-        .Back => if !s.path.is_empty() {
+        .OpenPage(kind, from) => if s.ready() { open_page(mut s, kind, from) }
+        .PageAgain => if s.leaf() is .Some(at) { let seek = s.leaves[at].seek.clone(); look_up(mut s, seek) }
+        .Back => if s.leaf().is_some() { page_back(mut s) } else if !s.path.is_empty() {
             let _ = s.path.pop() catch { _ => return }
             open(mut s, false)
         }
@@ -1363,7 +1443,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
                     s.clerks.push(.Meet { hosts })
                     send(mut s, .Select { host, coordinator })
                     // The page may have changed since the start.
-                    if !s.on_queue() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
+                    if !s.on_queue() && s.leaf().is_none() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
                 }
                 return changed
             }
@@ -1454,6 +1534,17 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             want(mut s, found.stations)
             true
         } else { false }
+        .Page { page } => {
+            for i in 0..s.leaves.len() {
+                if s.leaves[i].id != page.id { continue }
+                s.leaves[i] = page.clone()
+                if !s.apple.is_empty() { let sn = s.apple.clone(); bloodson.catalog.sign(mut s.leaves[i], sn) }
+                if s.leaf() != .Some(i) { return false }
+                page_covers(mut s)
+                return true
+            }
+            false
+        }
         .Services { all, signed, added } => { s.services = all.clone(); s.signed = signed.clone(); s.added = added.clone(); s.changing = 0; true }
         .SignIn { id, code } => if id == 0 || id == s.signing { s.signing = id; s.sign_code = code.clone(); true } else { false }
         .Hits { term, hits } => if term == s.searched { want(mut s, hits.items); s.more.push(hits.clone()); true } else { false }

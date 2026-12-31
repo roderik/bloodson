@@ -218,7 +218,10 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                 v.col("body", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground(s, c)) }) }) { mut v =>
                 if !s.update.is_empty() { update_bar(s, mut v, c) }
                 if !s.trouble.is_empty() { notice(s, mut v, c) }
-                if !s.ready() { lost(s, mut v, c) } else {
+                if !s.ready() { lost(s, mut v, c) } else if s.leaf() is .Some(leaf) {
+                    v.col_ix(20 + s.path.len(), ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true, enter_dy: 4.0 }) }) { mut v => leaf_page(s, mut v, c, leaf, wide) }
+                    if !s.now.track.title.is_empty() { strip(s, mut v, c, wide) }
+                } else {
                     let at: u64 = match s.section { .Now => 0, .Queue => 1, .Favorites => 2, .Playlists => 3, .Library => 4, .Rooms => 5, .Alarms => 6, .Services => 7, .Settings => 8, .Search => 9, .Scenes => 10 }
                     v.col_ix(at, ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true, enter_dy: 4.0 }) }) { mut v => match s.section {
                         .Now => now_page(s, mut v, c, wide, size.h)
@@ -270,7 +273,8 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     for i in 0..9u64 { v.key(.Char { ch: '1' + i.to_u32() }, cmd, .Show(pages[i])) }
     // A text field that is being typed in takes plain keys before these.
     v.key(.Space, ui.Mods {}, .PlayPause)
-    if s.section == .Search {
+    if s.leaf().is_some() { v.key(.Escape, ui.Mods {}, .Back) }
+    if s.section == .Search || s.leaf().is_some() {
         if s.picked_found is .Some((k, i)) { v.key(.Enter, ui.Mods {}, .PlayFound(k, i)) }
         return
     }
@@ -404,7 +408,7 @@ priv fn banner(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, 
 
 /// What just happened, above the player for a few seconds, with a way back.
 priv fn undo_pill(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
-    let low: f32 = if s.section == .Now { 22.0 } else { STRIP_H + 16.0 }
+    let low: f32 = if s.on_now() { 22.0 } else { STRIP_H + 16.0 }
     v.col("undo", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: RAIL_W, top: 0.0, right: 0.0, bottom: low }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         if s.panel == .None { keys(s, mut v) }
         let st = v.style(ui.Style {
@@ -594,8 +598,7 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
                     say(mut v, "title", t.title, room, 24.0, ui.FACE_SEMIBOLD, c.text)
                     if s.now.index > 0 { icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 34.0, false, .KeepNow) }
                 }
-                let sub = if t.album.is_empty() || t.album == t.title { t.artist.clone() } else if t.artist.is_empty() { t.album.clone() } else { "${t.artist} · ${t.album}" }
-                say(mut v, "sub", sub, side, 14.0, ui.FACE_REGULAR, c.soft)
+                credits(s, mut v, c, side)
             } }
             let (ratio, at, of) = times(s)
             if t.seconds > 0 {
@@ -886,23 +889,24 @@ priv fn search_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
 }
 
 priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, k: bloodson.app.Shelf, width: f32) {
-    let list = match k { .Songs => s.found.songs.view_of(), .Albums => s.found.albums.view_of(), .Stations => s.found.stations.view_of(), .More(i) => s.more[i].items.view_of() }
+    let list = match k { .Songs => s.found.songs.view_of(), .Albums => s.found.albums.view_of(), .Stations => s.found.stations.view_of(), .More(i) => s.more[i].items.view_of(), .Discs => s.leaves[s.leaf() ?? 0].albums.view_of(), _ => s.leaves[s.leaf() ?? 0].songs.view_of() }
     v.col(key, ui.Box { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 14.0 } }) { mut v =>
         v.text("head", title, v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(17.0, ui.FACE_SEMIBOLD, c.text) }))
         v.describe_heading()
-        if list.is_empty() { v.text("none", if s.found.trouble.is_empty() { "Nothing found." } else { "No answer." }, v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })) }
+        if list.is_empty() { v.text("none", if s.found.trouble.is_empty() || s.leaf().is_some() { "Nothing found." } else { "No answer." }, v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })) }
         for i in 0..list.len() {
             let it = list[i]
             let on = s.picked_found == .Some((k, i))
             let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group }) })
             v.row_ix(i, ui.Box { h: .Fixed { pt: 58.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
                 v.on_click(.ClickFound(k, i))
-                v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
+                let who = if k == .Discs { s.leaves[s.leaf() ?? 0].years[i].clone() } else if k == .Top { it.album.clone() } else { it.artist.clone() }
+                v.describe_click_label(if k == .Discs { "Open the album ${it.title}, $who" } else { "${it.title}, $who. Click twice to play" })
                 cover(s, mut v, c, it.art, 42.0, false)
                 let words = width - 70.0 - if !on { 8.0 } else if k == .Stations { 78.0 } else { 162.0 }
                 v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 2.0 }) { mut v =>
                     say(mut v, "title", it.title, words, 14.0, ui.FACE_MEDIUM, c.text)
-                    say(mut v, "who", it.artist, words, 13.0, ui.FACE_REGULAR, c.soft)
+                    say(mut v, "who", who, words, 13.0, ui.FACE_REGULAR, c.soft)
                 }
                 if !on { return }
                 if it.uri.is_empty() { icon(mut v, c, "open", "Open ${it.title}", "chevron.right", 30.0, false, .PlayFound(k, i)); return }
@@ -912,6 +916,7 @@ priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, k
                 icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueFound(k, i, true))
                 icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueFound(k, i, false))
             }
+            if on { ways(mut v, c, k, i, it) }
         }
     }
 }

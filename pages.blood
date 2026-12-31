@@ -1,0 +1,235 @@
+/// Artist and album pages, looked up in Apple's public catalog. What is known best comes first: the
+/// number of the artist or album, then the number of a song or album beside it, then only the names.
+namespace bloodson.catalog
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Artist, Album }
+
+/// What a page is about.
+@derive(Eq, Show)
+pub struct Seek {
+    pub kind: Kind = .Artist
+    /// Apple's number of the artist or album itself.
+    pub number: str = ""
+    /// Apple's number of a song or album that names it.
+    pub near: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+}
+
+/// The name of the page in the way back. A speaker never sees it.
+pub fn Seek.id(k: Seek) -> str {
+    let kind = if k.kind == .Artist { "artist" } else { "album" }
+    if !k.number.is_empty() { return "page:$kind:${k.number}" }
+    "page:$kind::${k.near}:${k.artist}:${if k.kind == .Album { k.album } else { "" }}"
+}
+
+@derive(Eq, Show)
+pub struct Page {
+    pub id: str = ""
+    pub seek: Seek = Seek {}
+    pub waiting: bool = false
+    /// Why there is nothing to show. `silent` means that asking again may help.
+    pub trouble: str = ""
+    pub silent: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    pub artist_number: str = ""
+    pub year: str = ""
+    /// A large cover.
+    pub art: str = ""
+    /// What plays the whole album.
+    pub whole: bloodson.model.Item = bloodson.model.Item {}
+    pub songs: Vec<bloodson.model.Item> = []
+    pub albums: Vec<bloodson.model.Item> = []
+    /// The year of each album.
+    pub years: Vec<str> = []
+    /// How many albums there are, when not all are listed.
+    pub total: u64 = 0
+}
+
+priv const SONGS_MAX: u64 = 12
+priv const ALBUMS_MAX: u64 = 100
+
+priv fn digits_after(uri: str, mark: str) -> str {
+    let at = uri.find(mark) catch { _ => return "" }
+    let out = ""
+    for ch in uri[at + mark.len()..uri.len()].chars() { if ch >= '0' && ch <= '9' { out.push_char(ch) } else { break } }
+    out
+}
+
+/// The Apple number in an album's address, or nothing.
+pub fn album_in(uri: str) -> str { if uri.contains("sid=$APPLE&") { digits_after(uri, "album%3a") } else { "" } }
+
+/// How to find the artist or the album of an entry.
+pub fn seek_for(kind: Kind, it: bloodson.model.Item) -> Seek {
+    let album = album_in(it.uri)
+    let song = song_in(it.uri)
+    let title = if it.container { it.title.clone() } else { it.album.clone() }
+    let number = if kind == .Album { album.clone() } else { "" }
+    Seek { kind, number, near: if song.is_empty() { album } else { song }, artist: it.artist.clone(), album: title }
+}
+
+/// Gives entries that were found before the household's account number was known that number.
+pub fn sign(mut p: Page, sn: str) {
+    for i in 0..p.songs.len() { if p.songs[i].uri.ends_with("&sn=") { p.songs[i].uri.push(sn) } }
+    for i in 0..p.albums.len() { if p.albums[i].uri.ends_with("&sn=") { p.albums[i].uri.push(sn) } }
+    if p.whole.uri.ends_with("&sn=") { p.whole.uri.push(sn) }
+}
+
+/// A name without capitals, punctuation and a leading "the", for comparing.
+pub fn plain(name: str) -> str {
+    let loose = ""
+    for ch in name.lower().chars() {
+        if ch == '&' { loose.push(" and ") } else if std.text.is_alphanumeric(ch) { loose.push_char(ch) } else if ch != '\'' && ch != '’' { loose.push(" ") }
+    }
+    let out = ""
+    for w in loose.split_whitespace() {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    if out.starts_with("the ") { out[4..out.len()].clone() } else { out }
+}
+
+priv fn before(text: str, marks: [str]) -> str {
+    let end = text.len()
+    let low = text.lower()
+    // Some letters change length in lower case; then the name stays whole.
+    if low.len() != end { return text.clone() }
+    for m in marks { let at = low.find(m) catch { _ => continue }; if at > 0 && at < end { end = at } }
+    text[0..end].trim().clone()
+}
+
+/// The first artist of "A feat. B". Names joined by "&" stay whole, because many bands are called so.
+pub fn lead(artist: str) -> str { before(artist, [" feat.", " feat ", " ft.", " ft ", " featuring ", " (feat", ";"]) }
+
+/// An album's name without "(Deluxe Edition)" and the like.
+priv fn bare(album: str) -> str { plain(before(album, [" (", " [", " - single", " - ep"])) }
+
+struct Fact { song: u64, wrapper: str, artist: str, artist_number: u64, album: str, album_number: u64, date: str, place: u64 }
+
+/// The parts of a reply that `parse_apple` leaves out, row by row.
+priv fn facts(doc: str) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(list) = v.get_view("results") else { return out }
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        out.push(Fact {
+            song: number(r, "trackId"), wrapper: text(r, "wrapperType"), artist: text(r, "artistName"), artist_number: number(r, "artistId"), album: text(r, "collectionName")
+            album_number: number(r, "collectionId"), date: text(r, "releaseDate"), place: number(r, "discNumber") * 1000 + number(r, "trackNumber")
+        })
+    }
+    out
+}
+
+/// The number of the artist called `name`, or nothing when no name is the same.
+pub fn closest_artist(doc: str, name: str) -> str {
+    let wanted = plain(name)
+    if wanted.is_empty() { return "" }
+    for f in facts(doc) { if f.artist_number > 0 && plain(f.artist) == wanted { return "${f.artist_number}" } }
+    ""
+}
+
+/// The number of the album: the same name by the same artist, or else another edition of it. Without
+/// an artist the name must belong to one artist only.
+pub fn closest_album(doc: str, album: str, artist: str) -> str {
+    let (wanted, core, by) = (plain(album), bare(album), plain(lead(artist)))
+    if wanted.is_empty() { return "" }
+    let exact: u64 = 0
+    let edition: u64 = 0
+    let owner: u64 = 0
+    for f in facts(doc) {
+        if f.album_number == 0 { continue }
+        if by.is_empty() {
+            if plain(f.album) != wanted { continue }
+            if owner != 0 && owner != f.artist_number { return "" }
+            owner = f.artist_number
+        } else if plain(lead(f.artist)) != by && plain(f.artist) != plain(artist) { continue }
+        if exact == 0 && plain(f.album) == wanted { exact = f.album_number }
+        if edition == 0 && !core.is_empty() && bare(f.album) == core { edition = f.album_number }
+    }
+    if exact > 0 { "$exact" } else if edition > 0 { "$edition" } else { "" }
+}
+
+pub fn lookup_url(id: str, entity: str, limit: u64, country: str) -> str {
+    "https://itunes.apple.com/lookup?country=$country&id=$id${if entity.is_empty() { "" } else { "&entity=$entity&limit=$limit" }}"
+}
+
+/// Apple's number for what is sought; empty when it has none, and nothing when it did not answer.
+priv fn locate(k: Seek, country: str) -> Option<str> needs { http.Client } {
+    if !k.number.is_empty() { return .Some(k.number.clone()) }
+    if !k.near.is_empty() {
+        let .Some(doc) = fetch(lookup_url(k.near, "", 0, country)) else { return .None }
+        for f in facts(doc) {
+            let n = if k.kind == .Artist { f.artist_number } else { f.album_number }
+            if n > 0 { return .Some("$n") }
+        }
+    }
+    let by = lead(k.artist)
+    if k.kind == .Artist {
+        if by.is_empty() { return .Some("") }
+        let .Some(doc) = fetch(apple_url(by, "musicArtist", country)) else { return .None }
+        return .Some(closest_artist(doc, by))
+    }
+    if k.album.is_empty() { return .Some("") }
+    let .Some(doc) = fetch(apple_url("$by ${k.album}".trim(), "album", country)) else { return .None }
+    .Some(closest_album(doc, k.album, k.artist))
+}
+
+/// Looks a page up. `sn` is the household's account number, as in `search`.
+pub fn page(k: Seek, country: str, sn: str) -> Page needs { http.Client } {
+    let out = Page { id: k.id(), seek: k.clone() }
+    let .Some(id) = locate(k, country) else { return silent(move out) }
+    if id.is_empty() { return missing(move out) }
+    let .Some(songs) = fetch(lookup_url(id, "song", if k.kind == .Artist { 50 } else { 200 }, country)) else { return silent(move out) }
+    if k.kind == .Album { return album_page(move out, songs, sn) }
+    let .Some(albums) = fetch(lookup_url(id, "album", 200, country)) else { return silent(move out) }
+    artist_page(move out, songs, albums, sn)
+}
+
+priv fn silent(move p: Page) -> Page { p.trouble = "Apple Music did not answer"; p.silent = true; move p }
+
+priv fn missing(move p: Page) -> Page {
+    let by = lead(p.seek.artist)
+    p.trouble = if p.seek.kind == .Artist { "Nothing found for the artist “$by”" } else if by.is_empty() { "Nothing found for the album “${p.seek.album}”" } else { "Nothing found for the album “${p.seek.album}” by $by" }
+    move p
+}
+
+pub fn artist_page(move p: Page, songs: str, albums: str, sn: str) -> Page {
+    for f in facts(songs) { if f.wrapper == "artist" { p.title = f.artist.clone(); p.artist_number = "${f.artist_number}"; break } }
+    if p.title.is_empty() { return missing(move p) }
+    // The same song comes back once for each album it is on.
+    let seen: Set<str> = Set.new<str>()
+    for it in parse_apple(songs, sn) {
+        if p.songs.len() == SONGS_MAX { break }
+        if seen.insert(bare(it.title)) { p.songs.push(it.clone()) }
+    }
+    let dates: Map<str, str> = Map.new<str, str>()
+    for f in facts(albums) { if f.wrapper == "collection" { dates.insert("${f.album_number}", f.date.clone()) } }
+    let all = parse_apple(albums, sn)
+    // Dates are written year first, so their order as text is their order in time.
+    all.sort_by { a, b => (dates.lookup(b.id) ?? "").cmp(dates.lookup(a.id) ?? "") }
+    p.total = all.len()
+    if all.len() > ALBUMS_MAX { all.truncate(ALBUMS_MAX) }
+    for it in all { p.years.push(year_of(dates.lookup(it.id) ?? "")) }
+    p.albums = move all
+    move p
+}
+
+priv fn year_of(date: str) -> str { if date.len() >= 4 { date[0..4].clone() } else { "" } }
+
+pub fn album_page(move p: Page, doc: str, sn: str) -> Page {
+    let rows = facts(doc)
+    let places: Map<str, u64> = Map.new<str, u64>()
+    for f in rows { if f.wrapper == "collection" { p.artist_number = if f.artist_number > 0 { "${f.artist_number}" } else { "" }; p.year = year_of(f.date); break } }
+    // Disc and track as one number.
+    for f in rows { if f.song > 0 { places.insert("${f.song}", f.place) } }
+    for it in parse_apple(doc, sn) { if it.container && p.whole.id.is_empty() { p.whole = it.clone() } else if !it.container { p.songs.push(it.clone()) } }
+    if p.whole.id.is_empty() { return missing(move p) }
+    p.songs.sort_by_key { it => places.lookup(it.id) ?? 0 }
+    p.title = p.whole.title.clone()
+    p.artist = p.whole.artist.clone()
+    p.art = p.whole.art.replace("300x300bb", "600x600bb")
+    move p
+}

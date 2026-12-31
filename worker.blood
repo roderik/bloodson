@@ -87,6 +87,8 @@ pub enum News {
     Playlists { list: Vec<bloodson.model.Item> }
     Alarms { list: Vec<bloodson.model.Alarm> }
     Found { term: str, found: bloodson.catalog.Found }
+    /// An artist or album page that was looked up.
+    Page { page: bloodson.catalog.Page }
     /// The music services there are, which of them are signed in to, and which were added to the speakers.
     Services { all: Vec<bloodson.services.Service>, signed: Vec<u64>, added: Vec<u64> }
     /// The service that waits for its sign-in page, and a code to type there. 0 when none does.

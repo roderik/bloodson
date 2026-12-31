@@ -38,7 +38,7 @@ test "the play button pauses a playing room" {
 
 test "every page and panel draws in both appearances" {
     for dark in [true, false] {
-        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics"] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics", "artist", "album"] {
             let s = bloodson.demo.state(page)
             s.look.dark = dark
             let scene = frame(s, 860.0, 560.0)
@@ -143,4 +143,46 @@ test "the keys keep working while a note is on screen" {
     let s = bloodson.demo.state("undo")
     press(mut s, .Char { ch: 'k' }, cmd)
     assert s.panel == .Command
+}
+
+test "the artist and the album under the title open their pages" {
+    for one in [("artist", "Artist"), ("album", "Album")] {
+        let s = bloodson.demo.state("")
+        let scene = frame(s, 940.0, 620.0)
+        let words = root().child("detail").child("body").index(0).child("now").child("player").child("words").child(s.now.track.uri)
+        scene.input_with(mut s, .Activate { id: words.child("sub").child(one.0) }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+        assert s.leaf().is_some() && s.list_title() == one.1
+    }
+}
+
+test "the buttons of an album page fit the smallest window, and Escape goes back" {
+    let s = bloodson.demo.state("album")
+    let scene = frame(s, 860.0, 560.0)
+    let page = root().child("detail").child("body").index(21).child("page")
+    let .Some(r) = scene.rect_of(page.child("head").child("words").child("do").child("keep")) else { assert false; return }
+    assert r.x >= 0.0 && r.x + r.w <= 860.0
+    press(mut s, .Enter, ui.Mods {})
+    assert s.outbox.len() == 1 && s.outbox[0] is .PlayItem
+    press(mut s, .Escape, ui.Mods {})
+    assert s.on_now()
+}
+
+test "a selected result offers its artist and its album" {
+    let s = bloodson.demo.state("search")
+    let scene = frame(s, 940.0, 620.0)
+    let ways = root().child("detail").child("body").index(9).child("results").child("cols").child("apple").child("songs").child("ways")
+    assert scene.rect_of(ways.child("artist")).is_some()
+    scene.input_with(mut s, .Activate { id: ways.child("album") }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    assert s.leaf().is_some() && s.section == .Search && s.list_title() == "Album"
+}
+
+test "typing in the search field leaves a page that was opened from the results" {
+    let s = bloodson.demo.state("search")
+    bloodson.app.update(mut s, .OpenPage(.Album, .Some((.Songs, 0))))
+    let scene = frame(s, 1080.0, 720.0)
+    let .Some(box) = scene.rect_of(find_id()) else { assert false; return }
+    scene.input_with(mut s, .Down { x: box.x + 8.0, y: box.y + box.h * 0.5 }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    assert s.leaf().is_some()
+    scene.input_with(mut s, .Key { key: .Space, mods: ui.Mods {} }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    assert s.leaf().is_none() && s.path.is_empty() && s.section == .Search
 }

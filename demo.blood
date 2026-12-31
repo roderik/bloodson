@@ -163,6 +163,37 @@ priv fn offers() -> Vec<bloodson.services.Service> {
     out
 }
 
+/// Plays the part of Apple's catalog. `demo/07` is the large copy of cover 7.
+pub fn look_up(mut s: bloodson.app.State, k: bloodson.catalog.Seek) {
+    let p = bloodson.catalog.Page { id: k.id(), seek: k.clone() }
+    let all = queue()
+    if k.kind == .Artist {
+        p.title = k.artist.clone()
+        for it in all { if it.artist == k.artist { p.songs.push(it.clone()) } }
+        let names = [("Low Water", "2026"), ("Nine Small Rooms", "2023"), ("Soundings", "2021"), ("The Long Field (Live)", "2018"), ("First Light, Last Bus", "2015")]
+        for i in 0..names.len() {
+            let it = track(i * 2 % COVERS, names[i].0, k.artist, names[i].0, 0)
+            it.container = true
+            p.albums.push(move it)
+            p.years.push(names[i].1.clone())
+        }
+        p.total = p.albums.len()
+    } else {
+        p.title = k.album.clone()
+        p.artist = k.artist.clone()
+        p.year = "2021"
+        let cover: u64 = 2
+        for it in all { if it.album == k.album { cover = number(it.art) } }
+        let names: [(str, u64); 7] = [("Harbor in June", 204), ("Low Tide Radio", 251), ("Kettle Song", 158), ("Ropewalk", 233), ("What the Ferry Knew", 312), ("Lamp Room", 187), ("Slack Water", 276)]
+        for n in names { p.songs.push(track(cover, n.0, k.artist, k.album, n.1)) }
+        p.art = "demo/0$cover"
+        p.whole = track(cover, k.album, k.artist, k.album, 0)
+        p.whole.id = "whole"
+        p.whole.container = true
+    }
+    bloodson.app.hear(mut s, .Page { page: p })
+}
+
 priv fn turn(mut s: bloodson.app.State, to: u64) {
     s.now.index = to + 1
     s.now.track = s.items[to].clone()
@@ -267,6 +298,12 @@ pub fn state(page: str) -> bloodson.app.State {
             let song = s.words.song.clone()
             sing(mut s, song)
             let _ = s.words.follow(s.elapsed_ms)
+        }
+        "artist" | "album" => {
+            let kind: bloodson.catalog.Kind = if page == "artist" { .Artist } else { .Album }
+            bloodson.app.update(mut s, .OpenPage(kind, .None))
+            look_up(mut s, bloodson.catalog.seek_for(kind, s.now.track))
+            s.picked_found = .Some((.Top, 0))
         }
         "mini" => { s.mini = true; s.menubar = true }
         "services" => s.section = .Services

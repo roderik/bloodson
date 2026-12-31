@@ -31,6 +31,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `soap.blood`, `model.blood` | Build requests and read replies. No I/O |
 | `player.blood`, `control.blood` | Read from a speaker, and change a speaker |
 | `catalog.blood`, `finder.blood` | Search |
+| `pages.blood`, `pages_view.blood` | Artist and album pages: looking them up, and drawing them |
 | `worker.blood` | The background task that owns speaker traffic |
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |

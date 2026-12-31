@@ -1,0 +1,130 @@
+/// Draws artist and album pages, and the ways to them.
+namespace bloodson.view
+
+/// Text that opens a page.
+priv fn link(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, text: str, label: str, width: f32, size: f32, move msg: bloodson.app.Msg) {
+    let st = v.style(ui.Style {
+        radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16)), hover_color: .Some(c.lead)
+        text_align: .Some(.Left), ..face(size, ui.FACE_REGULAR, c.soft)
+    })
+    v.button_box(key, fit(mut v, text, width, size, ui.FACE_REGULAR), .Fixed { pt: width }, .Fixed { pt: std.f32.ceil(size * 1.6) }, st, move msg)
+    v.describe_label(label)
+}
+
+priv fn wide_of(mut v: ui.View<bloodson.app.Msg>, text: str, size: f32) -> f32 { std.f32.ceil(v.measure_text(text, ui.Font.sized(size, ui.FACE_REGULAR))) + 2.0 }
+
+/// Artist and album under the playing title. Each opens its page.
+priv fn credits(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let t = s.now.track
+    // A title track does not repeat its name.
+    let album = if t.album == t.title && !t.album.is_empty() { "Album" } else { t.album.clone() }
+    v.row("sub", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 23.0 }, align: .Center }) { mut v =>
+        let dot: f32 = if t.artist.is_empty() || album.is_empty() { 0.0 } else { 16.0 }
+        let room = width - dot
+        let first = if t.artist.is_empty() { 0.0 } else { std.num.min(wide_of(mut v, t.artist, 14.0), room) }
+        let second = if album.is_empty() { 0.0 } else { std.num.min(wide_of(mut v, album, 14.0), room) }
+        // Without room for both, the shorter one stays whole when it needs less than half.
+        if first + second > room { if second <= room * 0.5 { first = room - second } else { first = std.num.min(first, room * 0.5); second = room - first } }
+        if first > 0.0 { link(mut v, c, "artist", t.artist, "Open the artist ${t.artist}", first, 14.0, .OpenPage(.Artist, .None)) }
+        if dot > 0.0 { v.text_box("dot", "·", .Fixed { pt: dot }, .Hug, v.style(ui.Style { text_align: .Some(.Center), ..face(14.0, ui.FACE_REGULAR, c.soft) })); v.decorative() }
+        if second > 0.0 { link(mut v, c, "album", album, "Open the album ${t.album}", second, 14.0, .OpenPage(.Album, .None)) }
+    }
+}
+
+/// The buttons under a selected result that open its artist and album.
+priv fn ways(mut v: ui.View<bloodson.app.Msg>, c: Ink, k: bloodson.app.Shelf, i: u64, it: bloodson.model.Item) {
+    // In the folders of other services an artist's name may be anything, such as a description.
+    let song = k is .More(_) && !it.container && !bloodson.control.is_stream(it.uri)
+    let artist = !it.artist.is_empty() && (k == .Songs || k == .Albums || song)
+    let album = k == .Albums || !it.album.is_empty() && (k == .Songs || k == .Top || song)
+    if !artist && !album { return }
+    v.row("ways", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 8.0, pad: ui.Insets { left: 62.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        if artist { push(mut v, c, "artist", "Open artist", false, .OpenPage(.Artist, .Some((k, i)))) }
+        if album { push(mut v, c, "album", "Open album", false, .OpenPage(.Album, .Some((k, i)))) }
+    }
+}
+
+priv fn leaf_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, at: u64, width: f32) {
+    let p = s.leaves[at]
+    let symbol = if p.seek.kind == .Artist { "person" } else { "square.stack" }
+    if p.waiting { blank(mut v, c, symbol, "Loading…", "") { _v => }; return }
+    if !p.trouble.is_empty() {
+        let title = fit(mut v, p.trouble, width - 80.0, 17.0, ui.FACE_SEMIBOLD)
+        blank(mut v, c, symbol, title, if p.silent { "Check your internet connection." } else { "These pages come from Apple Music's public catalog." }) { mut v =>
+            if p.silent { v.row("go", ui.Box { w: .Hug, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => push(mut v, c, "again", "Try again", true, .PageAgain) } }
+        }
+        return
+    }
+    v.scroll("page", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 16.0 } }) { mut v =>
+        if s.apple.is_empty() { v.text("hint", "To play this, add Apple Music to your speakers and play one track from it.", v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(12.0, ui.FACE_REGULAR, c.warn) })) }
+        if p.seek.kind == .Artist { artist_body(s, mut v, c, p, width) } else { album_body(s, mut v, c, p, width) }
+    }
+}
+
+priv fn artist_body(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, p: bloodson.catalog.Page, width: f32) {
+    let left = (width - 80.0) * 0.54
+    let right = width - 80.0 - left
+    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        say(mut v, "name", p.title, width - 64.0, 28.0, ui.FACE_SEMIBOLD, c.text)
+        v.describe_heading()
+    }
+    v.row("cols", ui.Box { gap: 32.0 }) { mut v =>
+        v.col("songs", ui.Box { w: .Fixed { pt: left } }) { mut v => shelf(s, mut v, c, "top", "Most played", .Top, left) }
+        v.col("albums", ui.Box { w: .Fixed { pt: right } }) { mut v =>
+            shelf(s, mut v, c, "discs", "Albums", .Discs, right)
+            if p.total > p.albums.len() { v.text("rest", "The newest ${p.albums.len()} of ${p.total}.", v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..face(12.0, ui.FACE_REGULAR, c.soft) })) }
+        }
+    }
+}
+
+priv fn album_body(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, p: bloodson.catalog.Page, width: f32) {
+    let side: f32 = if width < 760.0 { 160.0 } else { 220.0 }
+    let words = width - 48.0 - side - 24.0
+    v.row("head", ui.Box { h: .Fixed { pt: side + 20.0 }, gap: 24.0 }) { mut v =>
+        v.col("large", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(c.group) }) }) { mut v =>
+            let img = s.cover(p.art)
+            if img.is_none() { bloodson.symbols.draw(mut v, "note", "music.note", side * 0.5, side * 0.3, ui.FACE_REGULAR, c.track) } else { v.image("picture", ui.Size { w: side, h: side }, img) }
+        }
+        if s.cover(p.art).is_none() { v.decorative() } else { v.describe_image("Cover of ${p.title}") }
+        v.col("words", ui.Box { w: .Fixed { pt: words }, h: .Fixed { pt: side }, justify: .Center, gap: 5.0 }) { mut v =>
+            say(mut v, "title", p.title, words, 26.0, ui.FACE_SEMIBOLD, c.text)
+            v.describe_heading()
+            link(mut v, c, "artist", p.artist, "Open the artist ${p.artist}", std.num.min(wide_of(mut v, p.artist, 16.0), words), 16.0, .OpenPage(.Artist, .Some((.Whole, 0))))
+            let length: u64 = 0
+            for it in p.songs { length += it.seconds }
+            let count = if p.songs.len() == 1 { "1 track" } else { "${p.songs.len()} tracks" }
+            say(mut v, "facts", "${if p.year.is_empty() { "" } else { "${p.year} · " }}$count · ${(length + 30) / 60} min", words, 13.0, ui.FACE_REGULAR, c.soft)
+            v.row("do", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                push(mut v, c, "play", "Play all", true, .PlayFound(.Whole, 0))
+                push(mut v, c, "add", "Add to the queue", false, .QueueFound(.Whole, 0, false))
+                push(mut v, c, "keep", "Add to a playlist…", false, .KeepFound(.Whole, 0))
+            }
+        }
+    }
+    v.col("tracks", ui.Box {}) { mut v => for i in 0..p.songs.len() { album_track(s, mut v, c, p, i, width - 48.0) } }
+}
+
+priv fn album_track(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, p: bloodson.catalog.Page, i: u64, width: f32) {
+    let it = p.songs[i]
+    let on = s.picked_found == .Some((.Top, i))
+    let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group }) })
+    let words = width - 20.0 - 28.0 - 24.0 - 134.0
+    v.row_ix(i, ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.on_click(.ClickFound(.Top, i))
+        v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
+        v.text_box("n", "${i + 1}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.soft) }))
+        // Guests and compilations name the artist of the track.
+        let guest = it.artist != p.artist
+        v.row("words", ui.Box { w: .Fixed { pt: words }, align: .Center }) { mut v =>
+            say(mut v, "title", it.title, if guest { words * 0.6 - 12.0 } else { words }, 14.0, ui.FACE_MEDIUM, c.text)
+            if guest { v.spacer("gap", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }); say(mut v, "who", it.artist, words * 0.4, 13.0, ui.FACE_REGULAR, c.soft) }
+        }
+        v.row("end", ui.Box { w: .Fixed { pt: 134.0 }, align: .Center, justify: .End, gap: 2.0 }) { mut v =>
+            if !on { if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(13.0, c.soft))) }; return }
+            icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayFound(.Top, i))
+            icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueFound(.Top, i, true))
+            icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueFound(.Top, i, false))
+            icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 30.0, false, .KeepFound(.Top, i))
+        }
+    }
+}

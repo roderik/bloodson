@@ -99,8 +99,18 @@ priv fn forget(mut s: bloodson.app.State, gone: ui.ImageId) {
 /// Covers kept in the window; the oldest go first.
 priv const KEPT: u64 = 48
 
+/// An artist page lists more covers than that.
+priv const KEPT_PAGE: u64 = 128
+
 /// Whether a small cover URL is shown on the current page (so offscreen arrivals skip GPU redraws).
 priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
+    if s.leaf() is .Some(at) {
+        let p = s.leaves[at]
+        if p.seek.kind == .Album { return p.art == url }
+        for it in p.songs { if it.art == url { return true } }
+        for it in p.albums { if it.art == url { return true } }
+        return false
+    }
     match s.section {
         .Now => {
             let from = s.now.index
@@ -129,16 +139,17 @@ priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
 
 priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, url: str, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
     let fresh = ui.ImageId.none()
-    let old = ui.ImageId.none()
-    if s.thumbs.len() >= KEPT {
+    let old: Vec<ui.ImageId> = []
+    let most = if s.leaf().is_some() { KEPT_PAGE } else { KEPT }
+    while s.thumbs.len() >= most {
         let gone = s.thumbs.remove(0) catch { _ => return }
-        old = gone.image
-        forget(mut s, old)
+        old.push(gone.image)
+        forget(mut s, gone.image)
         let _ = s.thumb_map.remove(gone.url)
         let _ = s.asked.remove(gone.url)
     }
     let _ = r.with_window(.Main) { mut w =>
-        if !old.is_none() { w.release_image(old) }
+        for x in old { if !x.is_none() { w.release_image(x) } }
         fresh = w.upload_image(rgba.view_of(), side, side)
     }
     if !fresh.is_none() {
@@ -209,7 +220,7 @@ priv fn sync_clock_overlay(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: b
         if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
         return
     }
-    let is_now = s.section == .Now
+    let is_now = s.on_now()
     let (br_opt, tr_opt) = clock_rects(mut r, is_now)
     let (.Some(br), .Some(tr)) = (br_opt, tr_opt) else {
         if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
@@ -352,6 +363,10 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         if lines is .None {
             for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
             for k in s.clerks.clone() { bloodson.demo.serve(mut s, k); r.invalidate_all() }
+            for a in s.asks.clone() {
+                if a is .Page { seek, .. } { bloodson.demo.look_up(mut s, seek); r.invalidate_all() }
+                if a is .Large { url } { show_cover(mut r, mut s, url, 600, bloodson.demo.paint(bloodson.demo.number(url), 600)); r.invalidate_all() }
+            }
             for k in s.says.clone() { if k is .Say { rooms, .. } { let _ = bloodson.app.hear(mut s, .Note { text: "Said in ${bloodson.herald.names(rooms)}" }); r.invalidate_all() } }
             for k in s.casts.clone() { bloodson.app.hear(mut s, .Casting { host: if k is .Start { host, .. } { host.clone() } else { "" } }); r.invalidate_all() }
             for a in s.asks.clone() { if a is .Words { song } { bloodson.demo.sing(mut s, song); r.invalidate_all() } }

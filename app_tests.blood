@@ -578,6 +578,9 @@ test "lyrics are asked for once per track, and only while they are open" {
     assert songs_asked(s) == 3
     s.asks.clear()
     s.now.track = s.items[5].clone()
+    update(mut s, .OpenPage(.Artist, .None))
+    want_words(mut s)
+    assert songs_asked(s) == 0
     update(mut s, .Show(.Rooms))
     want_words(mut s)
     assert songs_asked(s) == 0
@@ -594,4 +597,75 @@ test "a click on a line plays from there" {
     assert seconds == to
     update(mut s, .SingFrom(999))
     assert s.outbox.len() == 1
+}
+
+priv fn tune_of(n: str) -> bloodson.model.Item { bloodson.model.Item { id: n.clone(), title: "Song $n", artist: "Halden", album: "Workshop", uri: "x-sonosapi-hls-static:song%3a$n?sid=204&flags=8232&sn=3" } }
+
+priv fn disc(n: str) -> bloodson.model.Item { bloodson.model.Item { id: n.clone(), title: "Album $n", artist: "Halden", album: "Album $n", art: "https://art.test/$n", container: true, uri: "x-rincon-cpcontainer:1004206calbum%3a$n?sid=204&flags=8300&sn=3" } }
+
+priv fn on_artist() -> State {
+    let s = home()
+    s.section = .Now
+    s.items = [tune_of("11")]
+    s.now.track = tune_of("11")
+    s.now.index = 1
+    update(mut s, .OpenPage(.Artist, .None))
+    s
+}
+
+test "a page opens from the playing track, and an album from there, with a way back" {
+    let s = on_artist()
+    assert s.asks.len() == 1 && s.asks[0] is .Page { .. }
+    let seek = s.leaves[0].seek.clone()
+    assert seek.near == "11" && seek.artist == "Halden" && s.leaves[0].waiting && s.list_title() == "Artist" && !s.on_now()
+    s.asks.clear()
+    hear(mut s, .Page { page: bloodson.catalog.Page { id: seek.id(), seek: seek.clone(), title: "Halden", songs: [tune_of("12")], albums: [disc("22")], years: ["2019"] } })
+    assert !s.leaves[0].waiting && s.asks.len() == 1 && s.asks[0] is .Covers { .. }
+    update(mut s, .PlayFound(.Top, 0))
+    let .PlayItem { item } = s.outbox[0] else { assert false; return }
+    assert item.id == "12"
+    s.outbox.clear()
+    update(mut s, .ClickFound(.Discs, 0))
+    assert s.path.len() == 2 && s.path[1].id == "page:album:22" && s.leaves.len() == 2
+    update(mut s, .Back)
+    assert s.leaf() == .Some(0) && s.outbox.is_empty()
+    update(mut s, .Back)
+    // The queue is still there and only gets a fresh look.
+    assert s.on_now() && s.items.len() == 1 && s.outbox.len() == 1 && s.outbox[0] is .Open { .. }
+}
+
+test "an album page plays, queues and keeps the whole album" {
+    let s = on_artist()
+    let id = s.path[0].id.clone()
+    hear(mut s, .Page { page: bloodson.catalog.Page { id, artist_number: "7", whole: disc("22"), songs: [tune_of("11")] } })
+    update(mut s, .PlayFound(.Whole, 0))
+    update(mut s, .QueueFound(.Whole, 0, false))
+    assert s.outbox[0] is .PlayItem { .. } && s.outbox[1] is .Enqueue { after: 0, .. }
+    update(mut s, .KeepFound(.Whole, 0))
+    assert s.panel == .Keep && s.keeping.id == "22"
+    update(mut s, .OpenPage(.Artist, .Some((.Whole, 0))))
+    assert s.path[1].id == "page:artist:7"
+}
+
+test "a late page changes nothing on screen, and a silent one can be asked for again" {
+    let s = on_artist()
+    let seek = s.leaves[0].seek.clone()
+    assert !hear_changed(mut s, .Page { page: bloodson.catalog.Page { id: "page:artist:1" } })
+    assert hear_changed(mut s, .Page { page: bloodson.catalog.Page { id: seek.id(), seek: seek.clone(), trouble: "x", silent: true } })
+    s.asks.clear()
+    update(mut s, .PageAgain)
+    assert s.asks.len() == 1 && s.asks[0] is .Page { .. } && s.leaves.len() == 1 && s.leaves[0].waiting
+}
+
+test "a page never goes to a speaker as a list, and a search leaves it" {
+    let s = on_artist()
+    s.stale = true
+    hear(mut s, .Rooms { groups: s.groups.clone() })
+    assert s.outbox.len() == 1 && s.outbox[0] is .Select { .. }
+    update(mut s, .Show(.Search))
+    s.found.songs = [tune_of("11")]
+    update(mut s, .OpenPage(.Album, .Some((.Songs, 0))))
+    assert s.leaf().is_some()
+    update(mut s, .Find("moon"))
+    assert s.leaf().is_none() && s.section == .Search
 }

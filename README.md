@@ -54,6 +54,12 @@ Which services you added is kept on the speakers, so every computer with Bloodso
   <img src="docs/search-light.png" alt="Search results: songs, albums and radio">
 </picture>
 
+### Open an artist or an album
+
+Click the artist or the album under the title on Now Playing, or select a search result and press **Open artist** or **Open album**. An artist's page has the most played songs and the albums, newest first. An album's page has every track in order: play all of it, add it to the queue or keep it in a playlist. Esc goes back.
+
+The pages come from Apple Music's public catalog. Music from other services is looked up there by name, and Bloodson says so when nothing matches. Playing from a page uses the Apple Music account on your speakers.
+
 ### Control every room
 
 A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
@@ -195,6 +201,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 | To | What | When |
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
+| Apple | The number of a track, album or artist, or their names, and your country | You open an artist or album page |
 | TuneIn | Search words | You search |
 | A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
 | LRCLIB | Title, artist, album and length of the playing track | The lyrics are open, once per track. Replies stay on your computer |

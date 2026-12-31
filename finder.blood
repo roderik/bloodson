@@ -8,6 +8,10 @@ pub struct Want { pub url: str, pub song: str = "" }
 pub enum Ask {
     Search { term: str, country: str, account: str }
     Covers { list: Vec<Want>, country: str }
+    /// Looks up an artist or album page.
+    Page { seek: bloodson.catalog.Seek, country: str, account: str }
+    /// Wants a cover in the large size.
+    Large { url: str }
     /// Wants the playing cover at once, enlarged from the small one on disk.
     Stand { url: str }
     /// Keeps the view for the next start.
@@ -75,8 +79,13 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 notify(out, .Found { term: term.clone(), found })
             }
         }
+        for a in batch { if a is .Page { seek, country, account } { notify(out, .Page { page: bloodson.catalog.page(seek, country, account) }) } }
         for a in batch {
             match a {
+                .Large { url } => {
+                    let rgba = bloodson.worker.large(url, cache)
+                    if !rgba.is_empty() { notify(out, .Cover { url: url.clone(), side: bloodson.worker.ART_SIDE.to_u64(), rgba }) }
+                }
                 .Covers { list, country } => {
                     let rest = kept(list, cache, out)
                     if !rest.is_empty() { sort(rest, country, mut quick, mut slow) }
