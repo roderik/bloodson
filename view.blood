@@ -885,7 +885,7 @@ priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
             let here = s.is_current(s.groups[g])
             v.col_ix(g, ui.Box { w: .Fixed { pt: w }, gap: 0.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 8.0), border_w: if here { 1.5 } else { 0.0 }, border: .Some(c.lead) }) }) { mut v =>
                 v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 10.0 }) { mut v =>
-                    v.text("name", fit(mut v, s.groups[g].label(), w - 330.0, 14.0, ui.FACE_SEMIBOLD), v.style(face(14.0, ui.FACE_SEMIBOLD, c.text)))
+                    say(mut v, "name", s.groups[g].label(), std.num.max(w - 330.0, 80.0), 14.0, ui.FACE_SEMIBOLD, c.text)
                     v.describe_heading()
                     if here { v.text("here", "Controlled by this window", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
                     v.space()
@@ -1282,7 +1282,7 @@ priv fn speaker_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
         if s.speaker.touch is .Some(on) { toggle(mut v, c, "touch", "Buttons on the speaker work", on, .Touch) }
         if s.speaker.line_in is .Some(name) {
             v.row("line_in", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
-                v.text("name", if name == "Line-in" { "Line-in" } else { fit(mut v, "Line-in: $name", 250.0, 13.0, ui.FACE_REGULAR) }, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+                say(mut v, "name", if name == "Line-in" { "Line-in" } else { "Line-in: $name" }, 250.0, 13.0, ui.FACE_REGULAR, c.text)
                 v.space()
                 push(mut v, c, "play", "Play line-in", false, .LineIn)
             }
@@ -1386,7 +1386,7 @@ priv fn command_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
                         v.on_click(.Do(i))
                         v.describe_click_label("${all[i].title}, ${all[i].hint}")
                         bloodson.symbols.draw(mut v, "sym", all[i].symbol, 22.0, 15.0, ui.FACE_MEDIUM, c.lead)
-                        v.text("title", fit(mut v, all[i].title, 340.0, 14.0, ui.FACE_MEDIUM), v.style(face(14.0, ui.FACE_MEDIUM, c.text)))
+                        say(mut v, "title", all[i].title, 340.0, 14.0, ui.FACE_MEDIUM, c.text)
                         v.space()
                         v.text_box("hint", all[i].hint, .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
                     }
