@@ -66,7 +66,7 @@ The pages come from Apple Music's public catalog. Music from other services is l
 
 ### Control every room
 
-A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
+Use − and + beside the main volume slider to change it by one. A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">

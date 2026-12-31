@@ -347,6 +347,13 @@ priv fn page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, ke
     }
 }
 
+/// One point quieter or louder.
+priv fn volume_step(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, up: bool) {
+    let st = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16)), text_align: .Some(.Center), ..face(17.0, ui.FACE_MEDIUM, c.text) })
+    v.button_box(key, if up { "+" } else { "−" }, .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, st, .VolumeBy(if up { 1 } else { -1 }))
+    v.describe_label(if up { "Increase volume by one" } else { "Decrease volume by one" })
+}
+
 /// Where the music plays, kept together with the volume it changes.
 priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     let gi: Option<u64> = .None
@@ -374,9 +381,11 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
             v.space()
             bloodson.symbols.draw(mut v, "more", "chevron.up.chevron.down", 14.0, 11.0, ui.FACE_MEDIUM, c.soft)
         }
-        v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0 }) { mut v =>
+        v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 1.0 }) { mut v =>
             icon(mut v, c, "mute", if s.now.muted { "Unmute $place" } else { "Mute $place" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 30.0, s.now.muted, .Mute)
-            slider(mut v, c, "slide", "Volume in $place${group_words(s)}", s.now.volume.to_f32() / 100.0, 118.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
+            volume_step(mut v, c, "quieter", false)
+            slider(mut v, c, "slide", "Volume in $place${group_words(s)}", s.now.volume.to_f32() / 100.0, 78.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
+            volume_step(mut v, c, "louder", true)
             v.text_box("num", "${s.now.volume}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
         }
     }

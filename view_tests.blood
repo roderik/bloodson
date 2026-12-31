@@ -248,3 +248,18 @@ test "the plus button is there for a station and not for a TV" {
     s.now.station = bloodson.model.Item {}
     assert frame(s, 1080.0, 720.0).rect_of(keep.child(uri).child("top").child("keep")).is_none()
 }
+
+test "volume buttons step by one and stop at the limits" {
+    let level = root().child("rail").child("output").child("level")
+    for up in [true, false] {
+        let s = bloodson.demo.state("")
+        s.now.volume = if up { 99 } else { 1 }
+        let scene = frame(s, 860.0, 560.0)
+        let id = level.child(if up { "louder" } else { "quieter" })
+        for _ in 0..2u64 {
+            scene.input_with(mut s, .Activate { id }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+        }
+        assert s.now.volume == if up { 100 } else { 0 }
+        assert s.outbox.len() == 1 && s.outbox[0] is .Volume
+    }
+}
