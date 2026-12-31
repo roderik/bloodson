@@ -6,7 +6,8 @@ BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
 export BLOOD_CPU=x86-64-v2
 name="Bloodson-$(scripts/version.sh)-windows-x86_64"
 mkdir -p "dist/$name"
-"$BLOOD" build main.blood --release -o "dist/$name/Bloodson.exe"
+# --opt z without --lto full: full LTO on Windows x86-64-v2 drops compiler-rt f16 libcalls (__truncsfhf2/__extendhfsf2).
+"$BLOOD" build main.blood --release --opt z -o "dist/$name/Bloodson.exe"
 cp assets/symbols/symbols.ttf LICENSE "dist/$name/"
 cp assets/symbols/LICENSE "dist/$name/LICENSE-symbols"
 # The Microsoft C++ runtime, which not every Windows has. `-find` prints one path per version.

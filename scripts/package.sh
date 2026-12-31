@@ -11,7 +11,7 @@ base="${version%%-*}"
 app=dist/Bloodson.app
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-"$BLOOD" build main.blood --release -o "$app/Contents/MacOS/Bloodson"
+"$BLOOD" build main.blood --release --opt z --lto full -o "$app/Contents/MacOS/Bloodson"
 [ -f assets/icon/AppIcon.icns ] && cp assets/icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -8,7 +8,7 @@ arch="$(uname -m)"
 [ "$arch" != x86_64 ] || export BLOOD_CPU=x86-64-v2
 name="Bloodson-$(scripts/version.sh)-linux-$arch"
 mkdir -p "dist/$name"
-"$BLOOD" build main.blood --release -o "dist/$name/Bloodson"
+"$BLOOD" build main.blood --release --opt z --lto full -o "dist/$name/Bloodson"
 cp assets/symbols/symbols.ttf assets/icon/bloodson.png linux/bloodson.desktop linux/install.sh LICENSE "dist/$name/"
 cp assets/symbols/LICENSE "dist/$name/LICENSE-symbols"
 tar -czf "dist/$name.tar.gz" -C dist "$name"
