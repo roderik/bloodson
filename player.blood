@@ -78,8 +78,7 @@ pub fn neighbors(own: std.sys.Ipv4Addr) -> Vec<str> {
     out
 }
 
-/// Local addresses that accept a connection on the player port. Used when no search reply arrives:
-/// the macOS firewall drops them for programs it does not know, while outgoing connections work.
+/// Local addresses that accept a connection on the player port.
 pub fn sweep() -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
     let found: Vec<str> = []
     let mine = std.sys.Net.local_addrs() catch { _ => return found }
@@ -87,7 +86,7 @@ pub fn sweep() -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
         let hosts = neighbors(own)
         if hosts.is_empty() { continue }
         let open = std.sync.Mutex.new<Vec<str>>([])
-        std.tasks.for_n_bounded(hosts.len(), 48) { i =>
+        std.tasks.for_n_bounded(hosts.len(), 128) { i =>
             let ip = std.sys.Ipv4Addr.parse(hosts[i]) catch { _ => return }
             let wait = std.os.Timespec { sec: 0, nsec: 500_000_000 }
             let fd = std.sys.Net.connect(.V4 { ip, port: 1400 }, .Some(wait)) catch { _ => return }
@@ -100,10 +99,14 @@ pub fn sweep() -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
     found
 }
 
-/// A player that answers, or `None` when there is none on this network.
+/// A player that answers, or `None` when there is none on this network. On a Mac the multicast search
+/// comes last: waiting for its replies counts as taking incoming connections, and the firewall asks
+/// about that. The sweep only connects outwards.
 pub fn find() -> Option<str> needs { http.Client, std.sys.Net, std.tasks.Tasks } {
-    for h in discover(2_500) { if (try groups(h)).is_ok() { return .Some(h.clone()) } }
+    let quiet = std.os.target() is .MacOs
+    if !quiet { for h in discover(2_500) { if (try groups(h)).is_ok() { return .Some(h.clone()) } } }
     for h in sweep() { if (try groups(h)).is_ok() { return .Some(h.clone()) } }
+    if quiet { for h in discover(2_500) { if (try groups(h)).is_ok() { return .Some(h.clone()) } } }
     .None
 }
 
@@ -176,15 +179,32 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     }
 }
 
-/// One page of a list, and how long the whole list is.
-pub struct Page { pub items: Vec<bloodson.model.Item>, pub total: u64 }
+/// The parts of `Now` that tell whether anything changed, in two or three short questions instead of six.
+@derive(Eq, Show)
+pub struct Pulse { pub state: str = "", pub track: str = "", pub volume: u64 = 0 }
+
+pub fn pulse(host: str) -> Pulse needs { http.Client } fails { Error } {
+    let transport = call(host, .Transport, "GetTransportInfo", [instance()])?
+    let position = call(host, .Transport, "GetPositionInfo", [instance()])?
+    let place = bloodson.soap.field(position, "Track") ?? ""
+    let uri = bloodson.soap.field(position, "TrackURI") ?? ""
+    // A radio stream changes only its title.
+    let words = bloodson.soap.field(position, "TrackMetaData") ?? ""
+    Pulse {
+        state: bloodson.soap.field(transport, "CurrentTransportState") ?? "", track: "$place $uri $words"
+        volume: number(call(host, .GroupVolume, "GetGroupVolume", [instance()])?, "CurrentVolume")
+    }
+}
+
+/// One page of a list, and how long the whole list is. `version` changes with every edit.
+pub struct Page { pub items: Vec<bloodson.model.Item>, pub total: u64, pub version: u64 }
 
 pub fn browse(host: str, id: str, from: u64, count: u64) -> Page needs { http.Client } fails { Error } {
     let doc = call(host, .Content, "Browse", [
         bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("BrowseFlag", "BrowseDirectChildren"), bloodson.soap.arg("Filter", "*"),
         bloodson.soap.arg("StartingIndex", "$from"), bloodson.soap.arg("RequestedCount", "$count"), bloodson.soap.arg("SortCriteria", ""),
     ])?
-    Page { items: bloodson.model.parse_didl(bloodson.soap.field(doc, "Result") ?? ""), total: number(doc, "TotalMatches") }
+    Page { items: bloodson.model.parse_didl(bloodson.soap.field(doc, "Result") ?? ""), total: number(doc, "TotalMatches"), version: number(doc, "UpdateID") }
 }
 
 /// The bytes of an artwork address, or none when it cannot be read.

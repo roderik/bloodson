@@ -22,6 +22,9 @@ pub enum Order {
     Remove { position: u64, uri: str }
     Move { from: u64, to: u64, uri: str }
     Clear
+    /// Puts entries back from the 1-based `at`, or at the end for 0. With `track` the queue becomes the
+    /// source again at that track, and plays when `play` is set.
+    Restore { items: Vec<bloodson.model.Item>, at: u64, track: u64, play: bool }
     Save { title: str }
     RoomVolume { member_host: str, level: u64 }
     /// Asks for the sound settings of one room.
@@ -63,6 +66,10 @@ pub enum News {
     Replaced
     /// Why updates do not work here. Shown in the About panel only.
     UpdateNote { text: str }
+    /// The queue was emptied. These were its entries, the track it was at, and whether it played.
+    Cleared { items: Vec<bloodson.model.Item>, track: u64, play: bool }
+    /// Something worked that the window does not show by itself.
+    Note { text: str }
     /// `order` is what failed, when it can be sent again.
     Trouble { text: str, order: Option<Order> }
 }
@@ -81,6 +88,11 @@ struct Desk {
     list: str = "Q:0"
     art: str = ""
     failures: u64 = 0
+    pulse: bloodson.player.Pulse = bloodson.player.Pulse {}
+    /// Version of the queue last sent to the window.
+    version: u64 = 0
+    /// Half seconds left in which the players are asked often, because somebody is at the controls.
+    brisk: u64 = 0
     /// Rooms of the selected group.
     members: Vec<bloodson.model.Member> = []
     memory: str = ""
@@ -90,8 +102,13 @@ struct Desk {
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
 
-/// Runs until `Quit` or until the window closes the channel. Waits for an order for up to two seconds,
-/// then refreshes, so an order never waits for a poll interval. `memory` is the file that keeps the
+/// Half a second, the shortest time between two questions.
+priv const BEAT: u64 = 500_000_000
+priv const BRISK: u64 = 120
+
+/// Runs until `Quit` or until the window closes the channel. While music plays or somebody is at the
+/// controls the players are asked twice a second whether anything changed, otherwise every two seconds.
+/// They could also call back, but the firewall would have to let them in. An order never waits. `memory` is the file that keeps the
 /// last speaker found, so that the next start does not have to search; empty means no file.
 pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
@@ -114,21 +131,23 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
             }
         }
         if !d.seed.is_empty() {
-            if turn % 3 == 0 { rooms(mut d, out) }
+            if turn % 12 == 0 { rooms(mut d, out) }
             if !d.host.is_empty() {
-                refresh(mut d, out)
-                if turn % 2 == 0 { levels(d, out) }
-                if turn % 6 == 0 {
-                    if d.list == "Q:0" { list(d, out) }
+                if beat(mut d) || turn % 8 == 0 { refresh(mut d, out) }
+                if turn % 4 == 0 { levels(d, out); follow(mut d, out) }
+                if turn % 24 == 0 {
                     if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
                 }
             }
         }
-        turn += 1
-        match orders.recv_timeout(2_000_000_000) {
+        let step: u64 = if d.brisk > 0 || d.pulse.state == "PLAYING" { 1 } else { 4 }
+        turn = turn / step * step + step
+        d.brisk = if d.brisk > step { d.brisk - step } else { 0 }
+        match orders.recv_timeout(BEAT * step) {
             .Ok(first) => {
                 if !obey_all(mut d, orders, out, first.clone()) { return }
                 turn = 0
+                d.brisk = BRISK
             }
             .Err(.Timeout) => {}
             .Err(_) => return
@@ -163,7 +182,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             if !d.host.is_empty() { d.art = "" }
             d.host = host.clone()
             d.coordinator = coordinator.clone()
-            list(d, out)
+            list(mut d, out)
         }
         .Play => bloodson.control.play(h)?
         .Pause => bloodson.control.pause(h)?
@@ -177,11 +196,26 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .PlayItem { item } => bloodson.control.play_item(h, d.coordinator, item)?
         .Join { member_host, coordinator } => bloodson.control.join(member_host, coordinator)?
         .Leave { member_host, own, heir } => bloodson.control.leave(member_host, own, heir)?
-        .Open { id } => { d.list = id.clone(); list(d, out) }
-        .Enqueue { item, after } => { let _ = bloodson.control.enqueue(h, item, if after > 0 { after + 1 } else { 0 })?; list(d, out) }
-        .Remove { position, uri } => { if !still(d, out, position, uri)? { return }; bloodson.control.remove(h, position)?; list(d, out) }
-        .Move { from, to, uri } => { if !still(d, out, from, uri)? { return }; bloodson.control.move_track(h, from, to)?; list(d, out) }
-        .Clear => { bloodson.control.clear(h)?; list(d, out) }
+        .Open { id } => { d.list = id.clone(); list(mut d, out) }
+        .Enqueue { item, after } => {
+            let _ = bloodson.control.enqueue(h, item, if after > 0 { after + 1 } else { 0 })?
+            tell(out, .Note { text: if after > 0 { "“${item.title}” plays next" } else { "Added “${item.title}” to the queue" } })
+            list(mut d, out)
+        }
+        .Remove { position, uri } => { if !still(mut d, out, position, uri)? { return }; bloodson.control.remove(h, position)?; list(mut d, out) }
+        .Move { from, to, uri } => { if !still(mut d, out, from, uri)? { return }; bloodson.control.move_track(h, from, to)?; list(mut d, out) }
+        .Clear => {
+            let all = whole(h)?
+            let was = bloodson.player.now(h)?
+            bloodson.control.clear(h)?
+            tell(out, .Cleared { items: move all, track: was.index, play: was.state == .Playing })
+            list(mut d, out)
+        }
+        .Restore { items, at, track, play } => {
+            for i in 0..items.len() { bloodson.control.restore(h, items[i], if at > 0 { at + i } else { 0 })? }
+            if track > 0 { bloodson.control.stand_at(h, d.coordinator, track)?; if play { bloodson.control.play(h)? } }
+            list(mut d, out)
+        }
         .Save { title } => bloodson.control.save(h, title)?
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
         .Inspect { member_host } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host)? })
@@ -198,12 +232,37 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
     }
 }
 
+/// Every entry of the queue, so that clearing it can be undone.
+priv fn whole(host: str) -> Vec<bloodson.model.Item> needs { http.Client } fails { bloodson.player.Error } {
+    let all: Vec<bloodson.model.Item> = []
+    loop {
+        let p = bloodson.player.browse(host, "Q:0", all.len(), LIST_MAX)?
+        for it in p.items { all.push(it.clone()) }
+        if p.items.is_empty() || all.len() >= p.total { return all }
+    }
+}
+
+/// Whether anything changed since the last question.
+priv fn beat(mut d: Desk) -> bool needs { http.Client } {
+    let p = bloodson.player.pulse(d.host) catch { _ => return false }
+    if p == d.pulse { return false }
+    d.pulse = move p
+    true
+}
+
+/// Reads the queue again when somebody changed it.
+priv fn follow(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+    if d.list != "Q:0" { return }
+    let p = bloodson.player.browse(d.host, "Q:0", 0, 1) catch { _ => return }
+    if p.version != d.version { list(mut d, out) }
+}
+
 /// Whether the queue still holds `uri` at `position`. Somebody else may have changed it meanwhile.
-priv fn still(d: Desk, out: std.sync.Channel<News>, position: u64, uri: str) -> bool needs { http.Client } fails { bloodson.player.Error } {
+priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str) -> bool needs { http.Client } fails { bloodson.player.Error } {
     let there = bloodson.player.browse(d.host, "Q:0", position - 1, 1)?
     if there.items.len() == 1 && there.items[0].uri == uri { return true }
     tell(out, .Trouble { text: "The queue was changed elsewhere, so nothing was done. This is the queue as it is now.", order: .None })
-    list(d, out)
+    list(mut d, out)
     false
 }
 
@@ -263,8 +322,9 @@ priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> {
     small.pixels
 }
 
-priv fn list(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     if d.host.is_empty() { return }
     let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text(), order: .Some(.Open { id: d.list.clone() }) }); return } }
+    if d.list == "Q:0" { d.version = p.version }
     tell(out, .List { host: d.host.clone(), id: d.list.clone(), items: p.items.clone(), total: p.total })
 }

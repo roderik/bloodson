@@ -42,3 +42,10 @@ test "broken replies give no results" {
 }
 
 test "search words are escaped" { assert apple_url("a&b c", "song", "US").contains("term=a%26b+c&") }
+
+test "a queue entry gets the description its service needs" {
+    let it = described(bloodson.model.Item { title: "A & B", uri: "x-sonosapi-hls-static:song%3a42?sid=204&flags=8232&sn=1" })
+    assert it.meta.contains("id=\"00032020song%3a42\"") && it.meta.contains("A &amp; B") && it.meta.contains("SA_RINCON52231_")
+    let own = described(bloodson.model.Item { title: "x", uri: "x-file-cifs://nas/x.mp3" })
+    assert own.meta.contains("RINCON_AssociatedZPUDN")
+}

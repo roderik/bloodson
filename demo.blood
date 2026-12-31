@@ -79,6 +79,21 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             bloodson.app.hear(mut s, .List { host, id: id.clone(), items, total })
         }
         .Select { .. } => { s.now.track = queue()[5].clone(); s.now.index = 6; s.now.state = .Paused; s.queued = 10; s.items = queue(); s.total = 10; s.loading = false }
+        .Clear => {
+            let was = s.now.index
+            let all = queue()
+            let host = s.host.clone()
+            bloodson.app.hear(mut s, .Cleared { items: move all, track: was, play: true })
+            bloodson.app.hear(mut s, .List { host, id: "Q:0", items: [], total: 0 })
+        }
+        .Restore { items, at, .. } => {
+            let list = s.items.clone()
+            let to = if at == 0 { list.len() } else { std.num.min(at - 1, list.len()) }
+            for i in 0..items.len() { list.insert(to + i, items[i].clone()) catch { _ => return } }
+            let host = s.host.clone()
+            let total = list.len()
+            bloodson.app.hear(mut s, .List { host, id: "Q:0", items: list, total })
+        }
         .PutAlarm { alarm } => {
             let list: Vec<bloodson.model.Alarm> = []
             let known = false
@@ -164,6 +179,7 @@ pub fn state(page: str) -> bloodson.app.State {
         "group" => { s.section = .Rooms; bloodson.app.update(mut s, .EditGroup); bloodson.app.update(mut s, .GroupRoom(2)); bloodson.app.update(mut s, .GroupRoom(1)) }
         "away" => { s.away = "Living room + 1"; s.host = ""; let _ = s.groups.remove(0) catch { _ => return s } }
         "save" => { s.section = .Queue; s.panel = .Save }
+        "undo" => { s.section = .Queue; bloodson.app.update(mut s, .RemoveRow(4)) }
         "services" => s.section = .Services
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
         _ => {}

@@ -207,6 +207,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                 }
             }
         }
+        if s.undo.left > 0 { undo_pill(s, mut v, c) }
         match s.panel {
             .None => {}
             .Output => floating(mut v, c, ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 112.0 }, 280.0, false) { mut v => output_panel(s, mut v, c) }
@@ -227,6 +228,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     v.key(.Left, cmd, .Previous)
     v.key(.Up, cmd, .VolumeBy(3))
     v.key(.Down, cmd, .VolumeBy(-3))
+    if s.undo.orders.len() > 0 && s.section != .Search { v.key(.Char { ch: 'z' }, cmd, .Undo) }
     v.key(.Char { ch: 'f' }, cmd, .Show(.Search))
     v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
     let pages: [bloodson.app.Section; 8] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Alarms, .Services]
@@ -351,6 +353,23 @@ priv fn banner(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, 
             v.describe_live_polite()
             v.space()
             actions(mut v)
+        }
+    }
+}
+
+/// What just happened, above the player for a few seconds, with a way back.
+priv fn undo_pill(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let low: f32 = if s.section == .Now { 22.0 } else { STRIP_H + 16.0 }
+    v.col("undo", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: RAIL_W, top: 0.0, right: 0.0, bottom: low }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        let st = v.style(ui.Style {
+            overlay: true, corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets { left: 18.0, top: 0.0, right: 7.0, bottom: 0.0 }
+            fade_enter: true, fade_exit: true, enter_dy: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.24
+        })
+        v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+            v.text("text", fit(mut v, s.undo.text, 320.0, 13.0, ui.FACE_MEDIUM), v.style(face(13.0, ui.FACE_MEDIUM, c.text)))
+            v.describe_live_polite()
+            if s.undo.orders.len() > 0 { push(mut v, c, "back", "Undo", true, .Undo) }
+            icon(mut v, c, "close", "Dismiss", "xmark", 28.0, false, .UndoOff)
         }
     }
 }
@@ -940,7 +959,7 @@ priv fn save_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
 }
 
 priv fn clear_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
-    v.text("what", "This removes all ${s.total} tracks and stops the music in ${current_name(s)}.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    v.text("what", "This removes all ${s.total} tracks and stops the music in ${current_name(s)}. You can undo it for ten seconds.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
     v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
         push(mut v, c, "no", "Cancel", false, .ClosePanel)
         push(mut v, c, "yes", "Clear queue", true, .ClearQueue)

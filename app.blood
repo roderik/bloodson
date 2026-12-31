@@ -103,6 +103,9 @@ pub enum Msg {
     /// Follows nightly builds, or stable releases only.
     Nightly(bool)
     InstallUpdate
+    /// Takes back the last removal, clearing or grouping.
+    Undo
+    UndoOff
 }
 
 /// Player reports are ignored for this many ticks after a change made here, so that a control does
@@ -116,6 +119,13 @@ pub struct Holds { pub play: u64 = 0, pub volume: u64 = 0, pub mode: u64 = 0, pu
 priv fn down(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
 
 pub const TICK_MS: i64 = 250
+
+/// What just happened, shown for a while. `orders` take it back; without any it only informs.
+pub struct Undo { pub text: str = "", pub orders: Vec<bloodson.worker.Order> = [], pub left: u64 = 0 }
+
+/// Ticks an undo stays on offer, and a plain note stays readable.
+priv const UNDO_TICKS: u64 = 40
+priv const NOTE_TICKS: u64 = 12
 
 pub struct Thumb { pub url: str, pub image: ui.ImageId }
 
@@ -206,6 +216,7 @@ pub struct State {
     pub scrub: Option<f32> = .None
     /// An alarm is on its way; its editor closes when the speakers have it.
     pub saving: bool = false
+    pub undo: Undo = Undo {}
 }
 
 /// The list now on screen.
@@ -313,6 +324,11 @@ pub fn State.playing_row(s: State) -> u64 {
     if s.on_queue() { s.now.index } else { 0 }
 }
 
+priv fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
+    if s.stale { return }
+    s.undo = Undo { text: text.clone(), orders: move orders, left: UNDO_TICKS }
+}
+
 priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.outbox.push(move o) } }
 
 /// Starts from what the last run showed, so that the window is not empty while the speakers answer.
@@ -359,6 +375,7 @@ priv fn select(mut s: State, i: u64) {
     s.picked = .None
     s.trouble = ""
     s.failed = .None
+    s.undo = Undo {}
     s.items = []
     s.total = 0
     s.loading = true
@@ -450,6 +467,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let step = TICK_MS.to_u64()
             s.sleep_ms = if s.sleep_ms > step { s.sleep_ms - step } else { 0 }
             if s.click_left > 0 { s.click_left -= 1 }
+            if s.undo.left > 0 { s.undo.left -= 1; if s.undo.left == 0 { s.undo = Undo {} } }
             if s.search_wait > 0 {
                 s.search_wait -= 1
                 if s.search_wait == 0 { ask(mut s) }
@@ -457,6 +475,12 @@ pub fn update(mut s: State, move msg: Msg) {
             s.hold = Holds { play: down(s.hold.play), volume: down(s.hold.volume), mode: down(s.hold.mode), seek: down(s.hold.seek), levels: down(s.hold.levels) }
         }
         .Dismiss => { s.trouble = ""; s.failed = .None }
+        .UndoOff => s.undo = Undo {}
+        .Undo => {
+            let orders = s.undo.orders.clone()
+            s.undo = Undo {}
+            if s.ready() { for o in orders { send(mut s, o.clone()) } }
+        }
         .Again => {
             s.trouble = ""
             if s.failed is .Some(o) { let again = o.clone(); s.failed = .None; send(mut s, again) }
@@ -578,9 +602,11 @@ priv fn edit(mut s: State, msg: Msg) {
             if !s.on_queue() || i >= s.items.len() { return }
             let gone = s.items.remove(i) catch { _ => return }
             if s.total > 0 { s.total -= 1 }
+            s.queued = s.total
             if s.now.index > i + 1 { s.now.index -= 1 }
             s.picked = if s.items.is_empty() { .None } else { .Some(std.num.min(i, s.items.len() - 1)) }
             send(mut s, .Remove { position: i + 1, uri: gone.uri.clone() })
+            offer(mut s, "Removed “${gone.title}”", [.Restore { items: [gone.clone()], at: i + 1, track: 0, play: false }])
         }
         .MoveRow(from, to) => {
             if !s.on_queue() || from == to || from >= s.items.len() || to >= s.items.len() { return }
@@ -593,6 +619,7 @@ priv fn edit(mut s: State, msg: Msg) {
             else if at < from + 1 && at >= to + 1 { s.now.index = at + 1 }
             s.picked = .Some(to)
             send(mut s, .Move { from: from + 1, to: to + 1, uri })
+            if s.undo.orders.len() > 0 { s.undo = Undo {} }
         }
         .NudgePicked(step) => {
             let .Some(i) = s.picked else { return }
@@ -601,6 +628,7 @@ priv fn edit(mut s: State, msg: Msg) {
         }
         .ClearQueue => {
             s.panel = .None
+            s.queued = 0
             if s.on_queue() { s.items = []; s.total = 0; s.picked = .None }
             send(mut s, .Clear)
         }
@@ -754,6 +782,7 @@ priv fn regroup(mut s: State) {
     let members = s.members()
     let lead = s.coordinator.clone()
     let heir = s.heir()
+    let back = ungroup(s)
     for r in s.rooms() {
         if !s.grouped.contains(r.uuid) { continue }
         let inside = false
@@ -761,12 +790,33 @@ priv fn regroup(mut s: State) {
         if !inside { send(mut s, .Join { member_host: r.host.clone(), coordinator: lead.clone() }) }
     }
     for m in members { if m.uuid != lead && !s.grouped.contains(m.uuid) { send(mut s, .Leave { member_host: m.host.clone(), own: m.uuid.clone(), heir: .None }) } }
-    let .Some(next) = heir else { return }
+    let .Some(next) = heir else { offer(mut s, "Rooms grouped", move back); return }
     for m in members { if m.uuid == lead { send(mut s, .Leave { member_host: m.host.clone(), own: lead.clone(), heir: .Some(next.uuid.clone()) }) } }
     // The window goes with the music.
     s.coordinator = next.uuid.clone()
     s.host = next.host.clone()
     send(mut s, .Select { host: next.host.clone(), coordinator: next.uuid.clone() })
+    offer(mut s, "Rooms grouped", move back)
+}
+
+/// The orders that take `regroup` back: who joined leaves, or returns to the group it came from, and
+/// who left joins again. Music that a room gave up to join does not come back.
+priv fn ungroup(s: State) -> Vec<bloodson.worker.Order> {
+    let out: Vec<bloodson.worker.Order> = []
+    let lead = if s.heir() is .Some(h) { h.uuid.clone() } else { s.coordinator.clone() }
+    for g in s.groups {
+        for m in g.members {
+            let wanted = s.grouped.contains(m.uuid)
+            if g.coordinator == s.coordinator {
+                if !wanted { out.push(.Join { member_host: m.host.clone(), coordinator: lead.clone() }) }
+                continue
+            }
+            if !wanted { continue }
+            if m.uuid == g.coordinator || s.grouped.contains(g.coordinator) { out.push(.Leave { member_host: m.host.clone(), own: m.uuid.clone(), heir: .None }) }
+            else { out.push(.Join { member_host: m.host.clone(), coordinator: g.coordinator.clone() }) }
+        }
+    }
+    out
 }
 
 /// Applies everything but artwork, which needs the window.
@@ -838,9 +888,13 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
         .Trouble { text, order } => {
             s.installing = false
             s.saving = false
+            // What failed did not happen, so there is nothing to take back.
+            s.undo = Undo {}
             complain(mut s, text)
             s.failed = order.clone()
         }
+        .Cleared { items, track, play } => if !items.is_empty() { offer(mut s, "Cleared ${items.len()} tracks", [.Restore { items: items.clone(), at: 0, track, play }]) }
+        .Note { text } => s.undo = Undo { text: text.clone(), left: NOTE_TICKS }
         .Levels { levels } => if s.hold.levels == 0 { s.levels = levels.clone() }
         .Sound { member_host, sound } => if member_host == s.sound_room { s.sound = sound; s.sound_known = true }
         .Sleep { left } => s.sleep_ms = left * 1000

@@ -336,3 +336,52 @@ test "the cover of another room does not stay" {
     bloodson.app.turn_cover(mut s)
     assert s.top.is_none()
 }
+
+test "a removed track can be put back" {
+    let s = home()
+    hear(mut s, .List { host: s.host.clone(), id: "Q:0", items: [song("1"), song("2"), song("3")], total: 3 })
+    update(mut s, .RemoveRow(1))
+    assert s.undo.orders.len() == 1
+    s.outbox.clear()
+    update(mut s, .Undo)
+    let .Restore { items, at, track, .. } = s.outbox[0] else { assert false; return }
+    assert items.len() == 1 && items[0].title == "2" && at == 2 && track == 0
+    assert s.undo.left == 0
+}
+
+test "undo goes away by itself, and when the change failed" {
+    let s = home()
+    hear(mut s, .List { host: s.host.clone(), id: "Q:0", items: [song("1"), song("2")], total: 2 })
+    update(mut s, .RemoveRow(0))
+    for _ in 0..40u64 { update(mut s, .Tick) }
+    assert s.undo.orders.is_empty()
+    update(mut s, .RemoveRow(0))
+    hear(mut s, .Trouble { text: "The queue was changed elsewhere.", order: .None })
+    assert s.undo.orders.is_empty()
+}
+
+test "a cleared queue comes back at the track it was at" {
+    let s = home()
+    hear(mut s, .Cleared { items: [song("1"), song("2")], track: 2, play: true })
+    update(mut s, .Undo)
+    let .Restore { items, at, track, play } = s.outbox[0] else { assert false; return }
+    assert items.len() == 2 && at == 0 && track == 2 && play
+}
+
+test "undoing a group sends the joined room home and brings the others back" {
+    let s = home()
+    update(mut s, .EditGroup)
+    update(mut s, .GroupRoom(1))
+    update(mut s, .GroupRoom(2))
+    update(mut s, .ApplyGroup)
+    s.outbox.clear()
+    update(mut s, .Undo)
+    assert s.outbox.len() == 2
+    let joins: u64 = 0
+    let leaves: u64 = 0
+    for o in s.outbox {
+        if o is .Join { member_host: "10.0.0.2", coordinator: "RINCON_1" } { joins += 1 }
+        if o is .Leave { member_host: "10.0.0.3", .. } { leaves += 1 }
+    }
+    assert joins == 1 && leaves == 1
+}

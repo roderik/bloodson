@@ -76,6 +76,18 @@ pub fn enqueue(host: str, item: bloodson.model.Item, position: u64) -> u64 needs
     std.num.parse_u64(bloodson.soap.field(doc, "FirstTrackNumberEnqueued") ?? "1") catch { _ => 1 }
 }
 
+/// Puts `item` back at the 1-based `position` and checks where it landed.
+pub fn restore(host: str, item: bloodson.model.Item, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let at = enqueue(host, bloodson.catalog.described(item), position)?
+    if position > 0 && at != position { move_track(host, at, position)? }
+}
+
+/// Makes the queue the source again, at the 1-based `position`, without starting it.
+pub fn stand_at(host: str, coordinator: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+    set_source(host, "x-rincon-queue:$coordinator#0", "")?
+    run(host, .Transport, "Seek", [bloodson.soap.arg("Unit", "TRACK_NR"), bloodson.soap.arg("Target", "$position")])?
+}
+
 /// Removes the track at the 1-based `position`.
 pub fn remove(host: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
     run(host, .Transport, "RemoveTrackRangeFromQueue", [
