@@ -14,7 +14,27 @@ def check_edit(out, name):
     full = name == "album"
     frames = 3600 if full else 1200
     assert all(f % 30 == 0 for f in project["markers"].values()), f"{name}: off-beat cut"
-    assert project["markers"]["CPU"] == (2640 if full else 720)
+    markers = project["markers"]
+    expected = {
+        "album": {"Lyrics", "Artist", "Album", "History", "QuietHours", "Speaker", "Terminal", "Agent"},
+        "feed": {"Artist", "Album"},
+        "portrait": {"Lyrics"},
+        "single": {"History"},
+    }
+    assert expected[name] <= markers.keys(), f"{name}: missing {expected[name] - markers.keys()}"
+    if full:
+        chapter_file = (ROOT / "docs/bloodson-chapters.vtt").read_text()
+        starts = re.findall(r"^(\d+:\d+\.\d+) -->", chapter_file, re.MULTILINE)
+        chapters = {round(seconds(start) * 60) for start in starts}
+        assert chapters <= set(markers.values()), "chapter without a matching shot"
+        for scene in ("Lyrics", "Artist", "History", "QuietHours", "CPU"):
+            assert markers[scene] in chapters, f"missing chapter for {scene}"
+        site = (ROOT / "site/index.html").read_text()
+        seek = markers["CPU"] // 60
+        assert f"bloodson.mp4#t={seek}" in site and f"film.currentTime = {seek};" in site
+        assert f"Watch the comparison at 0:{seek:02}" in site
+    else:
+        assert markers["CPU"] == 720
     backgrounds = sorted((c["at"], c["duration"]) for c in project["clips"] if c["track"] == 0)
     position = 0
     for start, duration in backgrounds:
@@ -46,6 +66,25 @@ def check_video(path, w, h, fps, duration):
         "yuv420p",
         fps * duration,
     )
+    # A frame count alone will miss a repeated frame timestamp at an edit.
+    pts = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pts",
+            "-of",
+            "csv=p=0",
+            path,
+        ]
+    )
+    num, den = map(int, video["time_base"].split("/"))
+    times = sorted(map(int, pts.splitlines()))
+    assert len(times) == fps * duration
+    assert all(t * num * fps == i * den for i, t in enumerate(times)), f"{path}: irregular timestamps"
     assert (audio["codec_name"], audio["channels"], audio["sample_rate"]) == ("aac", 2, "48000")
     assert abs(float(audio["duration"]) - duration) < 0.03
     print(path.name, w, h, fps, duration)

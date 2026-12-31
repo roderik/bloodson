@@ -1,31 +1,43 @@
 WEBVTT
 
-00:00.000 --> 00:06.500
-Now Playing and playback controls
+00:00.000 --> 00:06.000
+Now Playing, playback controls and media keys
 
-00:06.500 --> 00:11.000
+00:06.000 --> 00:08.000
+Jump to a line in synced lyrics
+
+00:08.000 --> 00:12.000
 Search and music services
 
-00:11.000 --> 00:17.500
-Queue, undo, favorites and playlists
+00:12.000 --> 00:15.000
+Artist and album pages
 
-00:17.500 --> 00:23.000
-Group rooms and adjust the volume
+00:15.000 --> 00:21.000
+Multi-track edits, Keep playing, undo, radio favorites and playlists
+
+00:21.000 --> 00:23.000
+Listening history on this computer
 
 00:23.000 --> 00:27.000
-Sound settings and alarms
+Group rooms and adjust the volume
 
-00:27.000 --> 00:32.500
+00:27.000 --> 00:29.000
+Sound and speaker settings
+
+00:29.000 --> 00:33.000
+Quiet hours and alarms
+
+00:33.000 --> 00:37.000
 Dinner scene and announcements
 
-00:32.500 --> 00:39.000
+00:37.000 --> 00:42.000
 Mini player and keyboard commands
 
-00:39.000 --> 00:44.000
+00:42.000 --> 00:46.000
 Computer audio from the CLI and a sleep timer via MCP
 
-00:44.000 --> 00:53.000
+00:46.000 --> 00:53.500
 CPU time, memory and size on disk
 
-00:53.000 --> 01:00.000
+00:53.500 --> 01:00.000
 Bloodson for macOS, Linux and Windows

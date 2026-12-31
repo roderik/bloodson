@@ -1,8 +1,10 @@
 # Bloodson on your desktop
 
 The Bloodson mark is a set of raised keys on a spinning record. Cut to Now
-Playing, pick a track, organize the queue and put it on in two rooms.
-A dinner scene leads to the announcement panel. The last two actions
+Playing, jump to a lyric, browse from artist to album and edit the queue.
+Use media keys, let Apple Music refill the queue and save radio favorites.
+See a week of local history, group rooms, change speaker settings and set
+quiet hours. A dinner scene leads to the announcement panel. The last two actions
 send computer audio to the speakers from the CLI and set a sleep timer via
 an MCP tool. The spectrum is drawn from the score in 24 frequency bands.
 
@@ -16,14 +18,15 @@ an MCP tool. The spectrum is drawn from the score in 24 frequency bands.
 
 [Poster](renders/poster.jpg) · [English sound captions](../docs/bloodson.vtt) · [Chapters](../docs/bloodson-chapters.vtt)
 
-X cuts from the close-up to the app at two seconds. The square and portrait
-edits start with a close-up of the player. The portrait layout keeps the UI
+X cuts from the close-up to the app at two seconds, then opens an album
+from its artist page. LinkedIn shows a week of listening history and TikTok
+jumps to a line in synced lyrics. The portrait layout keeps the UI
 away from the share controls and captions. All four editions carry the story
 through pictures and type, with no narration.
 
 ## Measurements on screen
 
-At 0:44 the full film compares CPU time, memory and size on disk. The short
+At 0:46 the full film compares CPU time, memory and size on disk. The short
 cuts show CPU and memory at 0:12. The measurements come from the
 [README benchmark](../README.md#compared-with-the-official-app) on 31 December
 2026. Processor time is for 30 seconds of playback with the screen locked and the firewall on,
@@ -36,7 +39,7 @@ a difference in fresh-start memory. Each chart has its own linear scale.
 
 Use the [signed Bloodshot CLI](https://github.com/anomalyco/bloodshot/tree/dev)
 (dev release `0.0.0-dev-706`), Python 3.15, librsvg (`rsvg-convert`), jq, FFmpeg
-with VideoToolbox and the standard macOS system fonts. The build uses no
+with VideoToolbox (including the `scale_vt` filter) and the standard macOS system fonts. The build uses no
 Blood compiler and does not launch the controller. Start at the repository
 root and use a fresh output folder outside the checkout.
 
@@ -59,6 +62,10 @@ for video in "$out/Bloodson.mp4" docs/bloodson.mp4 film/renders/*.mp4; do
     bloodshot qa --video "$video" --check-audio
 done
 ```
+
+The checked-in editions reuse unchanged footage from the previous cut.
+The commands above render every shot from source, so a rebuild can differ
+in compression while keeping the same frames, timing and mix.
 
 The master command writes a 1920 × 1080, 60 fps, 32 Mbps MP4 and PNG poster
 to the output folder. The other commands replace the checked-in deliveries.
@@ -94,6 +101,6 @@ player, search, grouping, sound, alarms and scenes. The additional
 announcement panel to the controls and omits its former help text.
 The CLI and MCP shots illustrate the [actual interface](../terminal.blood)
 using computer audio and a 30-minute sleep timer. The commands are typeset,
-never executed. Queue and room controls are enlarged animations of
+never executed. Lyrics, queue and room controls are enlarged animations of
 [the UI](../view.blood), with secondary controls omitted for readability.
 Bloodson is independent of Sonos, Inc.

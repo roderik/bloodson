@@ -48,13 +48,22 @@ class Cut:
     def shot(self, name, at, end, stock="glass"):
         self.markers[name] = at
         self.start, self.end = at, end
+        # Cut away mid-move so a shorter shot keeps its original camera speed.
+        self.move = end - at
+        if not self.short:
+            if name in ("Playback", "Search", "Keep", "Group", "Announce", "Mini", "Agent"):
+                self.move = 150
+            elif name in ("Dinner", "CPU", "Memory", "Disk"):
+                self.move = 180
+            elif name == "Command":
+                self.move = 240
         self.pic(
             stock,
             0,
             self.w // 2,
             960 if self.portrait else 540,
             3160 if self.portrait else (self.w if not self.short or self.feed else 1800),
-            zoom=keys((0, 1.13), (end - at, 1.01)),
+            zoom=keys((0, 1.13), (self.move, 1.01)),
         )
 
     def layer(self, src, z, x, y, w, h, a=None, b=None, zoom=1, rot=0, opacity=1, sx=None, sy=None, **extra):
@@ -219,9 +228,15 @@ class Cut:
                 line("A desktop remote for Sonos speakers", 840 if square else 633, 54, 14)
 
     def queue(self):
-        self.shot("Queue", 660, 900)
-        self.rise("Reorder the queue.", 3, 191, 116, b=780)
-        self.rise("Undo a removal.", 3, 191, 116, delay=120)
+        t = 900
+        self.shot("Queue", t, t + 240)
+        self.rise("Drag one track or several.", 3, 191, 108, b=t + 120)
+        self.text("Undo a removal.", 3, 828, 191, 110, a=t + 120, opacity=keys((0, 0), (12, 1)))
+        self.box(26, 960, 910, 1360, 130, "#2a272b", 30)
+        self.text("Keep playing", 27, 502, 910, 51, width=372, align="left")
+        self.text("Apple Music tops up the queue.", 28, 1065, 910, 46, weight="medium", width=780)
+        self.box(33, 1534, 910, 107, 63, CORAL, 31)
+        self.box(34, keys((0, 1512), (28, 1512, OUT), (42, 1556)), 910, 49, 49, "#441416", 24)
         self.box(2, 960, 566, 1360, 476, "#211b22", 46)
         for i, (cover, title, artist) in enumerate(
             [
@@ -295,9 +310,9 @@ class Cut:
             keys((0, 1790, OUT), (43, 1567), (50, 1567, TRAVEL), (89, 1567, IN), (119, 1960)),
             keys((0, 950, OUT), (45, 753, TRAVEL), (90, 609, IN), (119, 770)),
             110,
-            b=780,
+            b=t + 120,
         )
-        self.keys("z", 838, 900, 920, 194)
+        self.keys("z", t + 178, t + 240, 191, 177)
 
     def keys(self, letter, at, end, y, w):
         for i, name in enumerate(["cmd", letter]):
@@ -305,7 +320,7 @@ class Cut:
             self.pic(
                 name,
                 30 + i,
-                self.x + (i - 0.5) * w * 0.81,
+                1436 + (i - 0.5) * w * 0.81,
                 keys((0, y + 154, OUT), (14, y), (18, y + 13, OUT), (30, y)),
                 w,
                 a=t,
@@ -314,7 +329,7 @@ class Cut:
             )
 
     def mini(self):
-        self.shot("Mini", 1950, 2100, "night")
+        self.shot("Mini", 2220, 2340, "night")
         self.pic(
             "wax", 1, keys((0, 960, OUT), (87, 1510), (240, 1610)), 540, 1180, rot=keys((0, -27), (240, 35))
         )
@@ -334,11 +349,11 @@ class Cut:
             1460,
             zoom=keys((0, 2.1, OUT), (64, 1.01), (240, 0.98)),
         )
-        self.text("Go mini on Mac.", 5, 715, 231, 97, a=1960, opacity=keys((0, 0), (20, 1)))
+        self.text("Go mini on Mac.", 5, 715, 231, 97, a=2230, opacity=keys((0, 0), (20, 1)))
 
     def command(self):
-        t = 2100
-        self.shot("Command", t, t + 240)
+        t = 2340
+        self.shot("Command", t, t + 180)
         for i, (word, x) in enumerate([("Favorite.", 536), ("Room.", 986), ("Volume.", 1397)]):
             self.text(
                 word,
@@ -357,7 +372,7 @@ class Cut:
         self.box(6, self.x, cy + 39 * scale, 769 * scale, 123 * scale, "#333135", 18, b=t + 110)
         left = self.x - 359 * scale
         for i, tap in enumerate(TAPS):
-            end = TAPS[i + 1] if i + 1 < len(TAPS) else 240
+            end = TAPS[i + 1] if i + 1 < len(TAPS) else 180
             self.text(
                 WISH[: i + 1],
                 7,
@@ -384,7 +399,7 @@ class Cut:
         self.text("⌘ K on Mac    ·    Ctrl K on Linux and Windows", 11, 960, 904, 50, CREAM, "medium")
 
     def levels(self):
-        t, duration = 1200, 180
+        t, duration = 1500, 120
         self.shot("Volumes", t, t + duration)
         self.rise("Set each volume.", 3, 243, 110)
         self.text("Or mute a single room.", 25, 960, 924, 57, CREAM, "medium")
@@ -396,19 +411,10 @@ class Cut:
             left = self.x - w / 2 + 418
             width = w - 610
             self.text(
-                name,
-                z,
-                self.x - w / 2 + 218,
-                y,
-                52,
-                CREAM,
-                "medium",
-                width=346,
-                align="left",
-                spacing=-0.025,
+                name, z, self.x - w / 2 + 218, y, 52, CREAM, "medium", width=346, align="left", spacing=-0.025
             )
             self.box(z + 1, left + width / 2, y, width, 12, "#83747c", 6)
-            begin = 30 + j * 60
+            begin = 22 + j * 45
             a, b = width * start / 100, width * end / 100
 
             def travel(u, v, begin=begin):
@@ -444,7 +450,7 @@ class Cut:
         self.box(24, self.x, 592, w - 80, 2, "#51474f")
 
     def scenes(self):
-        self.shot("Dinner", 1620, 1800, "dawn")
+        self.shot("Dinner", 1980, 2100, "dawn")
         self.rise("Dinner in one click.", 3, 211, 110, ink=DARK)
         for j in range(3):
             y = 437 + j * 164
@@ -454,7 +460,7 @@ class Cut:
                 960,
                 keys((0, y + 170, OUT), (42, y)),
                 1650,
-                a=1620 + j * 8,
+                a=1980 + j * 8,
                 zoom=keys((0, 1), (54, 1), (60, 0.96, OUT), (77, 1)) if not j else 1,
             )
         self.pic(
@@ -473,7 +479,7 @@ class Cut:
             50,
             DARK,
             "medium",
-            a=1677,
+            a=2037,
             opacity=keys((0, 0), (23, 1)),
         )
 
@@ -482,8 +488,8 @@ class Cut:
         # memory slide. Convert CPU seconds to milliseconds for phone screens.
         narrow = self.short and not self.feed
         index = ["CPU", "Memory", "Disk"].index(metric)
-        duration = 150 if self.short else 180
-        t = (720 if self.short else 2640) + index * duration
+        duration = 150
+        t = (720 if self.short else 2760) + index * duration
         self.shot(metric, t, t + duration, "night")
         headline, values, fraction = {
             "CPU": ("CPU time in 30 seconds", ("30 ms", "95 ms"), 30 / 95),
@@ -541,11 +547,15 @@ class Cut:
         self.pic(
             image,
             3,
-            keys((0, x + 90 * sign, OUT), (33, x), (end - at, x - 18 * sign)),
+            keys((0, x + 90 * sign, OUT), (33, x), (self.move, x - 18 * sign)),
             540,
             width,
-            zoom=keys((0, 0.92, OUT), (34, 1), (end - at, 1.035)),
+            zoom=keys((0, 0.92, OUT), (34, 1), (self.move, 1.035)),
+            b=at + 60 if image == "eq" else end,
         )
+        if image == "eq":
+            self.markers["Speaker"] = at + 60
+            self.pic("speaker", 4, x, 540, 987, a=at + 60, zoom=keys((0, 0.94, OUT), (27, 1), (60, 1.02)))
         lines = title.split("|")
         for i, line in enumerate(lines):
             y = 460 + (i - (len(lines) - 1) / 2) * 116
@@ -582,11 +592,12 @@ class Cut:
             "eq": (1483, 377, 48),
             "alarm": (779, 921, 53),
             "announce": (1738, 719, 84),
+            "quiet": (1715, 835, 72),
         }
         if image in targets:
-            self.point(*targets[image])
+            self.point(*targets[image], until=at + 60 if image == "eq" else None)
 
-    def point(self, x, y, beat):
+    def point(self, x, y, beat, *, until=None):
         t = self.start + beat
         self.pic(
             "arrow",
@@ -595,6 +606,7 @@ class Cut:
             keys((0, y + 206, OUT), (35, y + 37)),
             119,
             a=t - 35,
+            b=until,
             zoom=keys((0, 1), (29, 1), (35, 0.8, OUT), (46, 1)),
             opacity=keys((0, 0), (10, 1), (48, 1), (64, 0)),
         )
@@ -607,7 +619,7 @@ class Cut:
             CORAL,
             45,
             a=t,
-            b=t + 24,
+            b=min(t + 24, until or self.end),
             zoom=keys((0, 0.42, OUT), (24, 1.62)),
             opacity=keys((0, 0.43), (24, 0)),
         )
@@ -620,14 +632,14 @@ class Cut:
                 x = self.x + (j - 0.5) * 387
                 self.pic("wax", 11 + j * 2, x, 1170, 358, rot=keys((0, -15), (120, 29)))
                 self.pic("pressing", 12 + j * 2, x, 1170, 139)
-        self.rise(title, 3, 165 if image in ("transport", "list") else 198, 74 if narrow else 103)
+        self.rise(title, 3, 165 if image == "transport" else 198, 74 if narrow else 103)
         self.pic(
             image,
             5,
             self.x,
-            keys((0, 661, OUT), (30, 560), (end - at, 545)),
+            keys((0, 661, OUT), (30, 560), (self.move, 545)),
             width,
-            zoom=keys((0, 1.09, OUT), (35, 0.985), (end - at, 1.018)),
+            zoom=keys((0, 1.09, OUT), (35, 0.985), (self.move, 1.018)),
         )
         self.text(
             subtitle,
@@ -646,8 +658,6 @@ class Cut:
             self.point(820, 425, 54)
         if image == "service":
             self.point(1548, 507, 51)
-        if image == "list":
-            self.point(1498, 368, 64)
         if image == "rooms":
             if narrow:
                 self.point(self.x + 340, 492, 61)
@@ -707,14 +717,83 @@ class Cut:
             zoom=keys((0, 1.55, OUT), (54, 0.93), (120, 0.88)),
         )
 
+    def lyrics(self, at, end):
+        # Demo lines follow the seek cursor. On the click the third line
+        # replaces the first in the highlighted row, as on Now Playing.
+        narrow = self.portrait
+        self.shot("Lyrics", at, end, "night")
+        self.rise("Synced lyrics.", 2, 170, 84 if narrow else 109)
+        w = 874 if narrow else 1580
+        self.box(3, self.x, 534, w, 462, "#1e1c1f", 38)
+        y = 422
+        jump = 45 if narrow else 60
+        self.box(4, self.x - w / 2 + 45, keys((0, y), (jump, y, OUT), (jump + 19, y + 218)), 9, 64, CORAL, 4)
+        for i, label in enumerate(
+            [
+                "I tuned the dial to anywhere",
+                "And heard you call the tide by name",
+                "Low, low, the lamps are swimming home",
+            ]
+        ):
+            self.text(
+                label,
+                6 + i,
+                self.x + 24,
+                y + 109 * i,
+                43 if narrow else 70,
+                "#fffafa",
+                width=w - 106,
+                align="left",
+                spacing=-0.025,
+                opacity=keys(
+                    (0, 1 if i == 0 else 0.56),
+                    (jump, 1 if i == 0 else 0.56),
+                    (jump + 9, 1 if i == 2 else 0.56),
+                ),
+            )
+        self.point(self.x + (152 if narrow else 288), y + 219, jump)
+        self.rise("Click a line to jump there.", 10, 900, 55 if narrow else 65, 5, weight="medium")
+
+    def catalog(self, at):
+        # Match the Open album click to the incoming cover on the next beat.
+        self.shot("Artist", at, at + (150 if self.short else 180))
+        self.rise("From artist to album.", 2, 142, 101)
+        self.text("Browse the Apple Music catalog.", 3, self.x, 951, 54, weight="medium")
+        self.pic(
+            "artist", 5, keys((0, 1050, OUT), (28, 960), (60, 960, TRAVEL), (85, -910)), 545, 1550, b=at + 85
+        )
+        self.point(531, 622, 52, until=at + 60)
+        self.markers["Album"] = at + 60
+        self.pic("albumPage", 7, keys((0, 2850, TRAVEL), (25, 960), (90, 942)), 545, 1550, a=at + 60)
+
+    def history(self, at, end):
+        self.shot("History", at, end)
+        self.rise("Listening history.", 2, 156, 85 if self.short else 110)
+        self.pic(
+            "week" if self.short else "history",
+            5,
+            self.x,
+            keys((0, 680, OUT), (32, 540), (self.move, 529)),
+            785 if self.short else 1840,
+            zoom=keys((0, 0.91, OUT), (34, 1), (self.move, 1.028)),
+        )
+        self.rise("Saved only on this computer.", 6, 925, 51 if self.short else 61, 8, weight="medium")
+
     def features(self):
         self.closeup(
-            "Playback", 240, 390, "transport", "Play. Pause. Skip.", "Shuffle or repeat the queue.", 1300
+            "Playback",
+            240,
+            360,
+            "transport",
+            "Play. Pause. Skip.",
+            "Shuffle. Repeat. Use your media keys.",
+            1300,
         )
+        self.lyrics(360, 480)
         self.closeup(
             "Search",
-            390,
-            540,
+            480,
+            600,
             "find",
             "Find your next track.",
             "Apple Music, radio and your own library.",
@@ -722,44 +801,56 @@ class Cut:
         )
         self.closeup(
             "Services",
-            540,
-            660,
+            600,
+            720,
             "service",
             "Add open music services.",
             "Search them from the same box.",
             1660,
         )
+        self.catalog(720)
         self.queue()
         self.spread(
             "Keep",
-            900,
-            1050,
+            1140,
+            1260,
             "keep",
             "Save a favorite.|Edit a playlist.",
-            "Changes sync to your speakers.",
+            "Save radio stations, too.",
             973,
             light=True,
         )
+        self.history(1260, 1380)
         self.spread(
-            "Group", 1050, 1200, "pair", "Group your|rooms.", "Preview who joins and leaves.", 986, True
+            "Group", 1380, 1500, "pair", "Group your|rooms.", "Preview who joins and leaves.", 986, True
         )
         self.levels()
         self.spread(
             "Sound",
-            1380,
-            1500,
+            1620,
+            1740,
             "eq",
             "Tune each|speaker.",
-            "Bass, treble and crossfade.|Night sound and clearer speech.",
+            "EQ, crossfade and line-in.|Room names and status lights.",
             665,
             light=True,
         )
-        self.spread("Alarm", 1500, 1620, "alarm", "Set an alarm.", "Pick the room, time and days.", 846, True)
+        self.spread(
+            "QuietHours",
+            1740,
+            1860,
+            "quiet",
+            "Set quiet hours.",
+            "Limit volume by room|while Bloodson runs.",
+            960,
+            light=True,
+        )
+        self.spread("Alarm", 1860, 1980, "alarm", "Set an alarm.", "Pick the room, time and days.", 846, True)
         self.scenes()
         self.spread(
             "Announce",
-            1800,
-            1950,
+            2100,
+            2220,
             "announce",
             "Announce|dinner.",
             "One room or the whole house.|The music keeps playing.",
@@ -771,7 +862,7 @@ class Cut:
         self.comparison("CPU")
         self.comparison("Memory")
         self.comparison("Disk")
-        self.plate("bridge", "Levels", 3180, 180)
+        self.plate("bridge", "Levels", 3210, 150)
         self.rise("Written in Blood.", 2, 915, 77, delay=48)
         self.title(True)
 
@@ -780,12 +871,12 @@ class Cut:
         # on the next downbeat. No microphone or system output capture.
         with wave.open(str(self.folder / "album/kit.wav"), "rb") as f:
             f.setpos(self.start * 800)
-            samples = np.frombuffer(f.readframes(150 * 800), "<i2").reshape(-1, 2).mean(axis=1)
+            samples = np.frombuffer(f.readframes(120 * 800), "<i2").reshape(-1, 2).mean(axis=1)
         for stem in ("keys", "foley"):
             with wave.open(str(self.folder / f"album/{stem}.wav"), "rb") as f:
                 f.setpos(self.start * 800)
-                samples += np.frombuffer(f.readframes(150 * 800), "<i2").reshape(-1, 2).mean(axis=1)
-        spectrum = np.abs(np.fft.rfft(samples.reshape(50, 2400) * np.hanning(2400)))
+                samples += np.frombuffer(f.readframes(120 * 800), "<i2").reshape(-1, 2).mean(axis=1)
+        spectrum = np.abs(np.fft.rfft(samples.reshape(40, 2400) * np.hanning(2400)))
         edges = np.geomspace(1, 560, 25).astype(int) + np.arange(25)
         for j, (a, b) in enumerate(itertools.pairwise(edges)):
             energy = np.sqrt(np.mean(spectrum[:, a:b] ** 2, axis=1))
@@ -818,8 +909,8 @@ class Cut:
                 ("Ask an agent for a sleep timer.", "server", ""),
             ]
         ):
-            at = 2340 + i * 150
-            self.shot("Agent" if i else "Terminal", at, at + 150, "night")
+            at = 2520 + i * 120
+            self.shot("Agent" if i else "Terminal", at, at + 120, "night")
             self.rise(title, 2, 213, 99)
             self.box(3, 960, 565, 1500, 444, "#27242c", 38)
             for k, ink in enumerate([CORAL, "#efc167", "#75b477"]):
@@ -851,27 +942,22 @@ class Cut:
                 zoom=keys((0, 1.14, OUT), (45, 1), (120, 0.96)),
             )
             self.closeup("Radio", 270, 390, "radio", "Search and play.", "Songs, albums and radio.", 825)
-            self.spread_short()
+            if self.portrait:
+                self.lyrics(390, 480)
+            else:
+                self.history(390, 480)
         else:
             self.intro()
             self.closeup(
                 "Search",
                 240,
-                360,
+                330,
                 "find",
                 "Search and play.",
                 "Apple Music, radio and your own library.",
                 1570,
             )
-            self.closeup(
-                "Queue",
-                360,
-                480,
-                "list",
-                "Edit your playlists.",
-                "Move a track or add it to the queue.",
-                1350,
-            )
+            self.catalog(330)
         self.closeup(
             "Group",
             480,
@@ -885,12 +971,6 @@ class Cut:
         self.comparison("CPU")
         self.comparison("Memory")
         self.title(True)
-
-    def spread_short(self):
-        self.shot("Save", 390, 480, "dawn")
-        self.rise("Save to a playlist.", 2, 139, 76, ink=DARK)
-        self.point(self.x - 70, 605, 55)
-        self.pic("keep", 5, self.x, keys((0, 704, OUT), (25, 612)), 862, zoom=keys((0, 0.93, OUT), (40, 1)))
 
     def build(self):
         if self.short:

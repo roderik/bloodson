@@ -206,45 +206,73 @@ def compose(folder, short):
         else [
             60,
             240,
-            390,
-            660,
+            360,
+            480,
+            720,
+            795,
             900,
-            1050,
-            1200,
+            1140,
+            1260,
             1380,
+            1500,
             1620,
-            1800,
-            1950,
+            1740,
+            1980,
             2100,
+            2220,
             2340,
-            2490,
+            2520,
             2640,
-            2820,
-            3000,
-            3180,
+            2760,
+            2910,
+            3060,
+            3210,
             3360,
         ]
     )
     for frame in cuts:
         swell(frame, 25 if frame % 120 else 36)
     switch(2, 441, -0.22, 0.155)
-    if not short:
-        for f in (270, 300, 330, 444, 591, 705, 750, 795, 853, 860, 964, 1117, 1428, 1553, 1680, 1884):
+    if short:
+        switch(382, 770, gain=0.21)
+        switch(435, 935, gain=0.18)
+    else:
+        for f in (
+            270,
+            300,
+            330,
+            420,
+            534,
+            651,
+            772,
+            945,
+            990,
+            1035,
+            1093,
+            1100,
+            1204,
+            1447,
+            1668,
+            1812,
+            1913,
+            2040,
+            2184,
+        ):
             switch(f, 770, gain=0.23)
         for j, offset in enumerate(TAPS):
-            switch(2100 + offset, rng.uniform(560, 1020), -0.35 + j * 0.026, 0.126)
-        switch(2265, 540, 0.3, 0.24)
+            switch(2340 + offset, rng.uniform(560, 1020), -0.35 + j * 0.026, 0.126)
+        switch(2505, 540, 0.3, 0.24)
         for k in range(2):
             for j in range(8):
                 switch(
-                    1230 + k * 60 + round(31 * (1 - (1 - j / 8) ** 0.6)),
+                    1522 + k * 45 + round(31 * (1 - (1 - j / 8) ** 0.6)),
                     640 + (-1) ** k * j * 62,
                     -0.52 if not k else 0.52,
                     0.08,
                 )
         for j, note in enumerate([62, 69, 72, 76, 81]):
-            key(3180 + j * 15, note, 0.136, -0.5 + j * 0.25, 1.2)
-    for start in [720, 870] if short else [2640, 2820, 3000]:
+            key(3210 + j * 15, note, 0.136, -0.5 + j * 0.25, 1.2)
+    for start in [720, 870] if short else [2760, 2910, 3060]:
         switch(start + 8, 1230, -0.36)
         switch(start + 16, 640, 0.36)
     for j, note in enumerate([74, 81, 88]):
