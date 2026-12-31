@@ -38,6 +38,9 @@ uint64_t bloodson_media_position(void) { return 0; }
 // The menu bar item and the mini player exist on a Mac only.
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
+uint32_t bloodson_pic_decode(const uint8_t *src, uint64_t src_n, uint32_t side, uint8_t *dst, uint64_t dst_cap) {
+    (void)src; (void)src_n; (void)side; (void)dst; (void)dst_cap; return 0;
+}
 
 static int wide(const uint8_t *p, uint64_t n, wchar_t *to, int room) {
     int got = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, to, room - 1);

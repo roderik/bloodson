@@ -1,0 +1,22 @@
+/// Decodes and scales artwork. Uses macOS ImageIO on Darwin so the macOS binary
+/// does not pull in pure-Blood image codecs, and falls back to `image` elsewhere.
+namespace bloodson.pic
+
+pub shareable extern service PicSys {
+    fn decode(src: [u8], side: u32, mut dst: [u8]) -> u32 = "bloodson_pic_decode"
+}
+
+/// Decodes `bytes` into `side` x `side` sRGB RGBA8888 pixels, or empty on failure.
+pub fn scale(bytes: Vec<u8>, side: u32) -> Vec<u8> needs { PicSys } {
+    if bytes.is_empty() || side == 0 { return [] }
+    if std.os.target() is .MacOs {
+        let n = side.to_u64() * side.to_u64() * 4
+        let out = Vec.filled(n, 0u8)
+        let ok = PicSys.decode(bytes.view_of(), side, mut out.items.slice_mut(0, n))
+        if ok != 0 { out } else { [] }
+    } else {
+        let full = image.decode(bytes, image.Caps.default()) catch { _ => return [] }
+        let small = image.resize(full, side, side) catch { _ => return [] }
+        small.pixels
+    }
+}

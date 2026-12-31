@@ -58,6 +58,9 @@ uint64_t bloodson_media_position(void) { return 0; }
 // The menu bar item and the mini player exist on a Mac only.
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
+uint32_t bloodson_pic_decode(const uint8_t *src, uint64_t src_n, uint32_t side, uint8_t *dst, uint64_t dst_cap) {
+    (void)src; (void)src_n; (void)side; (void)dst; (void)dst_cap; return 0;
+}
 
 int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) { (void)line; (void)n; (void)out; (void)out_n; (void)ms; return -1; }
 

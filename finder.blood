@@ -21,7 +21,7 @@ struct Job { url: str, quick: str }
 /// Fetched together from the public addresses, between two looks at new requests.
 priv const TOGETHER: u64 = 12
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str) needs { http.Client, std.sys.Fs, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str) needs { http.Client, bloodson.pic.PicSys, std.sys.Fs, std.tasks.Tasks } {
     bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
     bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
     let quick: Vec<Job> = []
@@ -130,7 +130,7 @@ priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<J
 }
 
 /// Fetches in four lanes; returns the jobs that failed twice.
-priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, std.sys.Fs, std.tasks.Tasks } {
+priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, bloodson.pic.PicSys, std.sys.Fs, std.tasks.Tasks } {
     let missed: Vec<Job> = []
     scope {
         let a = fork { lane(jobs, 0, cache, out) }
@@ -144,7 +144,7 @@ priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.work
     missed
 }
 
-priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, std.sys.Fs } {
+priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
     let missed: Vec<u64> = []
     let i = first
     while i < jobs.len() {
@@ -155,7 +155,7 @@ priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<blood
     missed
 }
 
-priv fn one(url: str, from: str, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { http.Client, std.sys.Fs } {
+priv fn one(url: str, from: str, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
     let rgba = bloodson.worker.picture(from, bloodson.worker.COVER_SIDE)
     if rgba.is_empty() { return false }
     bloodson.cache.put(bloodson.cache.path(cache, "covers", url), rgba)

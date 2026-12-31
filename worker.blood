@@ -126,7 +126,7 @@ priv const BRISK: u64 = 120
 /// controls the players are asked twice a second whether anything changed, otherwise every two seconds.
 /// They could also call back, but the firewall would have to let them in. An order never waits. `memory` is the file that keeps the
 /// last speaker found, so that the next start does not have to search; empty means no file.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
     let turn: u64 = 0
     if bloodson.cache.recall(cache) is .Some(last) {
@@ -306,7 +306,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     tell(out, .Rooms { groups: move gs })
 }
 
-priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, std.sys.Fs } {
+priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
     let n = bloodson.player.now(d.host) catch { _ => return }
     let url = bloodson.model.art_url(d.host, n.track.art)
     tell(out, .Now { host: d.host.clone(), now: move n })
@@ -317,7 +317,7 @@ priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, s
 }
 
 /// The large cover, from disk when it was shown before.
-pub fn large(url: str, cache: str) -> Vec<u8> needs { http.Client, std.sys.Fs } {
+pub fn large(url: str, cache: str) -> Vec<u8> needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
     if url.is_empty() { return [] }
     let file = bloodson.cache.path(cache, "pictures", url)
     let bytes = bloodson.cache.get(file)
@@ -329,16 +329,13 @@ pub fn large(url: str, cache: str) -> Vec<u8> needs { http.Client, std.sys.Fs } 
 }
 
 /// Artwork scaled to a square of `side`, or no bytes when there is none.
-pub fn picture(url: str, side: u32) -> Vec<u8> needs { http.Client } {
+pub fn picture(url: str, side: u32) -> Vec<u8> needs { http.Client, bloodson.pic.PicSys } {
     if url.is_empty() { return [] }
     scaled(bloodson.player.art_bytes(url), side)
 }
 
-priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> {
-    if bytes.is_empty() { return [] }
-    let full = image.decode(bytes, image.Caps.default()) catch { _ => return [] }
-    let small = image.resize(full, side, side) catch { _ => return [] }
-    small.pixels
+priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> needs { bloodson.pic.PicSys } {
+    bloodson.pic.scale(bytes, side)
 }
 
 priv fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {

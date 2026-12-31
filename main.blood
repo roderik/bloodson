@@ -3,7 +3,7 @@ namespace bloodson
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
+        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.pic.PicSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
         // The symbol font lies beside the program, or in the source folder of a local build.
