@@ -1,0 +1,25 @@
+/// Remembers the last speaker found, so that the next start does not have to search the network.
+namespace bloodson.memory
+
+/// The folder for the app's own files, or `None` when the account has no home folder.
+pub fn folder() -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = std.sys.home_dir() else { return .None }
+    .Some("$home/Library/Application Support/Bloodson")
+}
+
+/// The remembered address, or nothing. Only an IPv4 address is accepted from the file.
+pub fn load(file: str) -> str needs { std.sys.Fs } {
+    if file.is_empty() { return "" }
+    let text = std.sys.Fs.read_text(file) catch { _ => return "" }
+    let host = text.trim().clone()
+    let _ = std.sys.Ipv4Addr.parse(host) catch { _ => return "" }
+    host
+}
+
+pub fn save(file: str, host: str) needs { std.sys.Fs } {
+    if file.is_empty() { return }
+    let dir = std.path.parent(file) catch { _ => return }
+    // The folder usually exists already; the write below decides.
+    let _ = try std.sys.Fs.create_dir(dir)
+    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(host))
+}

@@ -3,20 +3,27 @@
 namespace bloodson.app
 
 @derive(Copy, Eq, Show)
-pub enum Section { Queue, Favorites, Playlists, Library }
+pub enum Section { Queue, Favorites, Playlists, Library, Search, Alarms, Services }
 
 pub fn section_id(s: Section) -> str {
-    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:" }
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services => "" }
 }
 
 pub fn section_title(s: Section) -> str {
-    match s { .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library" }
+    match s { .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services" }
 }
 
 @derive(Eq, Show)
 pub struct Crumb { pub id: str, pub title: str }
 
-@derive(Copy)
+/// A group of search results.
+@derive(Copy, Eq, Show)
+pub enum Shelf { Songs, Albums, Stations }
+
+/// The panel open over the window, if any.
+@derive(Copy, Eq, Show)
+pub enum Panel { None, Rooms, Sleep, Sound, Save, Clear, Alarm }
+
 pub enum Msg {
     Tick
     PickRoom(u64)
@@ -37,6 +44,46 @@ pub enum Msg {
     AddRoom(u64)
     DropRoom(u64)
     Dismiss
+    /// Opens a panel, or closes it when it is open already.
+    Toggle(Panel)
+    ClosePanel
+    Look(bloodson.look.Look)
+    RoomVolume(u64, f32)
+    /// Selects a row without playing it.
+    Pick(u64)
+    PickBy(i64)
+    PlayPicked
+    RemoveRow(u64)
+    RemovePicked
+    MoveRow(u64, u64)
+    /// Moves the picked queue row one place.
+    NudgePicked(i64)
+    ClearQueue
+    Naming(ui.FieldChange)
+    SaveQueue
+    /// Adds a list row to the queue: after the playing track, or at the end.
+    QueueRow(u64, bool)
+    Typing(ui.FieldChange)
+    PlayFound(Shelf, u64)
+    QueueFound(Shelf, u64, bool)
+    SleepAfter(u64)
+    OpenSound(u64)
+    Bass(f32)
+    Treble(f32)
+    Loudness
+    Crossfade
+    NewAlarm
+    EditAlarm(u64)
+    SwitchAlarm(u64)
+    AlarmBy(i64)
+    AlarmDay(u64)
+    AlarmRoom(u64)
+    AlarmVolume(f32)
+    AlarmLinked
+    SaveAlarm
+    DeleteAlarm
+    CheckUpdate
+    InstallUpdate
 }
 
 /// Player reports are ignored for this many ticks after a change made here, so that a control does
@@ -60,6 +107,38 @@ pub struct State {
     pub art: ui.ImageId = ui.ImageId.none()
     pub trouble: str = ""
     pub outbox: Vec<bloodson.worker.Order> = []
+    /// Searches and update requests, for their own background tasks.
+    pub asks: Vec<bloodson.finder.Ask> = []
+    pub keeps: Vec<bloodson.keeper.Ask> = []
+    pub look: bloodson.look.Look = bloodson.look.Look {}
+    pub panel: Panel = .None
+    pub levels: Vec<bloodson.worker.Level> = []
+    /// The picked list row, 0-based.
+    pub picked: Option<u64> = .None
+    pub name: ui.TextField = ui.TextField {}
+    pub query: ui.TextField = ui.TextField {}
+    /// Ticks left before the typed words are searched.
+    pub search_wait: u64 = 0
+    pub searched: str = ""
+    pub finding: bool = false
+    pub found: bloodson.catalog.Found = bloodson.catalog.Found {}
+    /// Store country for Apple Music, from the system region.
+    pub country: str = "US"
+    /// The household's Apple Music account number, once an address in the queue shows it.
+    pub apple: str = ""
+    pub sleep_ms: u64 = 0
+    pub sound_room: str = ""
+    pub sound_name: str = ""
+    pub sound: bloodson.model.Sound = bloodson.model.Sound {}
+    pub sound_known: bool = false
+    pub alarms: Vec<bloodson.model.Alarm> = []
+    pub alarms_known: bool = false
+    pub draft: bloodson.model.Alarm = bloodson.model.Alarm {}
+    /// Version of a downloaded update.
+    pub update: str = ""
+    pub update_note: str = ""
+    pub installing: bool = false
+    pub quit: bool = false
     /// Ticks left during which player reports do not move the controls.
     pub hold: u64 = 0
     /// Ticks left before `trouble` disappears.
@@ -77,6 +156,30 @@ pub fn State.list_title(s: State) -> str {
 
 pub fn State.is_current(s: State, g: bloodson.model.Group) -> bool { g.coordinator == s.coordinator }
 
+/// The rooms of the selected group.
+pub fn State.members(s: State) -> Vec<bloodson.model.Member> {
+    for g in s.groups { if g.coordinator == s.coordinator { return g.members.clone() } }
+    []
+}
+
+/// Every room of the household, in the order the sidebar shows.
+pub fn State.rooms(s: State) -> Vec<bloodson.model.Member> {
+    let out: Vec<bloodson.model.Member> = []
+    for g in s.groups { for m in g.members { out.push(m.clone()) } }
+    out
+}
+
+pub fn State.level_of(s: State, uuid: str) -> Option<u64> {
+    for l in s.levels { if l.uuid == uuid { return .Some(l.volume) } }
+    .None
+}
+
+pub fn State.on_queue(s: State) -> bool { s.section == .Queue && s.path.is_empty() }
+
+pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
+    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone() }
+}
+
 pub fn State.ready(s: State) -> bool { !s.host.is_empty() }
 
 /// 1-based queue position of the playing row, when the queue is on screen.
@@ -91,6 +194,10 @@ priv fn select(mut s: State, i: u64) {
     let coordinator = s.groups[i].coordinator.clone()
     s.host = host.clone()
     s.coordinator = coordinator.clone()
+    s.levels = []
+    s.sleep_ms = 0
+    s.sound_known = false
+    if s.panel == .Sound { s.panel = .None }
     s.now = bloodson.player.Now {}
     s.elapsed_ms = 0
     s.hold = 0
@@ -103,6 +210,7 @@ priv fn select(mut s: State, i: u64) {
 priv fn open(mut s: State) {
     s.items = []
     s.total = 0
+    s.picked = .None
     s.loading = true
     let id = s.list_id()
     send(mut s, .Open { id })
@@ -115,11 +223,47 @@ priv fn play_row(mut s: State, i: u64) {
         return
     }
     let item = s.items[i].clone()
+    if playable(mut s, item) { send(mut s, .PlayItem { item }) }
+}
+
+/// Says why an entry cannot be played, when it cannot.
+priv fn playable(mut s: State, item: bloodson.model.Item) -> bool {
     if item.uri.is_empty() {
         complain(mut s, "This entry is a shortcut to a service page and cannot be played directly.")
-        return
+        return false
     }
-    send(mut s, .PlayItem { item })
+    if item.uri.contains("sid=${bloodson.catalog.APPLE}&") && item.uri.ends_with("&sn=") {
+        complain(mut s, "No Apple Music account was found on your speakers. If you have added one, play one Apple Music track from it first.")
+        return false
+    }
+    true
+}
+
+priv fn enqueue(mut s: State, item: bloodson.model.Item, next: bool) {
+    if !playable(mut s, item) { return }
+    if bloodson.control.is_stream(item.uri) { complain(mut s, "Radio plays on its own and cannot be added to the queue."); return }
+    let after = if next { s.now.index } else { 0 }
+    send(mut s, .Enqueue { item: item.clone(), after })
+}
+
+/// Remembers the household's Apple Music account number when an address shows it.
+priv fn learn(mut s: State, uri: str) {
+    if !s.apple.is_empty() { return }
+    if bloodson.catalog.account_in(uri, bloodson.catalog.APPLE) is .Some(sn) {
+        s.apple = sn.clone()
+        // Results found before now carry no account number.
+        if !s.searched.is_empty() { ask(mut s) }
+    }
+}
+
+priv fn ask(mut s: State) {
+    let term = s.query.value.trim().clone()
+    s.searched = term.clone()
+    s.found = bloodson.catalog.Found {}
+    s.finding = !term.is_empty()
+    let country = s.country.clone()
+    let account = s.apple.clone()
+    if s.finding { s.asks.push(.Search { term, country, account }) }
 }
 
 priv fn complain(mut s: State, text: str) {
@@ -141,6 +285,12 @@ pub fn update(mut s: State, move msg: Msg) {
                 let end = s.now.track.seconds * 1000
                 if end > 0 && s.elapsed_ms > end { s.elapsed_ms = end }
             }
+            let step = TICK_MS.to_u64()
+            s.sleep_ms = if s.sleep_ms > step { s.sleep_ms - step } else { 0 }
+            if s.search_wait > 0 {
+                s.search_wait -= 1
+                if s.search_wait == 0 { ask(mut s) }
+            }
             if s.hold > 0 { s.hold -= 1 }
             if s.trouble_left > 0 {
                 s.trouble_left -= 1
@@ -149,7 +299,44 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .Dismiss => { s.trouble = ""; s.trouble_left = 0 }
         .PickRoom(i) => if i < s.groups.len() && !s.is_current(s.groups[i]) { select(mut s, i) }
-        .Show(sec) => { s.section = sec; s.path = []; if s.ready() { open(mut s) } }
+        .Show(sec) => {
+            s.section = sec
+            s.path = []
+            s.picked = .None
+            s.panel = .None
+            if !s.ready() { return }
+            match sec {
+                .Search | .Services => {}
+                .Alarms => send(mut s, .ListAlarms)
+                _ => open(mut s)
+            }
+        }
+        .Look(l) => s.look = l
+        .ClosePanel => s.panel = .None
+        .Toggle(p) => {
+            s.panel = if s.panel == p { .None } else { p }
+            if p == .Save { s.name = ui.TextField {} }
+        }
+        .Typing(change) => {
+            let _ = s.query.apply_change(change)
+            if s.query.value.trim() != s.searched { s.search_wait = 2 }
+        }
+        .Naming(change) => { let _ = s.name.apply_change(change) }
+        .Pick(i) => if i < s.items.len() { s.picked = .Some(i) }
+        .PickBy(step) => {
+            if s.items.is_empty() { return }
+            let last = s.items.len().to_i64() - 1
+            let from = if s.picked is .Some(i) { i.to_i64() } else if step > 0 { -1 } else { last + 1 }
+            s.picked = .Some(std.num.clamp(from + step, 0, last).to_u64())
+        }
+        .PlayPicked => if s.picked is .Some(i) { update(mut s, .Row(i)) }
+        .CheckUpdate => { s.update_note = "Checking for updates…"; s.keeps.push(.Check) }
+        .InstallUpdate => {
+            if s.update.is_empty() || s.installing { return }
+            s.installing = true
+            let version = s.update.clone()
+            s.keeps.push(.Install { version })
+        }
         .Back => if !s.path.is_empty() { let _ = s.path.pop() catch { _ => return }; open(mut s) }
         .Row(i) => {
             if i < s.items.len() && s.items[i].container && s.section == .Library {
@@ -160,7 +347,136 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .PlayRow(i) => play_row(mut s, i)
+        .RemoveRow(_) | .RemovePicked | .MoveRow(_, _) | .NudgePicked(_) | .ClearQueue | .SaveQueue | .QueueRow(_, _) => if s.ready() { edit(mut s, msg) }
+        .PlayFound(k, i) => {
+            let list = s.shelf(k)
+            if i < list.len() && s.ready() && playable(mut s, list[i]) { send(mut s, .PlayItem { item: list[i].clone() }) }
+        }
+        .QueueFound(k, i, next) => {
+            let list = s.shelf(k)
+            if i < list.len() && s.ready() { enqueue(mut s, list[i], next) }
+        }
+        .NewAlarm | .EditAlarm(_) | .SwitchAlarm(_) | .AlarmBy(_) | .AlarmDay(_) | .AlarmRoom(_) | .AlarmVolume(_) | .AlarmLinked | .SaveAlarm | .DeleteAlarm => if s.ready() { alarm(mut s, msg) }
+        .RoomVolume(_, _) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
         _ => if s.ready() { transport(mut s, msg) }
+    }
+}
+
+/// Changes to the queue. The list changes at once; the worker then reads it back.
+priv fn edit(mut s: State, msg: Msg) {
+    match msg {
+        .RemovePicked => if s.picked is .Some(i) { edit(mut s, .RemoveRow(i)) }
+        .RemoveRow(i) => {
+            if !s.on_queue() || i >= s.items.len() { return }
+            let _ = s.items.remove(i) catch { _ => return }
+            if s.total > 0 { s.total -= 1 }
+            if s.now.index > i + 1 { s.now.index -= 1 }
+            s.picked = if s.items.is_empty() { .None } else { .Some(std.num.min(i, s.items.len() - 1)) }
+            send(mut s, .Remove { position: i + 1 })
+        }
+        .MoveRow(from, to) => {
+            if !s.on_queue() || from == to || from >= s.items.len() || to >= s.items.len() { return }
+            let it = s.items.remove(from) catch { _ => return }
+            s.items.insert(to, move it) catch { _ => return }
+            let at = s.now.index
+            if at == from + 1 { s.now.index = to + 1 }
+            else if at > from + 1 && at <= to + 1 { s.now.index = at - 1 }
+            else if at < from + 1 && at >= to + 1 { s.now.index = at + 1 }
+            s.picked = .Some(to)
+            send(mut s, .Move { from: from + 1, to: to + 1 })
+        }
+        .NudgePicked(step) => {
+            let .Some(i) = s.picked else { return }
+            let to = i.to_i64() + step
+            if to >= 0 { edit(mut s, .MoveRow(i, to.to_u64())) }
+        }
+        .ClearQueue => {
+            s.panel = .None
+            if s.on_queue() { s.items = []; s.total = 0; s.picked = .None }
+            send(mut s, .Clear)
+        }
+        .SaveQueue => {
+            let title = s.name.value.trim().clone()
+            if title.is_empty() { return }
+            s.panel = .None
+            send(mut s, .Save { title })
+        }
+        .QueueRow(i, next) => if !s.on_queue() && i < s.items.len() { let it = s.items[i].clone(); enqueue(mut s, it, next) }
+        _ => {}
+    }
+}
+
+priv fn step_of(ratio: f32) -> i64 { std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 20.0).to_i64() - 10 }
+
+/// Room volumes, sound settings and the sleep timer.
+priv fn tune(mut s: State, msg: Msg) {
+    let member_host = s.sound_room.clone()
+    match msg {
+        .RoomVolume(i, ratio) => {
+            let all = s.members()
+            if i >= all.len() { return }
+            let volume = std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 100.0).to_u64()
+            for k in 0..s.levels.len() { if s.levels[k].uuid == all[i].uuid { s.levels[k].volume = volume } }
+            s.hold = HOLD
+            send(mut s, .RoomVolume { member_host: all[i].host.clone(), level: volume })
+        }
+        .OpenSound(i) => {
+            let all = s.members()
+            if i >= all.len() { return }
+            s.sound_room = all[i].host.clone()
+            s.sound_name = all[i].name.clone()
+            s.sound_known = false
+            s.panel = .Sound
+            send(mut s, .Inspect { member_host: all[i].host.clone() })
+        }
+        .Bass(r) => if s.sound_known && step_of(r) != s.sound.bass { s.sound.bass = step_of(r); send(mut s, .Bass { member_host, level: step_of(r) }) }
+        .Treble(r) => if s.sound_known && step_of(r) != s.sound.treble { s.sound.treble = step_of(r); send(mut s, .Treble { member_host, level: step_of(r) }) }
+        .Loudness => if s.sound_known { s.sound.loudness = !s.sound.loudness; let on = s.sound.loudness; send(mut s, .Loudness { member_host, on }) }
+        .Crossfade => if s.sound_known { s.sound.crossfade = !s.sound.crossfade; let on = s.sound.crossfade; send(mut s, .Crossfade { on }) }
+        .SleepAfter(minutes) => {
+            s.sleep_ms = minutes * 60_000
+            s.panel = .None
+            send(mut s, .Sleep { seconds: minutes * 60 })
+        }
+        _ => {}
+    }
+}
+
+priv const DAY_MINUTES: i64 = 1440
+
+/// The alarm's start moved by `minutes`, around midnight when needed.
+priv fn shifted(start: str, minutes: i64) -> str {
+    let now = (bloodson.model.parse_time(start) / 60).to_i64()
+    let then = (now + minutes % DAY_MINUTES + DAY_MINUTES) % DAY_MINUTES
+    bloodson.model.clock_time(then.to_u64() * 60)
+}
+
+priv fn alarm(mut s: State, msg: Msg) {
+    match msg {
+        .NewAlarm => {
+            let all = s.members()
+            s.draft = bloodson.model.Alarm { room: if all.len() > 0 { all[0].uuid.clone() } else { "" } }
+            s.panel = .Alarm
+        }
+        .EditAlarm(i) => if i < s.alarms.len() { s.draft = s.alarms[i].clone(); s.panel = .Alarm }
+        .SwitchAlarm(i) => {
+            if i >= s.alarms.len() { return }
+            s.alarms[i].enabled = !s.alarms[i].enabled
+            let changed = s.alarms[i].clone()
+            send(mut s, .PutAlarm { alarm: changed })
+        }
+        .AlarmBy(minutes) => s.draft.start = shifted(s.draft.start, minutes)
+        .AlarmDay(d) => s.draft.days = bloodson.model.toggle_day(s.draft.days, d)
+        .AlarmRoom(i) => { let all = s.rooms(); if i < all.len() { s.draft.room = all[i].uuid.clone() } }
+        .AlarmVolume(r) => s.draft.volume = std.f32.round(std.num.clamp(r, 0.0, 1.0) * 100.0).to_u64()
+        .AlarmLinked => s.draft.linked = !s.draft.linked
+        .SaveAlarm => { s.panel = .None; let done = s.draft.clone(); send(mut s, .PutAlarm { alarm: done }) }
+        .DeleteAlarm => {
+            s.panel = .None
+            let id = s.draft.id.clone()
+            if !id.is_empty() { send(mut s, .DropAlarm { id }) }
+        }
+        _ => {}
     }
 }
 
@@ -256,16 +572,27 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             } else {
                 s.elapsed_ms = fresh.elapsed * 1000
             }
+            learn(mut s, fresh.track.uri)
             if fresh.track.uri != s.now.track.uri { s.elapsed_ms = fresh.elapsed * 1000 }
             s.now = move fresh
         }
         .List { host, id, items, total } => {
             if host != s.host || id != s.list_id() { return }
+            for it in items { learn(mut s, it.uri) }
             s.items = items.clone()
             s.total = total
             s.loading = false
+            if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
         }
-        .Trouble { text } => complain(mut s, text)
+        .Trouble { text } => { s.installing = false; complain(mut s, text) }
+        .Levels { levels } => if s.hold == 0 { s.levels = levels.clone() }
+        .Sound { member_host, sound } => if member_host == s.sound_room { s.sound = sound; s.sound_known = true }
+        .Sleep { left } => s.sleep_ms = left * 1000
+        .Alarms { list } => { s.alarms = list.clone(); s.alarms_known = true }
+        .Found { term, found } => if term == s.searched { s.found = found.clone(); s.finding = false }
+        .Update { version } => { s.update = version.clone(); s.update_note = "Version $version is ready to install." }
+        .UpdateNote { text } => s.update_note = text.clone()
+        .Replaced => s.quit = true
         .Art { .. } => {}
     }
 }

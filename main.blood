@@ -5,23 +5,34 @@ priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contai
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.DnsLookup
+        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
-        if has_flag("--demo") { return window(bloodson.demo.state(), .None, .None) }
-        let orders = std.sync.Channel.unbounded<bloodson.worker.Order>()
-        let news = std.sync.Channel.new<bloodson.worker.News>(64)
+        if has_flag("--demo") { return window(bloodson.demo.state(), .None) }
+        let file = if bloodson.memory.folder() is .Some(dir) { "$dir/speaker" } else { "" }
+        let lines = Lines {
+            orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
+            keeps: std.sync.Channel.unbounded<bloodson.keeper.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)
+        }
         let code: u8 = 0
         scope {
-            let worker = fork { bloodson.worker.run(orders, news) }
-            code = window(bloodson.app.State {}, .Some(orders), .Some(news))
-            let _ = orders.send(.Quit)
-            std.sync.Channel.close(news)
-            std.sync.Channel.close(orders)
+            let worker = fork { bloodson.worker.run(lines.orders, lines.news, file) }
+            let finder = fork { bloodson.finder.run(lines.asks, lines.news) }
+            let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news) }
+            code = window(bloodson.app.State { country: bloodson.look.country() }, .Some(lines))
+            let _ = lines.orders.send(.Quit)
+            std.sync.Channel.close(lines.news)
             std.tasks.Task.join_ok(move worker)
+            // A search or a download may still be running; nothing in it is worth waiting for.
+            std.sys.Process.exit(code)
+            std.tasks.Task.join_ok(move finder)
+            std.tasks.Task.join_ok(move keeper)
         }
-        std.sync.Channel.release(move news)
+        let Lines { orders, asks, keeps, news } = move lines
         std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move keeps)
+        std.sync.Channel.release(move news)
         code
     }
 }

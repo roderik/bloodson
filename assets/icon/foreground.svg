@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="levels" d="M224 274a44 44 0 0 1 88 0V750a44 44 0 0 1 -88 0ZM346 274a44 44 0 0 1 88 0V750a44 44 0 0 1 -88 0ZM468 274a44 44 0 0 1 88 0V437a44 44 0 0 1 -88 0ZM468 569a44 44 0 0 1 88 0V750a44 44 0 0 1 -88 0Z"/>
+    <linearGradient id="levelsFill" x2=".88" y2=".25">
+      <stop stop-color="#fff"/>
+      <stop offset=".56" stop-color="#fffcfa"/>
+      <stop offset="1" stop-color="#fff0ec"/>
+    </linearGradient>
+    <linearGradient id="levelsRim" x2=".14" y2="1">
+      <stop stop-color="#fff" stop-opacity=".95"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".48"/>
+    </linearGradient>
+    <filter id="levelsShadow" x="-60%" y="-25%" width="220%" height="160%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <use href="#levels" fill="#50000c" y="18" opacity=".43" filter="url(#levelsShadow)"/>
+  <use href="#levels" fill="#ffc6c4" y="4"/>
+  <use href="#levels" fill="url(#levelsFill)" stroke="url(#levelsRim)" stroke-width="3"/>
+</svg>

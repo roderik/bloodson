@@ -1,0 +1,33 @@
+namespace bloodson.catalog
+
+test "the account number comes from an address of the same service" {
+    let uri = "x-sonosapi-hls-static:song%3a1?sid=204&flags=8232&sn=7"
+    assert account_in(uri, 204) == .Some("7")
+    assert account_in(uri, 9).is_none() && account_in("x-file-cifs://nas/a.flac", 204).is_none()
+}
+
+test "songs become entries a player can queue" {
+    let doc = "{\"results\":[{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":11,\"collectionId\":22,\"trackName\":\"Salt & Pine\",\"artistName\":\"Halden\",\"collectionName\":\"Workshop\",\"trackTimeMillis\":61500,\"artworkUrl100\":\"https://art.test/100x100bb.jpg\"},{\"wrapperType\":\"track\",\"kind\":\"music-video\",\"trackId\":12}]}"
+    let list = parse_apple(doc, "3")
+    assert list.len() == 1
+    assert list[0].title == "Salt & Pine" && list[0].seconds == 61 && list[0].art == "https://art.test/300x300bb.jpg"
+    assert list[0].uri == "x-sonosapi-hls-static:song%3a11?sid=204&flags=8232&sn=3"
+    assert list[0].meta.contains("Salt &amp; Pine") && list[0].meta.contains("SA_RINCON52231_X_#Svc52231-0-Token")
+}
+
+test "albums are queued as a whole" {
+    let list = parse_apple("{\"results\":[{\"wrapperType\":\"collection\",\"collectionId\":22,\"collectionName\":\"Workshop\",\"artistName\":\"Halden\"}]}", "3")
+    assert list.len() == 1 && list[0].container && list[0].uri.starts_with("x-rincon-cpcontainer:1004206calbum%3a22?")
+}
+
+test "radio keeps stations and drops everything else" {
+    let list = parse_radio("{\"body\":[{\"item\":\"station\",\"guide_id\":\"s100\",\"text\":\"Harbor FM\",\"subtext\":\"Slow music\"},{\"item\":\"topic\",\"guide_id\":\"t5\",\"text\":\"Talk\"}]}")
+    assert list.len() == 1 && list[0].title == "Harbor FM"
+    assert list[0].uri == "x-sonosapi-stream:s100?sid=254&flags=8224&sn=0" && bloodson.control.is_stream(list[0].uri)
+}
+
+test "broken replies give no results" {
+    assert parse_apple("<html>", "1").is_empty() && parse_radio("{}").is_empty()
+}
+
+test "search words are escaped" { assert apple_url("a&b c", "song", "US").contains("term=a%26b+c&") }

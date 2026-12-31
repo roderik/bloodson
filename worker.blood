@@ -16,8 +16,29 @@ pub enum Order {
     Join { member_host: str, coordinator: str }
     Leave { member_host: str, own: str, heir: Option<str> }
     Open { id: str }
+    /// Adds an entry after the playing track, or at the end of the queue.
+    Enqueue { item: bloodson.model.Item, after: u64 }
+    Remove { position: u64 }
+    Move { from: u64, to: u64 }
+    Clear
+    Save { title: str }
+    RoomVolume { member_host: str, level: u64 }
+    /// Asks for the sound settings of one room.
+    Inspect { member_host: str }
+    Bass { member_host: str, level: i64 }
+    Treble { member_host: str, level: i64 }
+    Loudness { member_host: str, on: bool }
+    Crossfade { on: bool }
+    Sleep { seconds: u64 }
+    ListAlarms
+    PutAlarm { alarm: bloodson.model.Alarm }
+    DropAlarm { id: str }
     Quit
 }
+
+/// Volume of one room.
+@derive(Eq, Show)
+pub struct Level { pub uuid: str, pub volume: u64 }
 
 pub enum News {
     Searching
@@ -25,6 +46,17 @@ pub enum News {
     Now { host: str, now: bloodson.player.Now }
     List { host: str, id: str, items: Vec<bloodson.model.Item>, total: u64 }
     Art { url: str, side: u64, rgba: Vec<u8> }
+    Levels { levels: Vec<Level> }
+    Sound { member_host: str, sound: bloodson.model.Sound }
+    Sleep { left: u64 }
+    Alarms { list: Vec<bloodson.model.Alarm> }
+    Found { term: str, found: bloodson.catalog.Found }
+    /// A later version is downloaded and verified.
+    Update { version: str }
+    /// The new version has started; this one must quit.
+    Replaced
+    /// Why updates do not work here. Shown in the About panel only.
+    UpdateNote { text: str }
     Trouble { text: str }
 }
 
@@ -40,25 +72,39 @@ struct Desk {
     list: str = "Q:0"
     art: str = ""
     failures: u64 = 0
+    /// Rooms of the selected group.
+    members: Vec<bloodson.model.Member> = []
+    memory: str = ""
 }
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
 
 /// Runs until `Quit` or until the window closes the channel. Waits for an order for up to a second,
-/// then refreshes, so an order never waits for a poll interval.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>) needs { http.Client, std.sys.Net, std.tasks.Tasks } {
-    let d = Desk {}
+/// then refreshes, so an order never waits for a poll interval. `memory` is the file that keeps the
+/// last speaker found, so that the next start does not have to search; empty means no file.
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+    let d = Desk { memory: memory.clone() }
     let turn: u64 = 0
+    let known = bloodson.memory.load(memory)
+    if !known.is_empty() && (try bloodson.player.groups(known)).is_ok() { d.seed = known.clone() }
     loop {
         if d.seed.is_empty() {
             tell(out, .Searching)
-            if bloodson.player.find() is .Some(h) { d.seed = h.clone(); turn = 0 }
+            if bloodson.player.find() is .Some(h) {
+                d.seed = h.clone()
+                turn = 0
+                bloodson.memory.save(d.memory, h)
+            }
         }
         if !d.seed.is_empty() {
             if turn % 5 == 0 { rooms(mut d, out) }
             if !d.host.is_empty() {
                 refresh(mut d, out)
-                if turn % 10 == 0 && d.list == "Q:0" { list(d, out) }
+                if turn % 3 == 0 { levels(d, out) }
+                if turn % 10 == 0 {
+                    if d.list == "Q:0" { list(d, out) }
+                    if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
+                }
             }
         }
         turn += 1
@@ -82,6 +128,9 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
         if i + 1 < batch.len() {
             if batch[i] is .Volume { .. } && batch[i + 1] is .Volume { .. } { continue }
             if batch[i] is .Seek { .. } && batch[i + 1] is .Seek { .. } { continue }
+            if batch[i] is .RoomVolume { member_host: a, .. } && batch[i + 1] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
+            if batch[i] is .Bass { .. } && batch[i + 1] is .Bass { .. } { continue }
+            if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
         if batch[i] is .Quit { return false }
         obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text() }) }
@@ -106,8 +155,32 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Join { member_host, coordinator } => bloodson.control.join(member_host, coordinator)?
         .Leave { member_host, own, heir } => bloodson.control.leave(member_host, own, heir)?
         .Open { id } => { d.list = id.clone(); list(d, out) }
+        .Enqueue { item, after } => { let _ = bloodson.control.enqueue(h, item, if after > 0 { after + 1 } else { 0 })?; list(d, out) }
+        .Remove { position } => { bloodson.control.remove(h, position)?; list(d, out) }
+        .Move { from, to } => { bloodson.control.move_track(h, from, to)?; list(d, out) }
+        .Clear => { bloodson.control.clear(h)?; list(d, out) }
+        .Save { title } => bloodson.control.save(h, title)?
+        .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
+        .Inspect { member_host } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host)? })
+        .Bass { member_host, level } => bloodson.control.set_bass(member_host, level)?
+        .Treble { member_host, level } => bloodson.control.set_treble(member_host, level)?
+        .Loudness { member_host, on } => bloodson.control.set_loudness(member_host, on)?
+        .Crossfade { on } => bloodson.control.set_crossfade(h, on)?
+        .Sleep { seconds } => { bloodson.control.sleep_after(h, seconds)?; tell(out, .Sleep { left: seconds }) }
+        .ListAlarms => tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? })
+        .PutAlarm { alarm } => { bloodson.control.put_alarm(d.seed, alarm)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
+        .DropAlarm { id } => { bloodson.control.drop_alarm(d.seed, id)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
         .Quit => {}
     }
+}
+
+priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+    let all: Vec<Level> = []
+    for m in d.members {
+        let volume = bloodson.player.room_volume(m.host) catch { _ => continue }
+        all.push(Level { uuid: m.uuid.clone(), volume })
+    }
+    if all.len() > 0 { tell(out, .Levels { levels: move all }) }
 }
 
 priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
@@ -118,6 +191,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
         return
     } }
     d.failures = 0
+    for g in gs { if g.coordinator == d.coordinator { d.members = g.members.clone(); d.host = g.host.clone() } }
     tell(out, .Rooms { groups: move gs })
 }
 

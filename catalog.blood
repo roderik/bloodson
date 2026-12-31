@@ -1,0 +1,146 @@
+/// Searches Apple Music and internet radio, and turns results into entries a player accepts.
+///
+/// Both lookups are public and need no sign-in; only the search words and the store country leave
+/// the computer. Playing an Apple Music result needs the service to be linked to the household.
+namespace bloodson.catalog
+
+pub const APPLE: u64 = 204
+pub const TUNEIN: u64 = 254
+
+@derive(Eq, Show)
+pub struct Found {
+    pub songs: Vec<bloodson.model.Item> = []
+    pub albums: Vec<bloodson.model.Item> = []
+    pub stations: Vec<bloodson.model.Item> = []
+    /// A lookup that failed, in words for the window.
+    pub trouble: str = ""
+}
+
+/// The household's account number for service `sid`, read from an address it already plays.
+pub fn account_in(uri: str, sid: u64) -> Option<str> {
+    let parts = uri.split("?")
+    if parts.len() != 2 { return .None }
+    let ours = false
+    let sn = ""
+    for pair in parts[1].split("&") {
+        if pair == "sid=$sid" { ours = true }
+        if pair.starts_with("sn=") { sn = pair[3..pair.len()].clone() }
+    }
+    if ours && !sn.is_empty() { .Some(sn) } else { .None }
+}
+
+/// The type number a player uses in the account line of an entry's description.
+priv fn type_of(sid: u64) -> u64 { sid * 256 + 7 }
+
+priv fn escaped(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_text(mut out, text)
+    out.to_str() ?? ""
+}
+
+struct Label { id: str, parent: str, class: str, account: str }
+
+priv fn didl(it: bloodson.model.Item, l: Label) -> str {
+    let title = escaped(it.title)
+    let artist = escaped(it.artist)
+    let album = escaped(it.album)
+    let art = escaped(it.art)
+    let ns = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\""
+    "<DIDL-Lite $ns><item id=\"${l.id}\" parentID=\"${l.parent}\" restricted=\"true\"><dc:title>$title</dc:title><dc:creator>$artist</dc:creator><upnp:album>$album</upnp:album><upnp:albumArtURI>$art</upnp:albumArtURI><upnp:class>${l.class}</upnp:class><desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">${l.account}</desc></item></DIDL-Lite>"
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+priv fn number(v: std.json.Value, key: str) -> u64 {
+    let .Some(x) = v.get_view(key) else { return 0 }
+    x.as_u64() ?? 0
+}
+
+/// The same picture at 300 points instead of the 100 the lookup names.
+priv fn larger(art: str) -> str { art.replace("100x100bb", "300x300bb") }
+
+/// Songs and albums in an Apple lookup reply. `sn` is the household's account number.
+pub fn parse_apple(doc: str, sn: str) -> Vec<bloodson.model.Item> {
+    let out: Vec<bloodson.model.Item> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(list) = v.get_view("results") else { return out }
+    let account = "SA_RINCON${type_of(APPLE)}_X_#Svc${type_of(APPLE)}-0-Token"
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        let album_id = number(r, "collectionId")
+        let it = bloodson.model.Item { artist: text(r, "artistName"), album: text(r, "collectionName"), art: larger(text(r, "artworkUrl100")) }
+        if text(r, "wrapperType") == "track" && text(r, "kind") == "song" {
+            let song = number(r, "trackId")
+            it.id = "$song"
+            it.title = text(r, "trackName")
+            it.seconds = number(r, "trackTimeMillis") / 1000
+            it.uri = "x-sonosapi-hls-static:song%3a$song?sid=$APPLE&flags=8232&sn=$sn"
+            it.meta = didl(it, Label { id: "00032020song%3a$song", parent: "0004206calbum%3a$album_id", class: "object.item.audioItem.musicTrack", account: account.clone() })
+        } else if text(r, "wrapperType") == "collection" {
+            it.id = "$album_id"
+            it.title = it.album.clone()
+            it.container = true
+            it.uri = "x-rincon-cpcontainer:1004206calbum%3a$album_id?sid=$APPLE&flags=8300&sn=$sn"
+            it.meta = didl(it, Label { id: "1004206calbum%3a$album_id", parent: "-1", class: "object.container.album.musicAlbum", account: account.clone() })
+        } else { continue }
+        if it.id != "0" { out.push(move it) }
+    }
+    out
+}
+
+/// Stations in a radio lookup reply. Topics and shows are left out.
+pub fn parse_radio(doc: str) -> Vec<bloodson.model.Item> {
+    let out: Vec<bloodson.model.Item> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(list) = v.get_view("body") else { return out }
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        let id = text(r, "guide_id")
+        if text(r, "item") != "station" || !id.starts_with("s") { continue }
+        let it = bloodson.model.Item {
+            id: id.clone(), title: text(r, "text"), artist: text(r, "subtext"), art: text(r, "image")
+            uri: "x-sonosapi-stream:$id?sid=$TUNEIN&flags=8224&sn=0"
+        }
+        it.meta = didl(it, Label { id: "R:0/0/0", parent: "R:0/0", class: "object.item.audioItem.audioBroadcast", account: "SA_RINCON${type_of(TUNEIN)}_" })
+        out.push(move it)
+    }
+    out
+}
+
+priv fn fetch(url: str) -> Option<str> needs { http.Client } {
+    let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, total_ms: 12_000 })
+    let resp = http.Client.execute(req) catch { _ => return .None }
+    if resp.status != 200 { return .None }
+    let doc = std.text.from_utf8_slice(resp.body) catch { _ => return .None }
+    .Some(doc)
+}
+
+pub fn apple_url(term: str, entity: str, country: str) -> str {
+    let q = ""
+    std.url.encode_form(mut q, term)
+    "https://itunes.apple.com/search?term=$q&media=music&entity=$entity&limit=25&country=$country"
+}
+
+pub fn radio_url(term: str) -> str {
+    let q = ""
+    std.url.encode_form(mut q, term)
+    "https://opml.radiotime.com/Search.ashx?query=$q&types=station&render=json"
+}
+
+/// Looks `term` up everywhere. Without an Apple Music account in the household the songs still
+/// show, but `sn` is empty and the window says that they cannot be played.
+pub fn search(term: str, country: str, sn: str) -> Found needs { http.Client } {
+    let out = Found {}
+    let songs = fetch(apple_url(term, "song", country))
+    let albums = fetch(apple_url(term, "album", country))
+    let radio = fetch(radio_url(term))
+    if songs is .None && albums is .None { out.trouble = "Apple Music did not answer." }
+    if radio is .None { out.trouble = if out.trouble.is_empty() { "Radio search did not answer." } else { "Search did not answer. Check your internet connection." } }
+    if songs is .Some(d) { out.songs = parse_apple(d, sn) }
+    if albums is .Some(d) { out.albums = parse_apple(d, sn) }
+    if radio is .Some(d) { out.stations = parse_radio(d) }
+    out
+}

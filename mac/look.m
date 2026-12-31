@@ -16,3 +16,14 @@ uint32_t bloodson_look(void) {
         return out;
     }
 }
+
+// The system region as two ASCII letters in the low 16 bits, or 0 when it is unknown.
+uint32_t bloodson_region(void) {
+    @autoreleasepool {
+        NSString *code = [NSLocale currentLocale].countryCode;
+        if (code.length != 2) return 0;
+        unichar a = [code characterAtIndex:0], b = [code characterAtIndex:1];
+        if (a < 'A' || a > 'Z' || b < 'A' || b > 'Z') return 0;
+        return ((uint32_t)a << 8) | b;
+    }
+}

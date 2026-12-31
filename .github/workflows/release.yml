@@ -20,7 +20,8 @@ jobs:
         with:
           persist-credentials: false
       - name: The tag matches the version in the code
-        run: grep -q "VERSION: str = \"${TAG#v}\"" version.blood
+        run: |
+          grep -q "VERSION: str = \"${TAG#v}\"" version.blood
       - run: scripts/install-blood.sh
       - run: ~/.blood/bin/blood check
       - run: ~/.blood/bin/blood test

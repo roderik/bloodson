@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="peaks" d="M590 303a44 44 0 0 1 88 0V402a44 44 0 0 1 -88 0ZM590 592a44 44 0 0 1 88 0V721a44 44 0 0 1 -88 0ZM712 358a44 44 0 0 1 88 0V358a44 44 0 0 1 -88 0ZM712 634a44 44 0 0 1 88 0V680a44 44 0 0 1 -88 0Z"/>
+    <linearGradient id="peaksFill" x2=".88" y2=".25">
+      <stop stop-color="#ffefe8"/>
+      <stop offset=".56" stop-color="#ffd5c8"/>
+      <stop offset="1" stop-color="#ffb3a4"/>
+    </linearGradient>
+    <linearGradient id="peaksRim" x2=".14" y2="1">
+      <stop stop-color="#fff" stop-opacity=".95"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".48"/>
+    </linearGradient>
+    <filter id="peaksShadow" x="-60%" y="-25%" width="220%" height="160%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <use href="#peaks" fill="#50000c" y="18" opacity=".43" filter="url(#peaksShadow)"/>
+  <use href="#peaks" fill="#f98d89" y="4"/>
+  <use href="#peaks" fill="url(#peaksFill)" stroke="url(#peaksRim)" stroke-width="3"/>
+</svg>

@@ -4,6 +4,8 @@ namespace bloodson.look
 pub extern service LookSys {
     @target(os = "macos")
     fn look() -> u32 = "bloodson_look"
+    @target(os = "macos")
+    fn country_code() -> u32 = "bloodson_region"
 }
 
 @derive(Copy, Eq, Show)
@@ -14,3 +16,11 @@ pub fn of_bits(bits: u32) -> Look {
 }
 
 pub fn read() -> Look needs { LookSys } { of_bits(LookSys.look()) }
+
+/// The two-letter country of the system region, `US` when it is unknown.
+pub fn country() -> str needs { LookSys } {
+    let code = LookSys.country_code()
+    if code == 0 { return "US" }
+    let two: Vec<u8> = [(code / 256).to_u8(), (code % 256).to_u8()]
+    std.text.from_utf8_slice(two) ?? "US"
+}

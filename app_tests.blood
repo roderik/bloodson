@@ -95,3 +95,80 @@ test "controls do nothing before a room is known" {
     update(mut s, .Next)
     assert s.outbox.is_empty()
 }
+
+test "removing a row above the playing track keeps the marker on it" {
+    let s = home()
+    s.items = [bloodson.model.Item { title: "a" }, bloodson.model.Item { title: "b" }, bloodson.model.Item { title: "c" }]
+    s.now.index = 3
+    update(mut s, .RemoveRow(0))
+    assert s.items.len() == 2 && s.now.index == 2 && s.items[s.now.index - 1].title == "c"
+    assert s.outbox[0] is .Remove { position: 1 }
+}
+
+test "moving rows keeps the marker on the playing track" {
+    let s = home()
+    s.items = [bloodson.model.Item { title: "a" }, bloodson.model.Item { title: "b" }, bloodson.model.Item { title: "c" }]
+    s.now.index = 2
+    update(mut s, .MoveRow(0, 2))
+    assert s.items[2].title == "a" && s.items[s.now.index - 1].title == "b"
+    update(mut s, .MoveRow(2, 0))
+    assert s.items[0].title == "a" && s.items[s.now.index - 1].title == "b"
+    update(mut s, .MoveRow(1, 2))
+    assert s.items[s.now.index - 1].title == "b"
+}
+
+test "queue edits do nothing in another list" {
+    let s = home()
+    s.section = .Favorites
+    s.items = [bloodson.model.Item { title: "a", uri: "u" }]
+    update(mut s, .RemoveRow(0))
+    assert s.items.len() == 1 && s.outbox.is_empty()
+}
+
+test "play next goes after the playing track" {
+    let s = home()
+    s.section = .Favorites
+    s.now.index = 4
+    s.items = [bloodson.model.Item { title: "a", uri: "u" }]
+    update(mut s, .QueueRow(0, true))
+    assert s.outbox[0] is .Enqueue { after: 4, .. }
+}
+
+test "an Apple Music song waits for a known account" {
+    let s = home()
+    s.found.songs = [bloodson.model.Item { title: "a", uri: "x-sonosapi-hls-static:song%3a1?sid=204&flags=8232&sn=" }]
+    update(mut s, .PlayFound(.Songs, 0))
+    assert s.outbox.is_empty() && !s.trouble.is_empty()
+    hear(mut s, .List { host: "10.0.0.1", id: "Q:0", items: [bloodson.model.Item { uri: "x-sonosapi-hls-static:song%3a9?sid=204&flags=8232&sn=5" }], total: 1 })
+    assert s.apple == "5"
+}
+
+test "results of an older search are dropped" {
+    let s = home()
+    s.searched = "new"
+    s.finding = true
+    hear(mut s, .Found { term: "old", found: bloodson.catalog.Found { trouble: "x" } })
+    assert s.finding && s.found.trouble.is_empty()
+}
+
+test "an alarm moves around midnight" {
+    let s = home()
+    update(mut s, .NewAlarm)
+    s.draft.start = "00:05:00"
+    update(mut s, .AlarmBy(-10))
+    assert s.draft.start == "23:55:00"
+    update(mut s, .AlarmBy(60))
+    assert s.draft.start == "00:55:00"
+    update(mut s, .SaveAlarm)
+    assert s.outbox[0] is .PutAlarm { .. } && s.panel == .None
+}
+
+test "sound settings wait until the room has answered" {
+    let s = home()
+    update(mut s, .OpenSound(1))
+    update(mut s, .Bass(1.0))
+    assert s.outbox.len() == 1
+    hear(mut s, .Sound { member_host: "10.0.0.2", sound: bloodson.model.Sound {} })
+    update(mut s, .Bass(1.0))
+    assert s.outbox[1] is .Bass { level: 10, .. }
+}

@@ -220,6 +220,7 @@ priv fn empty(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Favorites => ("No favorites yet", "Favorites saved on your system appear here.")
             .Playlists => ("No playlists yet", "Playlists saved on your system appear here.")
             .Library => ("Nothing here", "Music folders shared with your system appear here.")
+            _ => ("Nothing here", "")
         }
     }
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>

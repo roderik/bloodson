@@ -1,0 +1,19 @@
+/// The background task that searches, apart from the worker so that a slow lookup never delays a
+/// play or volume order.
+namespace bloodson.finder
+
+pub enum Ask { Search { term: str, country: str, account: str }, Quit }
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { http.Client } {
+    loop {
+        let first = asks.recv() catch { _ => return }
+        // While typing, only the newest search matters.
+        let batch: Vec<Ask> = [first.clone()]
+        let _ = asks.drain(mut batch)
+        for a in batch { if a is .Quit { return } }
+        if batch[batch.len() - 1] is .Search { term, country, account } {
+            let found = bloodson.catalog.search(term, country, account)
+            let _ = out.send(.Found { term: term.clone(), found })
+        }
+    }
+}

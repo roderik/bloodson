@@ -3,6 +3,14 @@ namespace bloodson
 
 @derive(Copy, Eq) enum Win { Main }
 
+/// The channels between the window and its background tasks.
+struct Lines {
+    orders: std.sync.Channel<bloodson.worker.Order>
+    asks: std.sync.Channel<bloodson.finder.Ask>
+    keeps: std.sync.Channel<bloodson.keeper.Ask>
+    news: std.sync.Channel<bloodson.worker.News>
+}
+
 priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
     let old = s.art
     let fresh = ui.ImageId.none()
@@ -13,17 +21,19 @@ priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.ap
     s.art = fresh
 }
 
-/// Runs until the window closes. Without channels nothing is sent and nothing arrives.
-priv fn window(move start: bloodson.app.State, orders: Option<view std.sync.Channel<bloodson.worker.Order>>, news: Option<view std.sync.Channel<bloodson.worker.News>>) -> u8 needs { ui.WindowHost } {
+/// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
+priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 needs { ui.WindowHost, bloodson.look.LookSys } {
     let s = move start
     let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
     defer { r.close() }
-    let spec = ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 480.0 }) }, capacity: 2048
-    }
+    s.look = bloodson.look.read()
     while r.next(
         mut s,
-        |_s, mut sh| {
+        |s, mut sh| {
+            let spec = ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 520.0 }) }
+                theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 4096
+            }
             sh.window_with(.Main, "Bloodson", spec)
             sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick)
         },
@@ -31,11 +41,21 @@ priv fn window(move start: bloodson.app.State, orders: Option<view std.sync.Chan
         |mut s, move msg, mut _cmds| bloodson.app.update(mut s, move msg),
     ) {
         if r.has_open_error(.Main) { return 2 }
-        if orders is .Some(ch) { for o in s.outbox { let _ = ch.send(o.clone()) } }
+        // The system may change its appearance at any time, for example at sunset.
+        let look = bloodson.look.read()
+        if look != s.look { s.look = look; r.invalidate(.Main) }
+        if s.quit { return 0 }
+        if lines is .Some(l) {
+            for o in s.outbox { let _ = l.orders.send(o.clone()) }
+            for a in s.asks { let _ = l.asks.send(a.clone()) }
+            for k in s.keeps { let _ = l.keeps.send(k.clone()) }
+        }
         s.outbox.clear()
-        let .Some(inbox) = news else { continue }
+        s.asks.clear()
+        s.keeps.clear()
+        let .Some(l) = lines else { continue }
         let heard = false
-        while (inbox.try_recv()) is .Ok(n) {
+        while (l.news.try_recv()) is .Ok(n) {
             if n is .Art { side, rgba, .. } { show_art(mut r, mut s, side, rgba) } else { bloodson.app.hear(mut s, n) }
             heard = true
         }

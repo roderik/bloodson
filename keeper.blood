@@ -1,0 +1,30 @@
+/// The background task that looks for updates and installs one when the window asks.
+namespace bloodson.keeper
+
+pub enum Ask { Check, Install { version: str }, Quit }
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { std.sys.Process, std.sys.Fs } {
+    let wait = bloodson.update.FIRST_CHECK_S
+    loop {
+        match asks.recv_timeout(wait * 1_000_000_000) {
+            .Ok(.Quit) => return
+            .Ok(.Install { version }) => {
+                let done = try bloodson.update.install(version)
+                match done {
+                    .Ok(_) => { let _ = out.send(.Replaced); return }
+                    .Err(e) => { let _ = out.send(.Trouble { text: e.text() }) }
+                }
+            }
+            .Ok(.Check) | .Err(.Timeout) => {
+                let r = try bloodson.update.prepare()
+                match r {
+                    .Ok(.Some(version)) => { let _ = out.send(.Update { version: version.clone() }) }
+                    .Ok(.None) => { let _ = out.send(.UpdateNote { text: "Bloodson is up to date." }) }
+                    .Err(e) => { let _ = out.send(.UpdateNote { text: e.text() }) }
+                }
+            }
+            .Err(_) => return
+        }
+        wait = bloodson.update.CHECK_EVERY_S
+    }
+}
