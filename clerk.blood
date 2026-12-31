@@ -19,7 +19,7 @@ pub enum Ask {
 
 struct Known { id: u64, ways: Vec<bloodson.services.Category> }
 
-struct Desk {
+pub struct Desk {
     hosts: Vec<str> = []
     household: str = ""
     all: Vec<bloodson.services.Service> = []
@@ -37,17 +37,41 @@ struct Desk {
 }
 
 /// Three seconds between two questions, for seven minutes: as long as the services keep a sign-in open.
-priv const EVERY: u64 = 3_000_000_000
+pub const EVERY: u64 = 3_000_000_000
 priv const TRIES: u64 = 140
+
+pub fn open_desk(file: str) -> Desk { Desk { file: file.clone() } }
+
+pub fn Desk.waiting(d: Desk) -> bool { d.visit is .Some(_) }
+
+pub fn Desk.poll(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client } {
+    if d.visit is .Some(_) { wait(mut d, out) }
+}
+
+/// Handles one service request; returns `false` on `Quit`.
+pub fn Desk.step(mut d: Desk, ask: Ask, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, std.tasks.Tasks } {
+    match ask {
+        .Meet { hosts } => { d.hosts = hosts.clone(); meet(mut d, out) }
+        .Open { host, id, sn } => open(mut d, out, host, id, sn)
+        .Search { term, accounts } => search(mut d, out, term, accounts)
+        .SignIn { id } => start(mut d, out, id)
+        .GiveUp => { d.visit = .None; tell(out, .SignIn { id: 0, code: "" }) }
+        .SignOut { id } => { if !forget(mut d, id) { tell(out, .Trouble { text: "The sign-in could not be removed from this computer.", order: .None }) }; report(d, out) }
+        .Add { id } => change(mut d, out, id, true)
+        .Remove { id } => change(mut d, out, id, false)
+        .Quit => return false
+    }
+    true
+}
 
 priv fn tell(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
 pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str) needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, std.tasks.Tasks } {
-    let d = Desk { file: file.clone() }
+    let d = open_desk(file)
     loop {
         let batch: Vec<Ask> = []
-        if d.visit is .Some(_) {
-            match asks.recv_timeout(EVERY) { .Ok(a) => batch.push(a.clone()), .Err(.Timeout) => { wait(mut d, out); continue }, .Err(_) => return }
+        if d.waiting() {
+            match asks.recv_timeout(EVERY) { .Ok(a) => batch.push(a.clone()), .Err(.Timeout) => { d.poll(out); continue }, .Err(_) => return }
         } else {
             let first = asks.recv() catch { _ => return }
             batch.push(first.clone())
@@ -56,18 +80,8 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
         let newest: Option<u64> = .None
         for i in 0..batch.len() { if batch[i] is .Quit { return }; if batch[i] is .Search { .. } { newest = .Some(i) } }
         for i in 0..batch.len() {
-            match batch[i] {
-                .Meet { hosts } => { d.hosts = hosts.clone(); meet(mut d, out) }
-                .Open { host, id, sn } => open(mut d, out, host, id, sn)
-                // While typing, only the newest search matters.
-                .Search { term, accounts } => if newest == .Some(i) { search(mut d, out, term, accounts) }
-                .SignIn { id } => start(mut d, out, id)
-                .GiveUp => { d.visit = .None; tell(out, .SignIn { id: 0, code: "" }) }
-                .SignOut { id } => { if !forget(mut d, id) { tell(out, .Trouble { text: "The sign-in could not be removed from this computer.", order: .None }) }; report(d, out) }
-                .Add { id } => change(mut d, out, id, true)
-                .Remove { id } => change(mut d, out, id, false)
-                .Quit => {}
-            }
+            if batch[i] is .Search { .. } && newest != .Some(i) { continue }
+            if !d.step(batch[i], out) { return }
         }
     }
 }
@@ -210,12 +224,15 @@ priv fn search(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, term: s
         jobs.push(Job { x: x.clone(), ways, who: caller(d, x, sn) })
     }
     let learned: Vec<Learned> = []
-    scope {
-        let a = fork { lane(jobs, 0, term, out) }
-        let b = fork { lane(jobs, 1, term, out) }
-        let c = fork { lane(jobs, 2, term, out) }
-        let e = fork { lane(jobs, 3, term, out) }
-        for list in [std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c), std.tasks.Task.join_ok(move e)] { for k in list { learned.push(k.clone()) } }
+    if jobs.len() == 1 {
+        learned = lane(jobs, 0, 1, term, out)
+    } else if jobs.len() > 1 {
+        scope {
+            let a = fork { lane(jobs, 0, 2, term, out) }
+            let b = lane(jobs, 1, 2, term, out)
+            for k in std.tasks.Task.join_ok(move a) { learned.push(k.clone()) }
+            for k in b { learned.push(k.clone()) }
+        }
     }
     for k in learned {
         if k.ways is .Some(w) { d.ways.push(Known { id: k.id, ways: w.clone() }) }
@@ -229,12 +246,12 @@ struct Job { x: bloodson.services.Service, ways: Option<Vec<bloodson.services.Ca
 /// What a search taught about a service: how to search it, and a newer pass.
 struct Learned { id: u64, ways: Option<Vec<bloodson.services.Category>> = .None, pass: Option<bloodson.services.Pass> = .None }
 
-priv fn lane(jobs: Vec<Job>, first: u64, term: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Learned> needs { bloodson.wake.WakeSys, http.Client } {
+priv fn lane(jobs: Vec<Job>, first: u64, stride: u64, term: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Learned> needs { bloodson.wake.WakeSys, http.Client } {
     let learned: Vec<Learned> = []
     let i = first
     while i < jobs.len() {
         let j = jobs[i]
-        i += 4
+        i += stride
         let ways = if j.ways is .Some(w) { w.clone() } else { bloodson.services.categories(j.x) }
         // An empty answer may be a lost one, so it is asked for again next time.
         if ways.is_empty() { continue }

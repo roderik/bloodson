@@ -30,8 +30,9 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         }
         // `--demo` alone, or `--demo queue dark` and the like for a picture of one page.
         let args = std.os.args()
-        let history = if bloodson.memory.folder() is .Some(dir) { "$dir/history.jsonl" } else { "" }
-        let (file, channel, scenes, menubar, endless, signins) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel", "$dir/scenes.json", "$dir/menubar", "$dir/endless", "$dir/signins") } else { ("", "", "", "", "", "") }
+        let (history, file, channel, scenes, menubar, endless, signins) = if bloodson.memory.folder() is .Some(dir) {
+            ("$dir/history.jsonl", "$dir/speaker", "$dir/channel", "$dir/scenes.json", "$dir/menubar", "$dir/endless", "$dir/signins")
+        } else { ("", "", "", "", "", "", "") }
         let cache = bloodson.memory.cache_folder()
         if args.len() > 0 && bloodson.terminal.knows(args[0]) { return bloodson.terminal.run(args, file, cache, bloodson.look.country()) }
         for i in 0..args.len() {
@@ -43,7 +44,7 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         }
         let lines = Lines {
             orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
-            clerks: std.sync.Channel.unbounded<bloodson.clerk.Ask>(), says: std.sync.Channel.unbounded<bloodson.herald.Ask>(), casts: std.sync.Channel.unbounded<bloodson.caster.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)
+            casts: std.sync.Channel.unbounded<bloodson.caster.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)
         }
         let nightly = bloodson.keeper.follows_nightly(channel)
         let s = bloodson.app.State { country: bloodson.look.country(), nightly, scenes: bloodson.scenes.load(scenes), menubar: bloodson.keeper.shows_menubar(menubar), record: bloodson.history.records(history), history: history.clone(), endless: bloodson.keeper.keeps_playing(endless) }
@@ -61,9 +62,7 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         let code: u8 = 0
         scope {
             let worker = fork { bloodson.worker.run(lines.orders, lines.news, file, cache, recalled_art) }
-            let finder = fork { bloodson.finder.run(lines.asks, lines.orders, lines.news, cache, channel, scenes, menubar, endless, nightly, history) }
-            let clerk = fork { bloodson.clerk.run(lines.clerks, lines.news, signins) }
-            let herald = fork { bloodson.herald.run(lines.says, lines.news, cache) }
+            let finder = fork { bloodson.finder.run(lines.asks, lines.orders, lines.news, cache, channel, scenes, menubar, endless, nightly, history, signins) }
             let caster = fork { bloodson.caster.run(lines.casts, lines.news) }
             code = window(move s, .Some(lines), symbol_file)
             let _ = lines.orders.send(.Quit)
@@ -75,14 +74,10 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
             // A search or a download may still be running; nothing in it is worth waiting for.
             std.sys.Process.exit(code)
             std.tasks.Task.join_ok(move finder)
-            std.tasks.Task.join_ok(move clerk)
-            std.tasks.Task.join_ok(move herald)
         }
-        let Lines { orders, asks, clerks, says, casts, news } = move lines
+        let Lines { orders, asks, casts, news } = move lines
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move asks)
-        std.sync.Channel.release(move clerks)
-        std.sync.Channel.release(move says)
         std.sync.Channel.release(move casts)
         std.sync.Channel.release(move news)
         code

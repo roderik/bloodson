@@ -21,6 +21,10 @@ pub enum Ask {
     Keep { last: bloodson.cache.Last }
     /// Update check, channel switch, install, or settings persistence (avoids a dedicated thread).
     Update { ask: bloodson.keeper.Ask }
+    /// Music service lookup, search, or sign-in (folded here to avoid an idle thread).
+    Clerk { ask: bloodson.clerk.Ask }
+    /// Spoken announcement (folded here to avoid an idle thread).
+    Say { ask: bloodson.herald.Ask }
     /// Wants the words of the playing song.
     Words { song: bloodson.lyrics.Song }
     /// The listening history, and small covers for it. Those come from disk only.
@@ -37,7 +41,7 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker.Order>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker.Order>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str, signins: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, bloodson.net.NetSys, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
     let lyrics_quiet_ns: u64 = 0
     let quick: Vec<Job> = []
@@ -45,41 +49,69 @@ pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker
     let slow: Vec<Job> = []
     let nightly = nightly_init
     let log = bloodson.history.Log { file: history.clone() }
+    let clerk = bloodson.clerk.open_desk(signins)
     let next_update_ns = std.perf.now_ns() + bloodson.update.FIRST_CHECK_S * 1_000_000_000
+    let next_visit_ns: u64 = 0
     loop {
         let batch: Vec<Ask> = []
         if quick.is_empty() && slow.is_empty() {
             let now = std.perf.now_ns()
             let wait_ns = if next_update_ns > now { next_update_ns - now } else { 1_000_000 }
+            if clerk.waiting() {
+                if next_visit_ns == 0 { next_visit_ns = now + bloodson.clerk.EVERY }
+                let v_wait = if next_visit_ns > now { next_visit_ns - now } else { 1_000_000 }
+                if v_wait < wait_ns { wait_ns = v_wait }
+            } else {
+                next_visit_ns = 0
+            }
             match asks.recv_timeout(wait_ns) {
                 .Ok(first) => batch.push(first.clone())
                 .Err(.Timeout) => {
-                    if !trimmed {
-                        trimmed = true
-                        bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
-                        bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
-                        bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
+                    let t = std.perf.now_ns()
+                    if clerk.waiting() && next_visit_ns > 0 && t >= next_visit_ns {
+                        clerk.poll(out)
+                        next_visit_ns = if clerk.waiting() { std.perf.now_ns() + bloodson.clerk.EVERY } else { 0 }
                     }
-                    bloodson.keeper.check(nightly, out)
-                    next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
+                    if t >= next_update_ns {
+                        if !trimmed {
+                            trimmed = true
+                            bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
+                            bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+                            bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
+                        }
+                        bloodson.keeper.check(nightly, out)
+                        next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
+                    }
                     continue
                 }
                 .Err(_) => return
             }
-        } else if std.perf.now_ns() >= next_update_ns {
-            if !trimmed {
-                trimmed = true
-                bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
-                bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
-                bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
+        } else {
+            let t = std.perf.now_ns()
+            if clerk.waiting() && next_visit_ns > 0 && t >= next_visit_ns {
+                clerk.poll(out)
+                next_visit_ns = if clerk.waiting() { std.perf.now_ns() + bloodson.clerk.EVERY } else { 0 }
             }
-            bloodson.keeper.check(nightly, out)
-            next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
+            if t >= next_update_ns {
+                if !trimmed {
+                    trimmed = true
+                    bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
+                    bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+                    bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
+                }
+                bloodson.keeper.check(nightly, out)
+                next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
+            }
         }
         let _ = asks.drain(mut batch)
         // While typing, only the newest search matters.
         let search: Option<u64> = .None
-        for i in 0..batch.len() { if batch[i] is .Quit { return }; if batch[i] is .Search { .. } { search = .Some(i) } }
+        let clerk_search: Option<u64> = .None
+        for i in 0..batch.len() {
+            if batch[i] is .Quit { return }
+            if batch[i] is .Search { .. } { search = .Some(i) }
+            if batch[i] is .Clerk { ask: .Search { .. } } { clerk_search = .Some(i) }
+        }
         if search is .Some(i) {
             if batch[i] is .Search { term, country, account } {
                 let found = bloodson.catalog.search(term, country, account)
@@ -88,7 +120,8 @@ pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker
         }
         for a in batch { if a is .Page { seek, country, account } { notify(out, .Page { page: bloodson.catalog.page(seek, country, account) }) } }
         let ahead: Option<(str, str)> = .None
-        for a in batch {
+        for i in 0..batch.len() {
+            let a = batch[i]
             match a {
                 .Large { url } => {
                     let rgba = bloodson.worker.large(url, cache)
@@ -118,6 +151,14 @@ pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker
                     let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. } || ask is .Endless { .. }
                     if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar, endless) { return }
                     if !save_only { next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000 }
+                }
+                .Clerk { ask } => {
+                    if ask is .Search { .. } && clerk_search != .Some(i) { continue }
+                    if !clerk.step(ask, out) { return }
+                    next_visit_ns = if clerk.waiting() { std.perf.now_ns() + bloodson.clerk.EVERY } else { 0 }
+                }
+                .Say { ask } => {
+                    if !bloodson.herald.step(ask, out, cache) { return }
                 }
                 _ => {}
             }

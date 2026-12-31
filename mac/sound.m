@@ -6,12 +6,13 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 void bloodson_menubar_levels(const float *five);
 
-// One writer (the audio thread) and one reader. Two channels of 16 bits.
+// One writer (the audio thread) and one reader. Two channels of 16 bits, allocated only while casting.
 enum { RING = 1 << 16, COLUMNS = 5, LAG = 16 };
-static int16_t ring[RING][2];
+static int16_t (*ring)[2];
 static _Atomic uint64_t wrote, took;
 static dispatch_semaphore_t more;
 static AudioObjectID tap, device;
@@ -41,6 +42,7 @@ static void tune(double rate) {
 }
 
 static void put(double l, double r) {
+    if (!ring) return;
     uint64_t w = atomic_load_explicit(&wrote, memory_order_relaxed);
     if (w - atomic_load_explicit(&took, memory_order_acquire) < RING) {
         ring[w % RING][0] = (int16_t)(fmax(-1, fmin(1, l)) * 32767);
@@ -90,12 +92,16 @@ void bloodson_sound_close(void) {
     device = tap = 0;
     proc = NULL;
     tone = false;
+    free(ring);
+    ring = NULL;
 }
 
 // Returns samples a second, or 0 when nothing can be recorded. `test` makes a quiet tone instead.
 uint32_t bloodson_sound_open(uint32_t test) {
     @autoreleasepool {
         bloodson_sound_close();
+        ring = (int16_t (*)[2])calloc(RING, sizeof *ring);
+        if (!ring) return 0;
         if (!more) more = dispatch_semaphore_create(0);
         atomic_store(&wrote, 0);
         atomic_store(&took, 0);
@@ -140,6 +146,7 @@ uint32_t bloodson_sound_open(uint32_t test) {
 
 // Waits up to `ms` for sound and returns the bytes put in `out`.
 uint64_t bloodson_sound_read(uint8_t *out, uint64_t room, uint64_t ms) {
+    if (!ring) return 0;
     if (tone) {
         [NSThread sleepForTimeInterval:(double)ms / 1000];
         for (uint64_t i = 0; i < rate_in * ms / 1000; i++) { double v = 0.06 * sin(tone_at); tone_at += 2 * M_PI * 220 / rate_in; put(v, v); }
