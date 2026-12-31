@@ -1,0 +1,38 @@
+/// Keeps the sign-ins of music services where the system keeps passwords: in the login keychain on macOS,
+/// in a file only this account can open on Windows (encrypted by the system) and Linux.
+namespace bloodson.vault
+
+pub shareable extern service VaultSys {
+    /// Replaces what is kept; nothing in `secret` removes it. `file` is not used on macOS. Returns 1 when it worked.
+    fn keep(file: [u8], secret: [u8]) -> u32 = "bloodson_vault_keep"
+    /// Fills `out` and returns the length: 0 when nothing is kept, `FAILED` when it could not be read.
+    fn read(file: [u8], mut out: [u8]) -> u64 = "bloodson_vault_read"
+}
+
+priv const FAILED: u64 = 18446744073709551615
+priv const ROOM: u64 = 65536
+
+@derive(Eq, std.Json)
+pub struct Entry { pub household: str, pub id: u64, pub pass: bloodson.services.Pass }
+
+/// The sign-ins kept, or none when the system did not give them: then nothing may be written over them.
+pub fn load(file: str) -> Option<Vec<Entry>> needs { VaultSys } {
+    let room = Vec.filled(ROOM, 0u8)
+    let n = VaultSys.read(std.bytes.of_str(file), mut room.items.slice_mut(0, ROOM))
+    if n > ROOM { return .None }
+    if n == 0 { return .Some([]) }
+    parse(std.text.from_utf8_lossy(room.slice(0, n)))
+}
+
+pub fn parse(text: str) -> Option<Vec<Entry>> {
+    let list = std.json.decode<Vec<Entry>>(text) catch { _ => return .None }
+    .Some(list)
+}
+
+pub fn text_of(list: Vec<Entry>) -> str { if list.is_empty() { "" } else { std.json.encode(list) } }
+
+pub fn save(file: str, list: Vec<Entry>) -> bool needs { VaultSys } {
+    let text = text_of(list)
+    if text.len() > ROOM { return false }
+    VaultSys.keep(std.bytes.of_str(file), std.bytes.of_str(text)) == 1
+}

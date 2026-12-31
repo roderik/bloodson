@@ -19,15 +19,17 @@ pub enum Ask {
 
 struct Known { id: u64, ways: Vec<bloodson.services.Category> }
 
-struct Entry { id: u64, pass: bloodson.services.Pass }
-
 struct Desk {
     hosts: Vec<str> = []
     household: str = ""
     all: Vec<bloodson.services.Service> = []
     added: Vec<u64> = []
-    /// Sign-ins of this run of the app.
-    passes: Vec<Entry> = []
+    /// Sign-ins of every household this computer knows.
+    passes: Vec<bloodson.vault.Entry> = []
+    /// Where they are kept, and whether they were read. They are not written back when that failed.
+    file: str = ""
+    opened: bool = false
+    shut: bool = false
     ways: Vec<Known> = []
     /// The sign-in under way, and the questions left before it is given up.
     visit: Option<(u64, bloodson.services.Visit)> = .None
@@ -40,8 +42,8 @@ priv const TRIES: u64 = 140
 
 priv fn tell(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys, std.tasks.Tasks } {
-    let d = Desk {}
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str) needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, std.tasks.Tasks } {
+    let d = Desk { file: file.clone() }
     loop {
         let batch: Vec<Ask> = []
         if d.visit is .Some(_) {
@@ -61,7 +63,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 .Search { term, accounts } => if newest == .Some(i) { search(mut d, out, term, accounts) }
                 .SignIn { id } => start(mut d, out, id)
                 .GiveUp => { d.visit = .None; tell(out, .SignIn { id: 0, code: "" }) }
-                .SignOut { id } => { d.passes.retain { p => p.id != id }; report(d, out) }
+                .SignOut { id } => { if !forget(mut d, id) { tell(out, .Trouble { text: "The sign-in could not be removed from this computer.", order: .None }) }; report(d, out) }
                 .Add { id } => change(mut d, out, id, true)
                 .Remove { id } => change(mut d, out, id, false)
                 .Quit => {}
@@ -72,15 +74,19 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
 
 priv fn report(d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys } {
     let signed: Vec<u64> = []
-    for p in d.passes { signed.push(p.id) }
+    for p in d.passes { if p.household == d.household { signed.push(p.id) } }
     tell(out, .Services { all: d.all.clone(), signed, added: d.added.clone() })
 }
 
 /// Reads the list of services and what was added. Another computer may have changed it.
-priv fn meet(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys, http.Client } {
+priv fn meet(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client } {
     if d.hosts.is_empty() { return }
     let household = bloodson.services.household(d.hosts[0]) catch { _ => return }
-    if household != d.household { d.passes = []; d.all = [] }
+    if household != d.household { d.all = [] }
+    if !d.opened {
+        d.opened = true
+        if bloodson.vault.load(d.file) is .Some(list) { d.passes = list.clone() } else { d.shut = true }
+    }
     d.household = household
     if d.all.is_empty() { d.all = bloodson.services.list(d.hosts[0]) catch { _ => return } }
     d.added = bloodson.services.added(d.hosts) ?? []
@@ -103,9 +109,23 @@ priv fn change(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, id: u64
 
 priv fn find(d: Desk, id: u64) -> Option<bloodson.services.Service> { for x in d.all { if x.id == id { return .Some(x.clone()) } }; .None }
 
-priv fn keep(mut d: Desk, id: u64, pass: bloodson.services.Pass) {
-    d.passes.retain { p => p.id != id }
-    d.passes.push(Entry { id, pass: pass.clone() })
+/// Keeps a sign-in on this computer. Returns false when it only lasts until the app closes.
+priv fn keep(mut d: Desk, id: u64, pass: bloodson.services.Pass) -> bool needs { bloodson.vault.VaultSys } {
+    let household = d.household.clone()
+    d.passes.retain { p => p.id != id || p.household != household }
+    d.passes.push(bloodson.vault.Entry { household, id, pass: pass.clone() })
+    !d.shut && bloodson.vault.save(d.file, d.passes)
+}
+
+priv fn forget(mut d: Desk, id: u64) -> bool needs { bloodson.vault.VaultSys } {
+    let household = d.household.clone()
+    d.passes.retain { p => p.id != id || p.household != household }
+    !d.shut && bloodson.vault.save(d.file, d.passes)
+}
+
+priv fn pass_of(d: Desk, id: u64) -> Option<bloodson.services.Pass> {
+    for p in d.passes { if p.id == id && p.household == d.household { return .Some(p.pass.clone()) } }
+    .None
 }
 
 priv fn start(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, id: u64) needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys } {
@@ -130,7 +150,7 @@ priv fn stop(out: std.sync.Channel<bloodson.worker.News>, why: str) needs { bloo
 }
 
 /// Asks once whether the person has signed in.
-priv fn wait(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys, http.Client } {
+priv fn wait(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client } {
     let .Some((id, v)) = d.visit.clone() else { return }
     let .Some(x) = find(d, id) else { d.visit = .None; return }
     d.left -= 1
@@ -138,10 +158,10 @@ priv fn wait(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { b
     match r {
         .Ok(pass) => {
             d.visit = .None
-            keep(mut d, id, pass)
+            let kept = keep(mut d, id, pass)
             tell(out, .SignIn { id: 0, code: "" })
             report(d, out)
-            tell(out, .Note { text: "Signed in to ${x.name}" })
+            tell(out, .Note { text: if kept { "Signed in to ${x.name}" } else { "Signed in to ${x.name} until you close Bloodson" } })
         }
         // A question that got lost says nothing about the sign-in.
         .Err(.Waiting) | .Err(.Silent) => if d.left == 0 { d.visit = .None; stop(out, "Signing in to ${x.name} took too long. Try again.") }
@@ -153,34 +173,36 @@ priv fn wait(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { b
 priv fn caller(d: Desk, x: bloodson.services.Service, sn: str) -> bloodson.services.Caller {
     let who = bloodson.services.Caller { household: d.household.clone(), sn: sn.clone() }
     if x.door == .Open { who.sn = if d.added.contains(x.id) { bloodson.services.ADDED.clone() } else { "" }; return who }
-    for p in d.passes { if p.id == x.id { who.pass = p.pass.clone() } }
+    if pass_of(d, x.id) is .Some(p) { who.pass = p.clone() }
     who
 }
 
-priv fn open(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, host: str, id: str, sn: str) needs { bloodson.wake.WakeSys, http.Client } {
+priv fn open(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, host: str, id: str, sn: str) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client } {
     if d.all.is_empty() { meet(mut d, out) }
     let .Some((service, shelf)) = bloodson.services.placed(id) else { return }
     let .Some(x) = find(d, service) else { tell(out, .List { host: host.clone(), id: id.clone(), items: [], total: 0 }); tell(out, .Trouble { text: "The list of services could not be read.", order: .None }); return }
     let who = caller(d, x, sn)
     let r = try bloodson.services.browse(x, shelf, who)
     if r is .Err(.Renewed { pass }) {
-        keep(mut d, x.id, pass)
+        let _ = keep(mut d, x.id, pass)
         who.pass = pass.clone()
         r = try bloodson.services.browse(x, shelf, who)
     }
     match r {
         .Ok(p) => tell(out, .List { host: host.clone(), id: id.clone(), items: p.items.clone(), total: p.total })
-        .Err(e) => { tell(out, .List { host: host.clone(), id: id.clone(), items: [], total: 0 }); tell(out, .Trouble { text: e.text(x.name), order: .None }) }
+        .Err(e) => {
+            // A sign-in the service no longer takes makes room for a new one.
+            if e is .Shut && pass_of(d, x.id).is_some() { let _ = forget(mut d, x.id); report(d, out) }
+            tell(out, .List { host: host.clone(), id: id.clone(), items: [], total: 0 }); tell(out, .Trouble { text: e.text(x.name), order: .None })
+        }
     }
 }
 
 /// Searches every service that was added or signed in to, four at a time, and sends each answer as soon as it is there.
-priv fn search(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, term: str, accounts: Vec<(u64, str)>) needs { bloodson.wake.WakeSys, http.Client, std.tasks.Tasks } {
+priv fn search(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, term: str, accounts: Vec<(u64, str)>) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client, std.tasks.Tasks } {
     let jobs: Vec<Job> = []
     for x in d.all {
-        let signed = false
-        for p in d.passes { if p.id == x.id { signed = true } }
-        if !signed && !(x.door == .Open && d.added.contains(x.id)) { continue }
+        if pass_of(d, x.id).is_none() && !(x.door == .Open && d.added.contains(x.id)) { continue }
         let ways: Option<Vec<bloodson.services.Category>> = .None
         for k in d.ways { if k.id == x.id { ways = .Some(k.ways.clone()) } }
         let sn = ""
@@ -197,7 +219,7 @@ priv fn search(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, term: s
     }
     for k in learned {
         if k.ways is .Some(w) { d.ways.push(Known { id: k.id, ways: w.clone() }) }
-        if k.pass is .Some(p) { keep(mut d, k.id, p) }
+        if k.pass is .Some(p) { let _ = keep(mut d, k.id, p) }
     }
     tell(out, .Searched { term: term.clone() })
 }

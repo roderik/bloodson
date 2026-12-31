@@ -914,7 +914,7 @@ priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
         shut.sort_by { a, b => bloodson.services.rank(a.id).cmp(bloodson.services.rank(b.id)) }
         group(s, mut v, c, "mine", "On your speakers and signed in", "These take part in the search.", mine, w)
         group(s, mut v, c, "open", "Open to everyone", "Adding one puts it on your speakers, for every app, and in the search here.", open, w)
-        group(s, mut v, c, "shut", "With your own account", "Add these once in the Sonos app, then they play here. Sign in to search them too, until you close Bloodson.", shut, w)
+        group(s, mut v, c, "shut", "With your own account", "Add these once in the Sonos app, then they play here. Sign in to search them too.", shut, w)
         push(mut v, c, "every", if s.every_service { "Show fewer" } else { "Show all services" }, false, .EveryService)
     }
 }

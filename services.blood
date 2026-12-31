@@ -20,9 +20,9 @@ pub struct Service {
     pub manifest: str = ""
 }
 
-/// What a sign-in gave. It opens a service for searching, stays in memory and is gone when the app
-/// closes: never shown, logged or written anywhere.
-@derive(Eq)
+/// What a sign-in gave. It opens a service for searching. `bloodson.vault` keeps it; it is never shown,
+/// logged or written anywhere else.
+@derive(Eq, std.Json)
 pub struct Pass { pub token: str = "", pub key: str = "" }
 
 /// The person's side of one request.

@@ -1,0 +1,7 @@
+namespace bloodson.vault
+
+test "sign-ins come back as they were kept" {
+    let list: Vec<Entry> = [Entry { household: "H_1", id: 9, pass: bloodson.services.Pass { token: "a\"b", key: "k" } }]
+    assert parse(text_of(list)) == .Some(list)
+    assert text_of([]).is_empty() && parse("{").is_none()
+}

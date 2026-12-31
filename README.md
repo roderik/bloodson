@@ -40,10 +40,10 @@ The Services page lists what your speakers support, in three kinds:
 | Kind | Examples | What you do |
 |---|---|---|
 | Open to everyone | SomaFM, Radio France, Hype Machine, Relisten | Press **Add**. The service is then on your speakers, for every app, and in the search. You can also play from it first |
-| With your own account | Spotify, TIDAL, Deezer | Add it once in the Sonos app, because speakers take such accounts only from there. What you saved from it then plays here. To search it, sign in on its own page; Bloodson forgets that sign-in when it closes |
+| With your own account | Spotify, TIDAL, Deezer | Add it once in the Sonos app, because speakers take such accounts only from there. What you saved from it then plays here. To search it, sign in on its own page |
 | Closed to other apps | YouTube Music, SoundCloud, Sonos Radio | Saved items play from Favorites and Playlists |
 
-Which services you added is kept on the speakers, not on your computer, so every computer with Bloodson shows the same.
+Which services you added is kept on the speakers, so every computer with Bloodson shows the same. A sign-in stays on your computer: in the Keychain on a Mac, encrypted for your account on Windows, and in a file that only your account can read on Linux. **Sign out** removes it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">

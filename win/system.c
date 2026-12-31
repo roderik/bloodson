@@ -1,6 +1,7 @@
 // What the window asks of Windows. The same functions as mac/look.m and mac/media.m.
 #include <windows.h>
 #include <shellapi.h>
+#include <wincrypt.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -115,4 +116,44 @@ uint32_t bloodson_browse(const uint8_t *url, uint64_t n) {
     wchar_t page[4097];
     if (n < 9 || n > 4000 || memcmp(url, "https://", 8) || !wide(url, n, page, 4097)) return 0;
     return (INT_PTR)ShellExecuteW(NULL, L"open", page, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+// Sign-ins of music services, in a file that the system encrypts for this account.
+uint32_t bloodson_vault_keep(const uint8_t *file, uint64_t fn, const uint8_t *secret, uint64_t n) {
+    wchar_t path[2048], fresh[2052];
+    if (fn == 0 || n > 65536 || !wide(file, fn, path, 2048)) return 0;
+    if (n == 0) return DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    lstrcpyW(fresh, path);
+    lstrcatW(fresh, L".new");
+    DATA_BLOB plain = {(DWORD)n, (BYTE *)secret}, locked = {0};
+    if (!CryptProtectData(&plain, L"Bloodson", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &locked)) return 0;
+    DWORD done = 0;
+    BOOL ok = FALSE;
+    HANDLE f = CreateFileW(fresh, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        ok = WriteFile(f, locked.pbData, locked.cbData, &done, NULL) && done == locked.cbData;
+        ok = CloseHandle(f) && ok;
+        ok = ok && MoveFileExW(fresh, path, MOVEFILE_REPLACE_EXISTING);
+        if (!ok) DeleteFileW(fresh);
+    }
+    LocalFree(locked.pbData);
+    return ok ? 1 : 0;
+}
+
+uint64_t bloodson_vault_read(const uint8_t *file, uint64_t fn, uint8_t *out, uint64_t room) {
+    wchar_t path[2048];
+    if (fn == 0 || !wide(file, fn, path, 2048)) return UINT64_MAX;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? 0 : UINT64_MAX;
+    static BYTE raw[131072];
+    DWORD n = 0;
+    BOOL ok = ReadFile(f, raw, sizeof raw, &n, NULL);
+    CloseHandle(f);
+    DATA_BLOB locked = {n, raw}, plain = {0};
+    if (!ok || !CryptUnprotectData(&locked, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &plain)) return UINT64_MAX;
+    uint64_t len = plain.cbData <= room ? plain.cbData : UINT64_MAX;
+    if (len != UINT64_MAX) memcpy(out, plain.pbData, plain.cbData);
+    SecureZeroMemory(plain.pbData, plain.cbData);
+    LocalFree(plain.pbData);
+    return len;
 }
