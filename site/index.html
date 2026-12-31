@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodson — A native desktop controller for Sonos</title>
+<meta name="description" content="Control Sonos speakers on your network from macOS, Linux or Windows. Explore Bloodson’s queue, search, scenes and room controls. Free and open source.">
+<meta property="og:title" content="Bloodson — A desktop remote for Sonos">
+<meta property="og:description" content="A native controller for macOS, Linux and Windows, written in Blood.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://roderik.github.io/bloodson/">
+<meta property="og:image" content="https://roderik.github.io/bloodson/docs/social.png">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:root{color-scheme:light dark;--paper:#faf4eb;--ink:#321516;--sub:#695452;--accent:#a52221;--rule:#d6c5ba;--panel:#f2e6d9}
+@media(prefers-color-scheme:dark){
+:root{--paper:#1c1415;--ink:#fff2e2;--sub:#d3bfb9;--accent:#ff9186;--rule:#594143;--panel:#302123}
+
+}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+header,section,footer{width:min(88%,1280px);margin:auto}
+header,nav,footer,.brand,.cta{display:flex;align-items:center;justify-content:space-between;gap:1em}
+header,footer{font-size:15px;padding:22px 0}
+header,section{border-bottom:1px solid var(--rule)}
+.brand{gap:9px;font-weight:750;font-size:19px;letter-spacing:-.04em}
+nav{gap:clamp(16px,3vw,48px)}
+a{color:inherit;text-underline-offset:4px}
+header a{text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid var(--accent);outline-offset:5px}
+section{padding:clamp(44px,6vw,90px) 0;display:grid;grid-template-columns:35% 60%;gap:5%;align-items:center}
+h1,h2,h3,p{margin:0}
+h1 img,img,picture{display:block;width:100%}
+h1 img{filter:brightness(0) invert(10%) sepia(20%) saturate(1200%)}
+@media(prefers-color-scheme:dark){h1 img{filter:invert(95%) sepia(12%)}}
+h2{font-size:clamp(34px,3.6vw,58px);line-height:1.04;letter-spacing:-.055em;text-wrap:balance}
+p{color:var(--sub);margin-top:1em}
+.lead{font-size:clamp(21px,1.8vw,29px);line-height:1.35;letter-spacing:-.03em;color:var(--ink);max-width:26ch}
+.cta{display:inline-flex;margin-top:28px;background:var(--accent);color:var(--paper);padding:14px 24px;border-radius:30px;font-weight:650;text-decoration:none}
+small,.note{display:block;font-size:14px;color:var(--sub);margin-top:14px}
+.hero{position:relative;border:0;padding:min(7vw,105px) 0}
+main{overflow:clip}
+.sleeve{position:relative}
+.sleeve:before{content:"";position:absolute;width:86%;aspect-ratio:1;right:-34%;top:50%;transform:translateY(-50%);border-radius:50%;background:radial-gradient(circle,#a42a23 31%,transparent 31.3%),repeating-radial-gradient(circle,#0006 0 1px,transparent 1px 3px),conic-gradient(from 15deg,#151313,#514948 12%,#171616 21%,#282525 35%,#111 47%,#575050 61%,#111 75%,#353030 90%,#151313);box-shadow:0 12px 24px #18030030,inset 0 0 0 5px #191717;border:1px solid #655}
+.sleeve picture{position:relative;width:101%;margin-left:-2%}
+.band{background:var(--panel)}
+.band section{border:0;grid-template-columns:59% 36%}
+details{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;padding:15px 0;font-size:19px;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";float:right}
+details[open] summary:after{content:"−"}
+details[open] summary,summary:hover,.tag{color:var(--accent)}
+details p{margin:0 0 20px}
+.tag{font:600 13px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;margin:0 0 22px}
+figure{margin:0;text-align:center}
+figure picture{display:grid;place-items:center;aspect-ratio:1.43}
+figure img{max-height:100%;object-fit:contain}
+.sleeve img,figure img{border-radius:clamp(10px,1.4vw,20px)}
+figure img[src$="mini.png"]{max-width:436px}
+.key{display:flex;gap:20px;font-size:14px;flex-wrap:wrap}
+.key span:before{content:"";display:inline-block;width:12px;height:12px;background:var(--accent);margin-right:7px}
+.key span+span:before,.metric b+b:before{background:var(--sub)}
+.metric{margin-top:22px;font-size:15px}
+.metric b{display:flex;align-items:center;gap:12px;font-variant-numeric:tabular-nums;font-weight:500}
+.metric b:before{content:"";width:calc((100% - 84px)*var(--value));height:10px;background:var(--accent)}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:12px 10px 12px 0}
+input{accent-color:var(--accent);margin:0}
+fieldset:has(input:checked) article{display:none}
+fieldset:has(#mac:checked) #apple,fieldset:has(#linux:checked) #unix,fieldset:has(#windows:checked) #win{display:block}
+article{padding:20px 0;border-top:1px solid var(--rule)}
+pre{background:var(--panel);padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+footer{align-items:baseline;flex-wrap:wrap;padding-bottom:42px}
+footer p{margin:0}
+@media(max-width:950px){
+section,.band section{grid-template-columns:1fr;gap:30px}
+.hero{padding:50px 0 28px}
+h1{width:min(80%,410px)}
+.lead{max-width:33ch}
+.sleeve{width:94%;margin:5% 0}
+.band figure{order:2}
+
+}
+@media(max-width:520px){
+body{font-size:16px}
+header{font-size:14px}
+nav a:first-child{display:none}
+label{font-size:14px;padding-right:5px}
+.key{gap:12px}
+}
+</style>
+</head>
+<body>
+<header>
+<a class="brand" href="./"><img style="width:38px" src="icon.png" alt="">Bloodson</a>
+<nav><a href="#features">Features</a><a href="#install">Install</a><a href="https://github.com/roderik/bloodson">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<h1><img src="wordmark.svg" alt="Bloodson"></h1>
+<p class="lead">A native desktop controller for the Sonos speakers on your network.</p>
+<a class="cta" href="#install">Download Bloodson <span aria-hidden="true">↓</span></a>
+<small>macOS · Linux · Windows</small>
+</div>
+<div class="sleeve"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.png">
+<img src="docs/now-light.png" alt="Now Playing in the living room, with cover art, playback controls and the next six tracks">
+</picture></div>
+</section>
+<div class="band">
+<section id="features">
+<figure>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
+<img src="docs/search-light.png" alt="Search results for songs, albums and radio stations"></picture>
+<figcaption class="note">Demo mode · Invented music and rooms</figcaption>
+</figure>
+<div>
+<h2>Inside Bloodson</h2>
+<details name="view" open data-view="search" data-alt="Search results for songs, albums and radio stations">
+<summary>Apple Music and radio</summary>
+<p>One field for songs, albums and TuneIn stations. Apple Music uses the account already on your speakers.</p></details>
+<details name="view" data-view="queue" data-alt="Queue with actions for the selected track">
+<summary>Queue and undo</summary>
+<p>Reorder tracks by dragging or with the keyboard. Undo a removal, or a cleared queue, within ten seconds. Save the queue as a playlist.</p></details>
+<details name="view" data-view="command" data-alt="Command field showing a favorite, room and volume">
+<summary>Command field</summary>
+<p>Press ⌘K or Ctrl K and type <em>jazz in the kitchen at 20</em>. The field finds favorites, rooms, scenes and controls.</p></details>
+<details name="view" data-view="rooms" data-alt="Room volumes and grouping controls">
+<summary>Rooms and scenes</summary>
+<p>Preview a group before applying it. A scene remembers the group, volumes and music. Scenes stay on this computer.</p></details>
+<details name="view" data-view="sound" data-alt="Room sound settings in light mode or alarm editor in dark mode">
+<summary>Sound and alarms</summary>
+<p>Adjust bass, treble, loudness and crossfade. Set alarms by room and day, or pick a sleep timer.</p></details>
+<details name="view" data-view="mini" data-alt="Mini player with cover, position, playback and volume controls">
+<summary>Mini player on Mac</summary>
+<p>The floating player takes its colors from the cover. The menu bar item has play, pause and skip controls.</p></details>
+<p class="note">Bloodson follows your system’s light or dark appearance. On macOS the window is glass and your desktop shines through.</p>
+</div>
+</section>
+</div>
+<section>
+<div><p class="tag">On the same Mac</p><h2>Memory, disk and CPU</h2>
+<p>Both apps played the same music on an Apple M5 Max running macOS 27.3 on 31 December 2026.</p>
+<p><strong>Memory wasn’t measured on equal terms.</strong> The official app had been open for 14 days and 20 hours, Bloodson for under a minute. There was no fresh start measurement for the official app.</p>
+<p class="note">Memory is the physical footprint reported by <code>footprint</code>. Each pair of bars has its own scale.</p></div>
+<div>
+<div class="key"><span>Bloodson 0.1</span><span>Sonos 17.2.5</span></div>
+<div class="metric">Memory<b style="--value:278/1700"><span class="sr">Bloodson </span>278 MB</b><b style="--value:1"><span class="sr">Sonos </span>1.7 GB</b></div>
+<div class="metric">Highest memory<b style="--value:284/2000"><span class="sr">Bloodson </span>284 MB</b><b style="--value:1"><span class="sr">Sonos </span>2.0 GB</b></div>
+<div class="metric">Size on disk<b style="--value:6.6/130"><span class="sr">Bloodson </span>6.6 MB</b><b style="--value:1"><span class="sr">Sonos </span>130 MB</b></div>
+<div class="metric">Threads<b style="--value:11/38"><span class="sr">Bloodson </span>11</b><b style="--value:1"><span class="sr">Sonos </span>38</b></div>
+<div class="metric">Processor time in 30 seconds<b style="--value:1"><span class="sr">Bloodson </span>0.10 s</b><b style="--value:1"><span class="sr">Sonos </span>0.10 s</b></div>
+</div>
+</section>
+<section id="install">
+<div><h2>Get Bloodson</h2>
+<p>No Bloodson account, no server to run and no telemetry.</p>
+<p class="note">Every control was tried on one real stereo pair. Grouping several rooms, home cinema sound and other models were not. Lists show the first 200 entries.</p></div>
+<fieldset><legend class="tag">Choose your system</legend>
+<label><input id="mac" type="radio" name="os" checked>macOS</label>
+<label><input id="linux" type="radio" name="os">Linux</label>
+<label><input id="windows" type="radio" name="os">Windows</label>
+<article id="apple"><h3>macOS 15 or later · Apple silicon</h3>
+<pre><code>brew tap roderik/bloodson https://github.com/roderik/bloodson
+brew install --cask bloodson</code></pre>
+<p>Or unzip the download and move Bloodson to Applications. The app isn’t notarized by Apple. For browser downloads, allow the first launch in System Settings → Privacy &amp; Security. Allow local network access when asked.</p></article>
+<article id="unix"><h3>Linux · x86-64 or ARM64</h3><p>Unpack the archive and run <code>./install.sh</code> for your user. Requires Wayland or X11 and Vulkan. The Linux window has only been seen in demo mode.</p></article>
+<article id="win"><h3>Windows 11 · x86-64</h3><p>Unzip and run <code>Bloodson.exe</code>. Keep <code>symbols.ttf</code> beside it. The Windows window has only been seen in demo mode.</p></article>
+<a href="https://github.com/roderik/bloodson/releases/latest">Download the latest release ↗</a>
+</fieldset>
+</section>
+</main>
+<footer><p>Open source under <a href="https://github.com/roderik/bloodson/blob/main/LICENSE">MIT</a> · Written in <a href="https://github.com/anomalyco/blood">Blood</a></p>
+<p>Bloodson is independent. It is not made, endorsed or supported by Sonos, Inc.</p></footer>
+<script>
+const platform = navigator.userAgentData?.platform || navigator.platform;
+if (/Win/i.test(platform)) document.querySelector('#windows').checked = true;
+if (/Linux/i.test(platform)) document.querySelector('#linux').checked = true;
+
+const demo = document.querySelector('figure');
+for (const item of document.querySelectorAll('details')) {
+  item.addEventListener('toggle', () => {
+    if (!item.open) return;
+    const {view, alt} = item.dataset;
+    const mini = view === 'mini';
+    const dark = view === 'sound' ? 'alarm' : view;
+    demo.querySelector('source').srcset = mini ? 'docs/mini.png' : 'docs/' + dark + '-dark.png';
+    const image = demo.querySelector('img');
+    image.src = mini ? 'docs/mini.png' : 'docs/' + view + '-light.png';
+    image.alt = alt;
+  });
+}
+</script>
+</body>
+</html>

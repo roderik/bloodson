@@ -18,7 +18,7 @@ Bloodson is an independent project. It is not made, endorsed or supported by Son
 
 ### Edit the queue
 
-Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard. Removed something by mistake? Undo it within ten seconds.
+Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard. Removed a track, or cleared the whole queue? ⌘Z brings it back within ten seconds, in the same order and at the same track.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/queue-dark.png">
@@ -77,7 +77,7 @@ Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and 
 
 ### At home on your desktop
 
-- Light or dark, as your system is. On macOS the sidebar is real glass, and the display settings for less transparency and more contrast are followed.
+- Light or dark, as your system is. On macOS the window is glass: your desktop shines through, most of all in the sidebar. The display settings for less transparency and more contrast are followed.
 - On macOS, media keys and Now Playing in Control Center work, and other apps can pause the music through them.
 - Opens with your last view and covers from disk while it reconnects.
 
@@ -97,25 +97,25 @@ Both apps ran on the same Mac with the same music playing.
 
 ## Install
 
-The repository is private for now, so downloads go through the [GitHub CLI](https://cli.github.com), signed in to an account with access. This fetches the newest build:
+On a Mac, with [Homebrew](https://brew.sh):
 
 ```sh
-tag="$(gh release list --repo roderik/bloodson --limit 1 --json tagName --jq '.[0].tagName')"
-gh release download "$tag" --repo roderik/bloodson --pattern '*macos-arm64.zip'    # or linux-x86_64, linux-arm64 (.tar.gz), windows-x86_64 (.zip)
+brew tap roderik/bloodson https://github.com/roderik/bloodson
+brew install --cask bloodson
 ```
 
-- **macOS 15 or later, Apple silicon.** Unzip and move `Bloodson.app` to Applications. Allow access to the local network when macOS asks. The app is signed with the project's own certificate and not notarized by Apple: if you downloaded it with a browser, macOS blocks the first start until you allow it in System Settings, Privacy & Security.
+Or download it from the [latest release](https://github.com/roderik/bloodson/releases/latest): `macos-arm64.zip`, `linux-x86_64.tar.gz`, `linux-aarch64.tar.gz` or `windows-x86_64.zip`.
+
+- **macOS 15 or later, Apple silicon.** Unzip and move `Bloodson.app` to Applications. Allow access to the local network when macOS asks. The app is signed with the project's own certificate and not notarized by Apple, so macOS blocks the first start until you allow it in System Settings, Privacy & Security.
 - **Linux, x86-64 or ARM.** Unpack and run `./install.sh`, which installs for your user only. Needs Wayland or X11, and Vulkan.
 - **Windows 11, x86-64.** Unzip and run `Bloodson.exe`. Keep `symbols.ttf` beside it.
 
 ### Updates
 
-On macOS Bloodson looks for a new version every hour, checks its signature and offers a restart. Choose in **Settings**:
+On every system Bloodson looks for a new version each hour, checks its signature and offers a restart. Choose in **Settings**:
 
 - **Stable**: finished releases.
 - **Nightly**: every change on `main`, right after it is built. Switching back to Stable returns you to the last release.
-
-On Linux and Windows, download new versions yourself.
 
 ## Keys
 
@@ -123,14 +123,16 @@ On Linux and Windows, use Ctrl for Cmd and Alt for Option.
 
 | Key | Action |
 |---|---|
-| Space | Play or pause |
+| Space | Play or pause, on every page |
 | Cmd ← → | Previous, next |
 | Cmd ↑ ↓ | Volume |
 | ↑ ↓, Return | Pick a track, play it |
 | Option ↑ ↓ | Move the picked track |
 | Delete | Remove the picked track |
+| Cmd Z | Undo the last change to the queue |
+| Cmd K | Type what should happen |
 | Cmd F | Search |
-| Cmd 1 to 8 | The pages, from Now Playing to Services |
+| Cmd 1 to 9 | The pages, from Now Playing to Services |
 | Cmd , | Settings |
 | Esc | Back |
 
@@ -142,12 +144,13 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
 | TuneIn | Search words | You search |
-| GitHub | A request for the latest version, through your `gh` | Every hour, macOS only |
+| GitHub | A request for the latest version | Every hour |
 
 ## Good to know
 
-- Bloodson is new. Reading from real speakers is tested on one stereo pair. Commands are tested against recorded and simulated replies, not yet on real speakers, and that includes starting Apple Music from search.
-- Linux and Windows builds pass all tests. The Linux window was tested with the demo only, and the Windows window has not been looked at yet.
+- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, and other models.
+- Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
+- Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.
 - Finds no speakers? Check that the local network permission is on and that a firewall does not block replies. When none arrive, Bloodson also tries the other addresses of your own /24 network.
 

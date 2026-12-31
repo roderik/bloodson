@@ -1,0 +1,46 @@
+# Installs an older nightly and lets it update itself, as an installed app does. By hand only.
+name: Update test
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Tag to start from, for example v0.1.1-nightly.20
+        required: true
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, asset: linux-x86_64.tar.gz, program: Bloodson }
+          - { os: ubuntu-24.04-arm, asset: linux-aarch64.tar.gz, program: Bloodson }
+          - { os: windows-2025, asset: windows-x86_64.zip, program: Bloodson.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      FROM: ${{ inputs.from }}
+      ASSET: ${{ matrix.asset }}
+      PROGRAM: ${{ matrix.program }}
+    steps:
+      - name: Libraries the window links to
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwayland-client0 libxkbcommon0 libvulkan1 libx11-6 libfontconfig1 libfreetype6
+      - name: Update, and look at the version
+        run: |
+          set -euo pipefail
+          name="Bloodson-${FROM#v}-$ASSET"
+          curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/$FROM/$name"
+          mkdir app
+          if [ "$RUNNER_OS" = Windows ]; then /c/Windows/System32/tar.exe -xf "$name" -C app --strip-components 1; else tar -xf "$name" -C app --strip-components 1; fi
+          before="$("app/$PROGRAM" --version | tr -d '\r')"
+          "app/$PROGRAM" --update nightly
+          after="$("app/$PROGRAM" --version | tr -d '\r')"
+          echo "$before -> $after"
+          [ "$before" = "${FROM#v}" ] && [ "$after" != "$before" ]
+          code=0; "app/$PROGRAM" --update nightly || code=$?
+          [ "$code" = 3 ]

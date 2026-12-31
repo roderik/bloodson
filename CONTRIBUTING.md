@@ -38,6 +38,8 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `symbols.blood`, `media.blood` | Icons on each system, media keys and Now Playing |
 | `cache.blood`, `memory.blood` | Covers, the last view and settings on disk |
 | `update.blood`, `keeper.blood` | Updates |
+| `scripts/`, `Casks/` | Packaging, signing, the Homebrew cask |
+| `site/` | The web page. `docs/` holds the pictures it shares with the README |
 | `mac/`, `linux/`, `win/` | The same C functions for each system. A change to one needs the other two |
 
 `./Bloodson --demo` opens the window with an invented household. Use it for all interface work.

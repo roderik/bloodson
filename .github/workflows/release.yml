@@ -42,3 +42,10 @@ jobs:
         run: scripts/sign-archives.sh "$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
       - name: Publish
         run: gh release create "$TAG" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/*.sig --repo "$GITHUB_REPOSITORY" --title "Bloodson ${TAG#v}" --generate-notes
+      - name: Point the Homebrew cask at it
+        run: |
+          set -euo pipefail
+          git fetch -q origin main && git switch -q -C main origin/main
+          scripts/update-cask.sh "${TAG#v}"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "chore: Homebrew cask $TAG" Casks/bloodson.rb
+          git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main
