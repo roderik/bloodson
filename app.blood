@@ -250,6 +250,7 @@ pub struct State {
     pub total: u64 = 0
     /// Tracks in the queue, whatever list is on screen.
     pub queued: u64 = 0
+    pub ahead: Ahead = Ahead {}
     pub loading: bool = true
     /// The last large cover that arrived, and the address it belongs to.
     pub art: ui.ImageId = ui.ImageId.none()
@@ -621,6 +622,7 @@ priv fn select(mut s: State, i: u64) {
     if s.panel == .Sound || s.panel == .Speaker { s.panel = .None }
     s.now = bloodson.player.Now {}
     s.queued = 0
+    s.ahead = Ahead {}
     s.elapsed_ms = 0
     s.hold = Holds {}
     s.away = ""
@@ -1695,6 +1697,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             visible
         }
         .List { host, id, items, total } => {
+            if host == s.host && id == "Q:0" { remember_queue(mut s.ahead, items, total) }
             if host != s.host || id != s.list_id() { return false }
             for it in items { learn(mut s, it.uri) }
             let changed = s.items != items

@@ -35,6 +35,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `pages.blood`, `pages_view.blood` | Artist and album pages: looking them up, and drawing them |
 | `worker.blood` | The background task that owns speaker traffic |
 | `rows.blood`, `batches.blood` | Select tracks and apply checked edits with one undo |
+| `ahead.blood` | Choose the next cover for the finder to prepare |
 | `volume.blood` | Limit volume orders during a drag |
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |

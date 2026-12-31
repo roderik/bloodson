@@ -2,6 +2,7 @@
 namespace bloodson.worker
 
 pub enum Order {
+    Prepared { host: str, url: str, rgba: Vec<u8> }
     Select { host: str, coordinator: str }
     Play
     Pause
@@ -170,6 +171,7 @@ struct Desk {
     coordinator: str = ""
     list: str = "Q:0"
     art: str = ""
+    prepared: Option<(str, Vec<u8>)> = .None
     failures: u64 = 0
     pulse: bloodson.player.Pulse = bloodson.player.Pulse {}
     pulse_at_ns: u64 = 0
@@ -427,6 +429,10 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
     let need_content = false
     let had_cmd = false
     for i in 0..batch.len() {
+        if batch[i] is .Prepared { host, url, rgba } {
+            if host == d.host && url != d.art { d.prepared = .Some((url.clone(), rgba.clone())) }
+            continue
+        }
         if batch[i] is .Event { kind, initial } {
             d.sub_confirmed = true
             if !initial {
@@ -475,6 +481,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Select { host, coordinator } => {
             // The window drops the cover only when the room changes.
             if !d.host.is_empty() { d.art = "" }
+            d.prepared = .None
             d.host = host.clone()
             d.coordinator = coordinator.clone()
             d.pulse = bloodson.player.Pulse {}
@@ -614,7 +621,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .DropAlarm { id } => { bloodson.control.drop_alarm(d.seed, id)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
         .Limits { all } => d.limits = all.clone()
         .Retry => { d.seed = ""; d.failures = 0; d.sub_confirmed = false }
-        .Event { .. } | .Quit => {}
+        .Prepared { .. } | .Event { .. } | .Quit => {}
     }
 }
 
@@ -820,8 +827,16 @@ priv fn refresh(mut d: Desk, out: std.sync.Channel<News>, force: bool) needs { h
     if send { tell(out, .Now { host: d.host.clone(), now: move n }) }
     if url == d.art { return }
     d.art = url.clone()
-    let art = large(url, d.cache)
+    let art = prepared(mut d, url) ?? large(url, d.cache)
     tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba: move art })
+}
+
+/// A skip, queue edit or room change must never show another track's cover.
+fn prepared(mut d: Desk, url: str) -> Option<Vec<u8>> {
+    if move d.prepared.take() is .Some((key, pixels)) {
+        if key == url { return .Some(move pixels) }
+    }
+    .None
 }
 
 /// The large cover, from disk when it was shown before.

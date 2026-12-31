@@ -125,3 +125,12 @@ test "without limits nothing is asked, sent or said" {
         assert limited(mut d, "10.0.0.2", 90) == 90
     }
 }
+namespace bloodson.worker
+
+test "a prepared cover is used once and only at its own address" {
+    let desk = Desk { prepared: .Some(("demo/3", [1, 2, 3, 4])) }
+    let .Some(pixels) = prepared(mut desk, "demo/3") else { assert false; return }
+    assert pixels.len() == 4 && pixels[1] == 2 && desk.prepared.is_none()
+    desk.prepared = .Some(("demo/5", [5]))
+    assert prepared(mut desk, "demo/7").is_none()
+}

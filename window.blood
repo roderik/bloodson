@@ -397,7 +397,9 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()
         let was_ready = s.ready()
         let prev_turn = s.turn
+        let check_next = false
         while (l.news.try_recv()) is .Ok(n) {
+            if n is .Now { .. } || n is .List { id: "Q:0", .. } { check_next = true }
             match n {
                 .Art { url, side, rgba } => {
                     show_art(mut r, mut s, mut old_art, url, side, rgba)
@@ -419,6 +421,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             }
         }
         bloodson.app.turn_cover(mut s)
+        if check_next && bloodson.app.next_picture(mut s) is .Some(ask) { let _ = l.asks.send(ask.clone()) }
         if s.turn != prev_turn { heard = true }
         if heard { r.invalidate_all() }
         bloodson.app.listen(mut s, std.perf.now_ns(), std.time.wall_ns() / 1_000_000_000)

@@ -16,6 +16,7 @@ pub enum Ask {
     Similar { tail: bloodson.endless.Tail, country: str, account: str, skip: Vec<str> }
     /// Wants the playing cover at once, enlarged from the small one on disk.
     Stand { url: str }
+    Ahead { host: str, url: str }
     /// Keeps the view for the next start.
     Keep { last: bloodson.cache.Last }
     /// Update check, channel switch, install, or settings persistence (avoids a dedicated thread).
@@ -36,7 +37,7 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker.Order>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
     let lyrics_quiet_ns: u64 = 0
     let quick: Vec<Job> = []
@@ -86,6 +87,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
             }
         }
         for a in batch { if a is .Page { seek, country, account } { notify(out, .Page { page: bloodson.catalog.page(seek, country, account) }) } }
+        let ahead: Option<(str, str)> = .None
         for a in batch {
             match a {
                 .Large { url } => {
@@ -100,6 +102,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     let items = bloodson.endless.look(tail.last, country, account, skip)
                     notify(out, .Similar { tail: tail.clone(), items })
                 }
+                .Ahead { host, url } => ahead = .Some((host.clone(), url.clone()))
                 .Stand { url } => {
                     let side = bloodson.worker.COVER_SIDE.to_u64()
                     let small = bloodson.cache.get(bloodson.cache.path(cache, "covers", url))
@@ -123,6 +126,10 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
         let song: Option<bloodson.lyrics.Song> = .None
         for a in batch { if a is .Words { song: one } { song = .Some(one.clone()) } }
         if song is .Some(x) { let reply = bloodson.lyrics.find(x, cache, mut lyrics_quiet_ns); notify(out, .Words { song: x.clone(), reply }) }
+        if ahead is .Some((host, url)) {
+            let rgba = bloodson.worker.large(url, cache)
+            if !rgba.is_empty() { let _ = orders.send(.Prepared { host: host.clone(), url: url.clone(), rgba }) }
+        }
         if !quick.is_empty() {
             let now: Vec<Job> = []
             while now.len() < TOGETHER && !quick.is_empty() { now.push(quick.remove(0) catch { _ => break }) }
