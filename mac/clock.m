@@ -1,4 +1,5 @@
 // Lightweight CoreAnimation 1 Hz overlay for the seek bar and elapsed time label on macOS.
+// It has no background of its own: the window leaves these two places empty, because no colour matches the glass behind them.
 // Updates via WindowServer CALayer/CATextLayer with zero Metal command buffer submissions so
 // Apple Silicon's Metal driver reclaims its ~176 MB private GPU heap while music plays calmly.
 #import <AppKit/AppKit.h>
@@ -23,7 +24,7 @@ typedef struct {
     float bx, by, bw, bh;
     float tx, ty, tw, th;
     uint32_t align_right;
-    uint32_t bg_rgb, lead_rgb, track_rgb, soft_rgb, edge_rgb;
+    uint32_t lead_rgb, track_rgb, soft_rgb, edge_rgb;
     uint64_t anchor_ms;
     uint64_t anchor_ns;
     uint64_t total_s;
@@ -33,11 +34,11 @@ typedef struct {
 
 static ClockState clk;
 static BloodsonClockView *clk_view;
-static CALayer *bar_mask;
+static CALayer *bar_box;
 static CALayer *rest_layer;
 static CALayer *done_layer;
 static CALayer *thumb_layer;
-static CALayer *txt_mask;
+static CALayer *txt_box;
 static CATextLayer *txt_layer;
 static dispatch_source_t clk_timer;
 static id resize_start_obs;
@@ -113,12 +114,9 @@ static uint64_t current_elapsed_ms(void) {
     return (max_ms > 0 && cur > max_ms) ? max_ms : cur;
 }
 
+// Puts everything in place for this moment. Also for a covered window, or it would come back with the slider of the page before.
 static void render_clock(void) {
     if (!clk.armed || !clk_view || clk.total_s == 0) return;
-    if (is_window_occluded()) {
-        stop_clock_timer();
-        return;
-    }
     uint64_t cur_ms = current_elapsed_ms();
     uint64_t sec = cur_ms / 1000uLL;
     double ratio = (double)cur_ms / ((double)clk.total_s * 1000.0);
@@ -134,8 +132,7 @@ static void render_clock(void) {
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    bar_mask.frame = CGRectMake(clk.bx, clk.by, clk.bw, clk.bh);
-    bar_mask.backgroundColor = rgb_color(clk.bg_rgb, 1.0);
+    bar_box.frame = CGRectMake(clk.bx, clk.by, clk.bw, clk.bh);
     rest_layer.frame = CGRectMake(7.0, track_y, run, 4.0);
     rest_layer.backgroundColor = rgb_color(clk.track_rgb, 0.45);
     done_layer.frame = CGRectMake(7.0, track_y, fill_w, 4.0);
@@ -143,16 +140,17 @@ static void render_clock(void) {
     thumb_layer.frame = CGRectMake(fill_w, thumb_y, thumb, thumb);
     thumb_layer.borderColor = rgb_color(clk.edge_rgb, 0.5);
 
-    CGFloat mask_w = clk.align_right ? (clk.tw > 42.0f ? clk.tw : 42.0f) : (clk.tw > 58.0f ? clk.tw : 58.0f);
-    CGFloat mask_x = clk.align_right ? (clk.tx + clk.tw - mask_w) : clk.tx;
-    txt_mask.frame = CGRectMake(mask_x - 1.0, clk.ty - 1.0, mask_w + 2.0, clk.th + 2.0);
-    txt_mask.backgroundColor = rgb_color(clk.bg_rgb, 1.0);
-    txt_layer.frame = CGRectMake(1.0, 1.0, mask_w, clk.th);
+    CGFloat box_w = clk.align_right ? (clk.tw > 42.0f ? clk.tw : 42.0f) : (clk.tw > 58.0f ? clk.tw : 58.0f);
+    CGFloat box_x = clk.align_right ? (clk.tx + clk.tw - box_w) : clk.tx;
+    txt_box.frame = CGRectMake(box_x - 1.0, clk.ty - 1.0, box_w + 2.0, clk.th + 2.0);
+    txt_layer.frame = CGRectMake(1.0, 1.0, box_w, clk.th);
     txt_layer.foregroundColor = rgb_color(clk.soft_rgb, 1.0);
     txt_layer.alignmentMode = clk.align_right ? kCAAlignmentRight : kCAAlignmentLeft;
     if (sec != clk.last_sec) {
         clk.last_sec = sec;
         txt_layer.string = format_clock(sec);
+        // The same words at another place or side are not drawn again by themselves.
+        [txt_layer setNeedsDisplay];
     }
     [CATransaction commit];
 
@@ -170,6 +168,7 @@ static void start_clock_timer(uint64_t elapsed_ms) {
         1000uLL * NSEC_PER_MSEC,
         50uLL * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(clk_timer, ^{
+        if (is_window_occluded()) { stop_clock_timer(); return; }
         render_clock();
     });
     dispatch_resume(clk_timer);
@@ -233,7 +232,7 @@ static bool ensure_view(void) {
         clk_view.layer.masksToBounds = YES;
         clk_view.hidden = YES;
 
-        bar_mask = [CALayer layer];
+        bar_box = [CALayer layer];
         rest_layer = [CALayer layer];
         rest_layer.cornerRadius = 2.0;
         done_layer = [CALayer layer];
@@ -246,20 +245,22 @@ static bool ensure_view(void) {
         thumb_layer.shadowRadius = 3.0;
         thumb_layer.shadowOffset = CGSizeMake(0.0, 1.0);
         thumb_layer.shadowOpacity = 0.2f;
-        [bar_mask addSublayer:rest_layer];
-        [bar_mask addSublayer:done_layer];
-        [bar_mask addSublayer:thumb_layer];
+        [bar_box addSublayer:rest_layer];
+        [bar_box addSublayer:done_layer];
+        [bar_box addSublayer:thumb_layer];
 
-        txt_mask = [CALayer layer];
+        txt_box = [CALayer layer];
         txt_layer = [CATextLayer layer];
-        NSFont *font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular];
+        NSFont *font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
         txt_layer.font = (__bridge CFTypeRef)font;
         txt_layer.fontSize = 12.0;
         txt_layer.wrapped = NO;
-        [txt_mask addSublayer:txt_layer];
+        // macOS would fade from one second to the next, and show both.
+        txt_layer.actions = @{@"contents": [NSNull null]};
+        [txt_box addSublayer:txt_layer];
 
-        [clk_view.layer addSublayer:bar_mask];
-        [clk_view.layer addSublayer:txt_mask];
+        [clk_view.layer addSublayer:bar_box];
+        [clk_view.layer addSublayer:txt_box];
         [root addSubview:clk_view positioned:NSWindowAbove relativeTo:nil];
 
         if (!resize_start_obs) {
@@ -280,7 +281,7 @@ uint32_t bloodson_clock_arm(
     float bx, float by, float bw, float bh,
     float tx, float ty, float tw, float th,
     uint32_t align_right,
-    uint32_t bg_rgb, uint32_t lead_rgb, uint32_t track_rgb, uint32_t soft_rgb, uint32_t edge_rgb,
+    uint32_t lead_rgb, uint32_t track_rgb, uint32_t soft_rgb, uint32_t edge_rgb,
     uint64_t elapsed_ms, uint64_t total_s
 ) {
     @autoreleasepool {
@@ -297,7 +298,7 @@ uint32_t bloodson_clock_arm(
             && fabsf(clk.bw - bw) < 0.5f && fabsf(clk.bh - bh) < 0.5f
             && fabsf(clk.tx - tx) < 0.5f && fabsf(clk.ty - ty) < 0.5f
             && clk.align_right == align_right
-            && clk.bg_rgb == bg_rgb && clk.lead_rgb == lead_rgb
+            && clk.lead_rgb == lead_rgb
             && clk.track_rgb == track_rgb && clk.soft_rgb == soft_rgb
             && clk.total_s == total_s;
 
@@ -310,7 +311,7 @@ uint32_t bloodson_clock_arm(
         clk.bx = bx; clk.by = by; clk.bw = bw; clk.bh = bh;
         clk.tx = tx; clk.ty = ty; clk.tw = tw; clk.th = th;
         clk.align_right = align_right;
-        clk.bg_rgb = bg_rgb; clk.lead_rgb = lead_rgb; clk.track_rgb = track_rgb;
+        clk.lead_rgb = lead_rgb; clk.track_rgb = track_rgb;
         clk.soft_rgb = soft_rgb; clk.edge_rgb = edge_rgb;
         clk.anchor_ms = elapsed_ms;
         clk.anchor_ns = monotonic_ns();
@@ -319,12 +320,10 @@ uint32_t bloodson_clock_arm(
         clk.armed = true;
 
         clk_view.hidden = NO;
-        if (is_window_occluded()) {
-            stop_clock_timer();
-        } else {
-            render_clock();
-            start_clock_timer(elapsed_ms);
-        }
+        // A timer that runs keeps the beat of the position before.
+        stop_clock_timer();
+        render_clock();
+        start_clock_timer(elapsed_ms);
         return 1;
     }
 }

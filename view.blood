@@ -133,8 +133,8 @@ priv fn push(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, str
 @derive(Copy) struct Units { low: f32 = 0.0, high: f32 = 100.0 }
 
 /// A slider with a thumb. `step` is what an arrow key changes, as a part of the whole. With `seek` it
-/// only shows the new position while the thumb is held, and sends `change` once, on release.
-priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, ratio: f32, width: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg, seek: bool = false, top: Option<f32> = .None) {
+/// only shows the new position while the thumb is held, and sends `change` once, on release. `bare` leaves out what the native overlay draws.
+priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, ratio: f32, width: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg, seek: bool = false, top: Option<f32> = .None, bare: bool = false) {
     let r = std.num.clamp(ratio, 0.0, 1.0)
     let thumb: f32 = 14.0
     let run = width - thumb
@@ -152,6 +152,7 @@ priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, r
         }
         v.on_key(.Left, ui.Mods {}, change(r - step))
         v.on_key(.Right, ui.Mods {}, change(r + step))
+        if bare { return }
         v.row("track", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
             v.decorative()
             v.rect("done", ui.Box { w: .Fixed { pt: run * r }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.lead) }) })
@@ -549,8 +550,8 @@ priv fn strip(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, w
         }
         let (ratio, at, of) = times(s)
         v.row("time", ui.Box { w: .Fixed { pt: side }, align: .Center, gap: 6.0 }) { mut v =>
-            v.text_box("at", at, .Fixed { pt: 42.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(12.0, c.soft) }))
-            if s.now.track.seconds > 0 { slider(mut v, c, "seek", "Position in the track, $at of $of", ratio, side - 96.0, five(s), Units { high: s.now.track.seconds.to_f32() }, |r| .Seek(r), true) } else { v.space() }
+            v.text_box("at", at, .Fixed { pt: 42.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(12.0, if s.clock_led() { ui.Color.clear() } else { c.soft }) }))
+            if s.now.track.seconds > 0 { slider(mut v, c, "seek", "Position in the track, $at of $of", ratio, side - 96.0, five(s), Units { high: s.now.track.seconds.to_f32() }, |r| .Seek(r), true, .None, s.clock_led()) } else { v.space() }
             v.text_box("of", of, .Fixed { pt: 42.0 }, .Hug, v.style(digits(12.0, c.soft)))
         }
     }
@@ -636,9 +637,9 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
             let (ratio, at, of) = times(s)
             if t.seconds > 0 {
                 v.col("seek", ui.Box { w: .Fixed { pt: side } }) { mut v =>
-                    slider(mut v, c, "bar", "Position in the track, $at of $of", ratio, side, five(s), Units { high: t.seconds.to_f32() }, |r| .Seek(r), true)
+                    slider(mut v, c, "bar", "Position in the track, $at of $of", ratio, side, five(s), Units { high: t.seconds.to_f32() }, |r| .Seek(r), true, .None, s.clock_led())
                     v.row("times", ui.Box {}) { mut v =>
-                        v.text("at", at, v.style(digits(12.0, c.soft)))
+                        v.text("at", at, v.style(digits(12.0, if s.clock_led() { ui.Color.clear() } else { c.soft })))
                         v.space()
                         v.text("of", of, v.style(digits(12.0, c.soft)))
                     }

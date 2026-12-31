@@ -797,3 +797,22 @@ test "the plus button keeps the playing station as a favorite, and nothing else 
     update(mut s, .KeepNow)
     assert !s.keepable() && s.panel == .None && s.outbox.is_empty()
 }
+
+test "the page draws its own slider again as soon as the overlay does not fit" {
+    let s = bloodson.demo.state("")
+    s.section = .Now
+    s.path.clear()
+    s.now.state = .Playing
+    assert s.clock_fits() && !s.clock_led()
+    s.clock_offloaded = true
+    s.clock_now = true
+    assert s.clock_led()
+    s.scrub = .Some(0.5)
+    assert !s.clock_led()
+    s.scrub = .None
+    s.now.state = .Paused
+    assert !s.clock_led()
+    s.now.state = .Playing
+    s.section = .Queue
+    assert !s.clock_led()
+}

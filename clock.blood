@@ -7,7 +7,7 @@ pub extern service ClockSys {
         bx: f32, by: f32, bw: f32, bh: f32,
         tx: f32, ty: f32, tw: f32, th: f32,
         align_right: u32,
-        bg_rgb: u32, lead_rgb: u32, track_rgb: u32, soft_rgb: u32, edge_rgb: u32,
+        lead_rgb: u32, track_rgb: u32, soft_rgb: u32, edge_rgb: u32,
         elapsed_ms: u64, total_s: u64,
     ) -> u32 = "bloodson_clock_arm"
     fn hide() = "bloodson_clock_hide"

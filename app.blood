@@ -385,6 +385,10 @@ pub struct State {
     pub pixels_side: u64 = 0
     /// Whether the native 1 Hz clock/seek overlay is active so Runner needs no 1 Hz timer.
     pub clock_offloaded: bool = false
+    /// Whether that is on Now Playing, and not in the strip below a list.
+    pub clock_now: bool = false
+    /// There is no overlay here, as on Linux and Windows.
+    pub clock_refused: bool = false
     pub words: bloodson.lyrics.Board = bloodson.lyrics.Board {}
     /// The play going on, whether plays are written down, their file, and the page on screen.
     pub tally: bloodson.history.Tally = bloodson.history.Tally {}
@@ -563,6 +567,14 @@ pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
 
 /// Whether half a second between redraws is enough.
 pub fn State.calm(s: State) -> bool { s.click_left == 0 && s.search_wait == 0 && s.hold == Holds {} && s.drag.is_none() && s.scrub.is_none() }
+
+/// Whether the native overlay may show the slider and the elapsed time.
+pub fn State.clock_fits(s: State) -> bool {
+    !s.mini && s.calm() && s.panel == .None && s.now.state == .Playing && s.now.track.seconds > 0 && s.undo.left == 0 && s.ready()
+}
+
+/// Whether it does so on the page that is drawn, which then leaves their places empty.
+pub fn State.clock_led(s: State) -> bool { s.clock_offloaded && s.clock_now == s.on_now() && s.clock_fits() }
 
 /// Whether the window needs a 1-second timer (playing a timed track, or showing an undo/note toast).
 pub fn State.needs_second_tick(s: State) -> bool { (s.now.state == .Playing && s.now.track.seconds > 0) || s.undo.left > 0 }

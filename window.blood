@@ -227,19 +227,22 @@ priv fn clock_rects(mut r: ui.app.Runner<Win, bloodson.app.Msg>, is_now: bool) -
 
 /// Arms or hides the native 1 Hz CoreAnimation clock/seek overlay so calm playback submits no GPU frames.
 priv fn sync_clock_overlay(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, live: bool) needs { bloodson.clock.ClockSys } {
-    let can = live && !s.mini && s.calm() && s.panel == .None && s.now.state == .Playing && s.now.track.seconds > 0 && s.undo.left == 0 && s.ready()
-    if !can {
-        if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
-        return
-    }
+    if s.clock_refused || !live || !s.clock_fits() { take_back(mut r, mut s); return }
     let is_now = s.on_now()
     let (br_opt, tr_opt) = clock_rects(mut r, is_now)
     let (.Some(br), .Some(tr)) = (br_opt, tr_opt) else {
-        if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
+        take_back(mut r, mut s)
+        return
+    }
+    if !s.clock_led() {
+        // First a frame without the slider and the time, then the overlay in their place; otherwise both show for a moment.
+        bloodson.clock.ClockSys.hide()
+        s.clock_offloaded = true
+        s.clock_now = is_now
+        r.invalidate(.Main)
         return
     }
     let dark = s.look.dark
-    let bg_rgb: u32 = if is_now { if dark { 0x1C1B1Du32 } else { 0xFDFCFCu32 } } else { if dark { 0x29272Au32 } else { 0xF4F1F2u32 } }
     let lead_rgb: u32 = if dark { 0xFF7A78u32 } else { 0xA80F1Eu32 }
     let track_rgb: u32 = if dark { 0x968D91u32 } else { 0x7A6E72u32 }
     let soft_rgb: u32 = if s.look.contrast { if dark { 0xF7F5F6u32 } else { 0x1E191Bu32 } } else if dark { 0xC4BCC0u32 } else { 0x62565Au32 }
@@ -249,10 +252,19 @@ priv fn sync_clock_overlay(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: b
         br.x, br.y, br.w, br.h,
         tr.x, tr.y, tr.w, tr.h,
         align_right,
-        bg_rgb, lead_rgb, track_rgb, soft_rgb, edge_rgb,
+        lead_rgb, track_rgb, soft_rgb, edge_rgb,
         s.elapsed_ms, s.now.track.seconds,
     )
-    s.clock_offloaded = armed != 0u32
+    if armed == 0u32 { s.clock_refused = true; take_back(mut r, mut s) }
+}
+
+/// The window draws the slider and the time itself again.
+priv fn take_back(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { bloodson.clock.ClockSys } {
+    if !s.clock_offloaded { return }
+    // A frame drawn since the state changed has them already; after a resize or a transition it has not.
+    if s.clock_led() { r.invalidate(.Main) }
+    bloodson.clock.ClockSys.hide()
+    s.clock_offloaded = false
 }
 
 /// Keeps the lyrics on the line that is sung. Costs nothing while they are closed. While the native
@@ -261,7 +273,8 @@ priv fn follow_words(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodso
     s.words.wake_ns = 0
     if s.singing().is_none() { s.words.fresh = true; s.words.tries = 0; return }
     let soon: Option<u64> = if s.asks.is_empty() { .None } else { .Some(0) }
-    let at = if s.clock_offloaded { bloodson.clock.ClockSys.elapsed_ms() } else { s.elapsed_ms }
+    let led = bloodson.clock.ClockSys.elapsed_ms()
+    let at = if s.clock_offloaded && led > 0 { led } else { s.elapsed_ms }
     if s.words.follow(at) { r.invalidate(.Main) }
     if s.words.found == .Timed && (s.words.fresh || s.words.line != s.words.shown) {
         let done = false
