@@ -26,9 +26,4 @@ cask "bloodson" do
     "~/Library/Application Support/Bloodson",
     "~/Library/Caches/Bloodson",
   ]
-
-  caveats <<~EOS
-    Bloodson is signed with the project's own certificate and not notarized by Apple.
-    macOS blocks the first start: allow it in System Settings, Privacy & Security.
-  EOS
 end

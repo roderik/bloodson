@@ -183,7 +183,7 @@ brew install --cask bloodson
 
 Or download it from the [latest release](https://github.com/roderik/bloodson/releases/latest): `macos-arm64.zip`, `linux-x86_64.tar.gz`, `linux-aarch64.tar.gz` or `windows-x86_64.zip`.
 
-- **macOS 15 or later, Apple silicon.** Unzip and move `Bloodson.app` to Applications. Allow access to the local network when macOS asks. The app is signed with the project's own certificate and not notarized by Apple, so macOS blocks the first start until you allow it in System Settings, Privacy & Security.
+- **macOS 15 or later, Apple silicon.** Unzip and move `Bloodson.app` to Applications. Allow access to the local network when macOS asks. The app is signed with a Developer ID and notarized by Apple.
 - **Linux, x86-64 or ARM.** Unpack and run `./install.sh`, which installs for your user only. Needs Wayland or X11, and Vulkan.
 - **Windows 11, x86-64.** Unzip and run `Bloodson.exe`. Keep `symbols.ttf` beside it.
 
