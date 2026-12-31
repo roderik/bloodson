@@ -10,6 +10,17 @@ struct Ink {
 
 priv fn hex(v: u32) -> ui.Color { ui.Color.srgb((v / 65536).to_u8(), (v / 256 % 256).to_u8(), (v % 256).to_u8(), 1.0) }
 
+priv fn to_line(x: f32) -> f32 { if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) } }
+priv fn to_curve(x: f32) -> f32 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 } }
+priv fn thin(x: f32, a: f32) -> f32 { std.num.min(to_line(a * to_curve(x)) / a, 1.0) }
+
+/// `c` laid over the native glass at `a`. The toolkit multiplies by alpha in linear light, while the
+/// system adds the glass behind it in sRGB; without this a pale colour ends up pure white.
+pub fn veil(c: ui.Color, a: f32) -> ui.Color {
+    if a <= 0.0 || a >= 1.0 { return c.with_alpha(a) }
+    ui.Color { r: thin(c.r, a), g: thin(c.g, a), b: thin(c.b, a), a }
+}
+
 pub fn ink(l: bloodson.look.Look) -> Ink {
     let c = if l.dark {
         Ink {
@@ -171,6 +182,9 @@ priv fn cover(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, a
     }
 }
 
+/// What the pages lie on: a thick veil over the glass, or solid.
+priv fn ground(s: bloodson.app.State, c: Ink) -> ui.Color { if s.glass { veil(c.paper, if s.look.dark { 0.70 } else { 0.78 }) } else { c.paper } }
+
 priv fn hairline(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str) {
     v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c.hair) }) })
 }
@@ -182,16 +196,23 @@ pub fn name_id() -> ui.Id { ui.key("window").child("sheet").child("place").child
 
 pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     let c = ink(s.look)
+    if s.glass {
+        // Small print needs more contrast over a colourful desktop.
+        c.soft = if s.look.dark { hex(0xDDD6D9) } else { hex(0x473C40) }
+        c.hair = c.text.with_alpha(if s.look.dark { 0.05 } else { 0.12 })
+        c.group = c.group.with_alpha(0.62)
+    }
     let size = v.vp()
     let wide = size.w - RAIL_W
     let free = s.panel == .None
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        // A layer on top mutes the keys below it, so the undo pill binds them itself.
+        if free && s.undo.left == 0 { keys(s, mut v) }
         v.row("root", ui.Box { h: .Fill, style: v.style(ui.Style { color: .Some(c.text) }) }) { mut v =>
-            if free { keys(s, mut v) }
             rail(s, mut v, c)
             v.col("detail", ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
                 header(s, mut v, c, wide)
-                v.col("body", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.paper) }) }) { mut v =>
+                v.col("body", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground(s, c)) }) }) { mut v =>
                 if !s.update.is_empty() { update_bar(s, mut v, c) }
                 if !s.trouble.is_empty() { notice(s, mut v, c) }
                 if !s.ready() { lost(s, mut v, c) } else {
@@ -240,9 +261,12 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
     let pages: [bloodson.app.Section; 9] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services]
     for i in 0..9u64 { v.key(.Char { ch: '1' + i.to_u32() }, cmd, .Show(pages[i])) }
-    // The search field owns plain keys while its page is open.
-    if s.section == .Search { return }
-    v.key(.Char { ch: ' ' }, ui.Mods {}, .PlayPause)
+    // A text field that is being typed in takes plain keys before these.
+    v.key(.Space, ui.Mods {}, .PlayPause)
+    if s.section == .Search {
+        if s.picked_found is .Some((k, i)) { v.key(.Enter, ui.Mods {}, .PlayFound(k, i)) }
+        return
+    }
     v.key(.Escape, ui.Mods {}, .Back)
     if s.section != .Now && s.section != .Queue && s.section != .Favorites && s.section != .Playlists && s.section != .Library { return }
     v.key(.Down, ui.Mods {}, .PickBy(1))
@@ -259,7 +283,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
 // Navigation
 
 priv fn rail(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
-    let back = if s.glass { c.rail.with_alpha(if s.look.dark { 0.45 } else { 0.70 }) } else { c.rail }
+    let back = if s.glass { veil(c.rail, if s.look.dark { 0.25 } else { 0.42 }) } else { c.rail }
     v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, style: v.style(ui.Style { bg: .Some(back) }) }) { mut v =>
         v.spacer("chrome", .Fill, .Fixed { pt: if std.os.target() is .MacOs { 52.0 } else { 12.0 } })
         v.scroll("nav", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -335,7 +359,7 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
 // Header, notices, compact player
 
 priv fn header(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(if s.glass && s.panel == .None { c.paper.with_alpha(0.78) } else { c.paper }) }), pad: ui.Insets { left: 24.0, top: 0.0, right: if std.os.target() is .Windows { 152.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
+    v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ground(s, c)) }), pad: ui.Insets { left: 24.0, top: 0.0, right: if std.os.target() is .Windows { 152.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
         if !s.path.is_empty() { icon(mut v, c, "back", "Back", "chevron.left", 30.0, false, .Back) }
         v.text("title", fit(mut v, s.list_title(), width - if std.os.target() is .Windows { 560.0 } else { 464.0 }, 20.0, ui.FACE_SEMIBOLD), v.style(face(20.0, ui.FACE_SEMIBOLD, c.text)))
         v.describe_heading()
@@ -371,6 +395,7 @@ priv fn banner(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, 
 priv fn undo_pill(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     let low: f32 = if s.section == .Now { 22.0 } else { STRIP_H + 16.0 }
     v.col("undo", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: RAIL_W, top: 0.0, right: 0.0, bottom: low }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        if s.panel == .None { keys(s, mut v) }
         let st = v.style(ui.Style {
             overlay: true, corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets { left: 18.0, top: 0.0, right: 7.0, bottom: 0.0 }
             fade_enter: true, fade_exit: true, enter_dy: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.24
@@ -409,7 +434,7 @@ pub fn mini(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     c.rest = white.with_alpha(0.30)
     let on = s.now.state == .Playing || s.now.state == .Busy
     let words = MINI_W - MINI_H - 32.0
-    v.key(.Char { ch: ' ' }, ui.Mods {}, .PlayPause)
+    v.key(.Space, ui.Mods {}, .PlayPause)
     v.key(.Escape, ui.Mods {}, .Mini(false))
     v.stack("mini", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(hex(0x29272A)), color: .Some(white) }) }) { mut v =>
         if !s.mini_glow.is_none() { v.image("glow", ui.Size { w: MINI_W, h: MINI_H }, s.mini_glow); v.decorative() }
@@ -852,12 +877,7 @@ priv fn settings_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
     let w = width - 48.0
     let card = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 14.0) })
     v.scroll("settings", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 20.0 } }) { mut v =>
-        if !(std.os.target() is .MacOs) {
-            v.col("updates", ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: card }) { mut v =>
-                v.text("version", "Bloodson ${bloodson.version.current()}", v.style(face(14.0, ui.FACE_MEDIUM, c.text)))
-                v.text("note", "Download updates from the project page.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
-            }
-        } else { v.col("updates", ui.Box { w: .Fixed { pt: w }, gap: 10.0, style: card }) { mut v =>
+        v.col("updates", ui.Box { w: .Fixed { pt: w }, gap: 10.0, style: card }) { mut v =>
             v.row("channel", ui.Box { align: .Center }) { mut v =>
                 v.col("words", ui.Box { w: .Fixed { pt: w - 250.0 }, gap: 3.0 }) { mut v =>
                     v.text("name", "Update channel", v.style(face(14.0, ui.FACE_MEDIUM, c.text)))
@@ -878,7 +898,7 @@ priv fn settings_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
                 v.space()
                 push(mut v, c, "check", "Check for updates", false, .CheckUpdate)
             }
-        } }
+        }
         if std.os.target() is .MacOs {
             v.col("bar", ui.Box { w: .Fixed { pt: w }, style: card }) { mut v => toggle(mut v, c, "menubar", "Show Bloodson in the menu bar", s.menubar, .Menubar(!s.menubar)) }
         }

@@ -1,13 +1,24 @@
 /// Keeps the installed app up to date from the project's GitHub releases.
 ///
-/// The repository is private, so downloads go through the GitHub CLI and its own sign-in; the app
-/// never sees a token. An update is installed only when it carries the release certificate below.
+/// Downloads go through the system's own curl, over HTTPS and without a sign-in. An update is installed only when it is signed: on macOS with the release
+/// certificate, on Linux and Windows with the update key below.
 namespace bloodson.update
 
 pub const REPO: str = "roderik/bloodson"
 pub const BUNDLE_ID: str = "app.bloodson"
 /// SHA-1 of the release signing certificate, the form a code requirement names it in.
 pub const SIGNER: str = "99961a5a9c854c205c7f76da1ad79878b0594c23"
+
+/// Public half of the key that `scripts/sign-archives.sh` signs the Linux and Windows archives with.
+pub const KEY: str = "d50d1824e5dc50d77a7ad72a9c73620a94bd1b7fa2813e121bd3cd984ff6cfc0"
+
+pub shareable extern service UpdateSys {
+    /// Runs a command line without a console window (Windows only) with its output in the file `out`.
+    /// Returns its exit code, or -1.
+    fn quiet(line: [u8], out: [u8], ms: u64) -> i64 = "bloodson_quiet"
+    /// Starts a program that lives on by itself. Returns 1 when it started.
+    fn start(path: [u8]) -> u32 = "bloodson_start"
+}
 
 /// Seconds after launch before the first check, and between checks.
 pub const FIRST_CHECK_S: u64 = 10
@@ -64,7 +75,8 @@ pub fn bundle_of(path: str) -> Option<str> {
 
 pub fn requirement() -> str { "identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGNER\"" }
 
-priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { Error } {
+priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    if std.os.target() is .Windows { return hidden(program, args, seconds)? }
     let cmd = std.sys.command(program)
     for a in args { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, seconds * 1_000_000_000)
@@ -74,9 +86,38 @@ priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.P
     fail .Failed { why: out.stderr.trim().clone() }
 }
 
-priv fn cli() -> str needs { std.sys.Fs } fails { Error } {
-    for p in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] { if std.sys.Fs.exists(p) catch { _ => false } { return p.clone() } }
-    fail .Off { why: "Updates need the GitHub CLI, signed in to an account that can see the project." }
+/// Runs a program on Windows, where one with a console would flash a window.
+priv fn hidden(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let line = "\"$program\""
+    for a in args { line.push(" \"$a\"") }
+    let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
+    let out = "$own.output"
+    let code = UpdateSys.quiet(std.bytes.of_str(line), std.bytes.of_str(out), seconds * 1000)
+    let text = std.sys.Fs.read_text(out) catch { _ => "" }
+    let _ = try std.sys.Fs.remove(out)
+    if code == 0 { return text.trim().clone() }
+    fail .Failed { why: if text.trim().is_empty() { "$program could not be run." } else { text.trim().clone() } }
+}
+
+/// Reads `url` with the system's own curl: into `file`, or as text when `file` is empty.
+priv fn fetch(url: str, file: str, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let curl = if std.os.target() is .Windows { "C:/Windows/System32/curl.exe" } else { "/usr/bin/curl" }
+    if !(std.sys.Fs.exists(curl) catch { _ => false }) { fail .Off { why: "Updates need curl, which is not installed." } }
+    let args: Vec<str> = ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "$seconds"]
+    if !file.is_empty() { args.push("--output"); args.push(file.clone()) }
+    args.push(url.clone())
+    run(curl, args, seconds + 5)?
+}
+
+/// The tags in GitHub's list of releases.
+pub fn tags_of(list: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    let parts = list.split("\"tag_name\"")
+    for i in 1..parts.len() {
+        let quoted = parts[i].split("\"")
+        if quoted.len() > 1 { tags.push(quoted[1].clone()) }
+    }
+    tags
 }
 
 priv fn parent(bundle: str) -> str { std.path.parent(bundle) catch { _ => "/" } }
@@ -85,28 +126,33 @@ priv fn staging(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.i
 
 priv fn previous(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.app.previous") }
 
+priv fn next_tag(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let list = fetch("https://api.github.com/repos/$REPO/releases?per_page=50", "", 30)?
+    choose(tags_of(list), bloodson.version.current(), nightly)
+}
+
+priv fn file_url(tag: str, name: str) -> str { "https://github.com/$REPO/releases/download/$tag/$name" }
+
 /// Downloads and verifies the next version on the channel beside the running app. Returns its version,
 /// or `None` when this is the one to have.
-pub fn prepare(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Error } {
-    if !(std.os.target() is .MacOs) { fail .Off { why: "Bloodson updates itself on macOS only. Download new versions from the project page." } }
+pub fn prepare(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    if !(std.os.target() is .MacOs) { return prepare_archive(nightly)? }
     let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
     let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
-    let gh = cli()?
-    let list = run(gh, ["api", "repos/$REPO/releases?per_page=50", "--jq", ".[] | select(.draft | not) | .tag_name"], 30)?
-    let .Some(tag) = choose(list.split("\n"), bloodson.version.current(), nightly) else { return .None }
+    let .Some(tag) = next_tag(nightly)? else { return .None }
     let version = tag[1..tag.len()].clone()
     let dir = staging(bundle)
     let _ = try std.sys.Fs.remove_tree(dir)
     std.sys.Fs.create_dir(dir) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
     let zip = "Bloodson-$version-macos-arm64.zip"
-    let _ = run(gh, ["release", "download", tag.clone(), "--repo", REPO, "--pattern", zip.clone(), "--dir", dir.clone()], 600)?
+    let _ = fetch(file_url(tag, zip), "$dir/$zip", 600)?
     let _ = run("/usr/bin/ditto", ["-x", "-k", "$dir/$zip", dir.clone()], 120)?
     verify("$dir/Bloodson.app", version)?
     .Some(version)
 }
 
 /// Accepts a bundle only with the release certificate, an intact seal and the expected version.
-pub fn verify(bundle: str, version: str) needs { std.sys.Process } fails { Error } {
+pub fn verify(bundle: str, version: str) needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
     let _ = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=${requirement()}", bundle.clone()], 60) catch { _ => fail .Failed { why: "The update is not signed by the Bloodson release certificate. It was not installed." } }
     let found = run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "$bundle/Contents/Info.plist"], 20)?
     if found != version { fail .Failed { why: "The update has version $found instead of $version. It was not installed." } }
@@ -114,7 +160,8 @@ pub fn verify(bundle: str, version: str) needs { std.sys.Process } fails { Error
 
 /// Puts the prepared version in place, keeps the old one beside it, and starts the new one. The
 /// caller quits afterwards. When a step fails, the old version is put back.
-pub fn install(version: str) needs { std.sys.Process, std.sys.Fs } fails { Error } {
+pub fn install(version: str) needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    if !(std.os.target() is .MacOs) { install_archive(version, true)?; return }
     let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
     let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
     let fresh = "${staging(bundle)}/Bloodson.app"
@@ -133,4 +180,124 @@ pub fn install(version: str) needs { std.sys.Process, std.sys.Fs } fails { Error
         fail e
     } }
     let _ = try std.sys.Fs.remove_tree(staging(bundle))
+}
+
+// Linux and Windows: a folder with the program and its files
+
+/// The folder of an installed copy, or `None` for a local build, which has another name.
+pub fn folder_of(path: str) -> Option<str> {
+    let plain = path.replace("\\", "/")
+    for tail in ["/Bloodson", "/Bloodson.exe"] { if plain.ends_with(tail) { return .Some(plain[0..plain.len() - tail.len()].clone()) } }
+    .None
+}
+
+/// The archive of `version` for this computer.
+pub fn archive_name(version: str) -> str {
+    if std.os.target() is .Windows { return "Bloodson-$version-windows-x86_64.zip" }
+    "Bloodson-$version-linux-${if std.os.host_cpu() is .Aarch64 { "aarch64" } else { "x86_64" }}.tar.gz"
+}
+
+/// Whether `signature`, in hex, is the project's own for this archive under this name and version.
+pub fn signed(key: str, version: str, name: str, archive: Vec<u8>, signature: str) -> bool {
+    let sum: Vec<u8> = []
+    for b in std.crypto.sha256(archive) { sum.push(b) }
+    let message = "bloodson $version $name ${std.text.to_hex(sum)}"
+    let k = std.text.from_hex(key) catch { _ => return false }
+    let sig = std.text.from_hex(signature.trim()) catch { _ => return false }
+    if k.len() != 32 || sig.len() != 64 { return false }
+    let fixed: [u8; 32] = [0; 32]
+    for i in 0..32u64 { fixed[i] = k[i] }
+    std.crypto.ed25519_verify_bytes(fixed, std.bytes.of_str(message), sig) is .Valid
+}
+
+priv fn home() -> str needs { std.sys.Process } fails { Error } {
+    let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
+    let .Some(folder) = folder_of(own) else { fail .Off { why: "Updates are off in a local build." } }
+    folder
+}
+
+priv fn prepare_archive(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let folder = home()?
+    let .Some(tag) = next_tag(nightly)? else { return .None }
+    let version = tag[1..tag.len()].clone()
+    let dir = "$folder/.incoming"
+    let _ = try std.sys.Fs.remove_tree(dir)
+    let _ = try std.sys.Fs.remove_tree("$folder/.previous")
+    std.sys.Fs.create_dir(dir) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
+    let name = archive_name(version)
+    for n in [name.clone(), "$name.sig"] { let _ = fetch(file_url(tag, n), "$dir/$n", 600)? }
+    unpack(dir, version)?
+    .Some(version)
+}
+
+/// Checks the signature of the archive in `dir`, then unpacks it there.
+priv fn unpack(dir: str, version: str) needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let name = archive_name(version)
+    let archive = std.sys.Fs.read("$dir/$name") catch { _ => fail .Failed { why: "The update did not arrive." } }
+    let signature = std.sys.Fs.read_text("$dir/$name.sig") catch { _ => "" }
+    if !signed(KEY, version, name, archive, signature) { fail .Failed { why: "The update is not signed by the Bloodson project. It was not installed." } }
+    let tar = if std.os.target() is .Windows { "C:/Windows/System32/tar.exe" } else { "/bin/tar" }
+    let _ = run(tar, ["-xf", "$dir/$name", "-C", dir.clone()], 120)?
+}
+
+/// Moves every file of `fresh` into `folder` and the ones they replace into `old`. When one cannot be
+/// moved, everything goes back. A program that runs can be renamed on Windows, but not overwritten.
+pub fn swap(folder: str, fresh: str, old: str) needs { std.sys.Fs } fails { Error } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(fresh) catch { _ => fail .Failed { why: "The update is incomplete." } } { if e.kind == .File { names.push(e.name.clone()) } }
+    if names.is_empty() { fail .Failed { why: "The update is incomplete." } }
+    let _ = try std.sys.Fs.remove_tree(old)
+    std.sys.Fs.create_dir(old) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
+    let gone: Vec<str> = []
+    let came: Vec<str> = []
+    let ok = true
+    for n in names {
+        if std.sys.Fs.exists("$folder/$n") catch { _ => false } {
+            if (try std.sys.Fs.rename("$folder/$n", "$old/$n")).is_err() { ok = false; break }
+            gone.push(n.clone())
+        }
+        if (try std.sys.Fs.rename("$fresh/$n", "$folder/$n")).is_err() { ok = false; break }
+        came.push(n.clone())
+    }
+    if ok { return }
+    for n in came { let _ = try std.sys.Fs.rename("$folder/$n", "$fresh/$n") }
+    for n in gone { let _ = try std.sys.Fs.rename("$old/$n", "$folder/$n") }
+    fail .Failed { why: "The update could not be put in place. The old version is still installed." }
+}
+
+/// Puts the prepared version in place and, with `start`, starts it.
+pub fn install_archive(version: str, start: bool) needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
+    let folder = home()?
+    let dir = "$folder/.incoming"
+    let old = "$folder/.previous"
+    let name = archive_name(version)
+    let fresh = "$dir/${name.replace(".tar.gz", "").replace(".zip", "")}"
+    // Checked and unpacked again: it may have waited on disk for days.
+    let _ = try std.sys.Fs.remove_tree(fresh)
+    unpack(dir, version)?
+    swap(folder, fresh, old)?
+    let program = "$folder/${if std.os.target() is .Windows { "Bloodson.exe" } else { "Bloodson" }}"
+    if start && UpdateSys.start(std.bytes.of_str(program)) != 1 {
+        fail .Failed { why: "Bloodson ${version} is installed but did not start. Close Bloodson and open it again." }
+    }
+    let _ = try std.sys.Fs.remove_tree(dir)
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+
+/// `--update nightly` or `--update stable`: updates from a terminal, without starting the new version.
+/// 0 when updated, 3 when there is nothing newer, 1 when it failed.
+pub fn from_terminal(channel: str) -> u8 needs { std.sys.Process, std.sys.Fs, UpdateSys, std.sys.Stdio } {
+    if std.os.target() is .MacOs { std.sys.Stdio.eprintln("Update from the window on a Mac."); return 1 }
+    let r = try prepare(channel == "nightly")
+    match r {
+        .Ok(.Some(version)) => {
+            let done = try install_archive(version, false)
+            if done is .Err(e) { std.sys.Stdio.eprintln(e.text()); return 1 }
+            say("Bloodson $version is installed.")
+            0
+        }
+        .Ok(.None) => { say("Bloodson is up to date."); 3 }
+        .Err(e) => { std.sys.Stdio.eprintln(e.text()); 1 }
+    }
 }

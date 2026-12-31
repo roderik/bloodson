@@ -38,7 +38,7 @@ test "the play button pauses a playing room" {
 
 test "every page and panel draws in both appearances" {
     for dark in [true, false] {
-        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop"] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command"] {
             let s = bloodson.demo.state(page)
             s.look.dark = dark
             let scene = frame(s, 860.0, 560.0)
@@ -58,4 +58,87 @@ test "the fields that get the keyboard exist" {
     assert frame(s, 1080.0, 720.0).rect_of(find_id()).is_some()
     s.panel = .Save
     assert frame(s, 1080.0, 720.0).rect_of(name_id()).is_some()
+}
+
+priv fn press(mut s: bloodson.app.State, key: ui.KeyIn, mods: ui.Mods) {
+    let scene = frame(s, 1080.0, 720.0)
+    scene.input_with(mut s, .Key { key, mods }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+}
+
+test "space plays and pauses on every page" {
+    for page in ["", "queue", "rooms", "scenes", "alarms", "services", "settings"] {
+        let s = bloodson.demo.state(page)
+        press(mut s, .Space, ui.Mods {})
+        assert s.now.state == .Paused && s.outbox.len() == 1 && s.outbox[0] is .Pause
+    }
+    let s = bloodson.demo.state("search")
+    press(mut s, .Space, ui.Mods {})
+    assert s.now.state == .Paused
+}
+
+test "keys belong to the search field while it is typed in, and to the results after that" {
+    let s = bloodson.demo.state("search")
+    let scene = frame(s, 1080.0, 720.0)
+    let .Some(box) = scene.rect_of(find_id()) else { assert false; return }
+    scene.input_with(mut s, .Down { x: box.x + 8.0, y: box.y + box.h * 0.5 }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    scene.input_with(mut s, .Key { key: .Space, mods: ui.Mods {} }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    assert s.now.state == .Playing
+    s.picked_found = .Some((.Songs, 1))
+    s.outbox.clear()
+    press(mut s, .Enter, ui.Mods {})
+    assert s.outbox.len() == 1 && s.outbox[0] is .PlayItem
+}
+
+test "space plays and pauses after a click on another button" {
+    let s = bloodson.demo.state("")
+    let scene = frame(s, 1080.0, 720.0)
+    let next = root().child("detail").child("body").index(0).child("now").child("player").child("buttons").child("next").child("action")
+    scene.input_with(mut s, .Activate { id: next }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    s.outbox.clear()
+    scene.input_with(mut s, .Key { key: .Space, mods: ui.Mods {} }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
+    assert s.outbox.len() == 1 && s.outbox[0] is .Pause
+}
+
+test "every other key does what the README says" {
+    let cmd = ui.Mods { cmd: true }
+    let s = bloodson.demo.state("queue")
+    press(mut s, .Right, cmd)
+    press(mut s, .Left, cmd)
+    press(mut s, .Up, cmd)
+    press(mut s, .Down, cmd)
+    assert s.outbox.len() == 4 && s.outbox[0] is .Next && s.outbox[1] is .Previous && s.outbox[2] is .Volume { level: 35 } && s.outbox[3] is .Volume { level: 32 }
+    s.outbox.clear()
+    press(mut s, .Down, ui.Mods {})
+    assert s.picked == .Some(5)
+    press(mut s, .Up, ui.Mods { opt: true })
+    assert s.picked == .Some(4) && s.outbox[0] is .Move { from: 6, to: 5, .. }
+    press(mut s, .Enter, ui.Mods {})
+    assert s.outbox[1] is .PlayQueue { position: 5 }
+    press(mut s, .Backspace, ui.Mods {})
+    assert s.outbox[2] is .Remove { position: 5, .. }
+    press(mut s, .Char { ch: 'z' }, cmd)
+    assert s.outbox[3] is .Restore { at: 5, .. }
+    let pages: [bloodson.app.Section; 9] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services]
+    for i in 0..9u64 { press(mut s, .Char { ch: '1' + i.to_u32() }, cmd); assert s.section == pages[i] }
+    press(mut s, .Char { ch: ',' }, cmd)
+    assert s.section == .Settings
+    press(mut s, .Char { ch: 'k' }, cmd)
+    assert s.panel == .Command
+    press(mut s, .Escape, ui.Mods {})
+    assert s.panel == .None
+    press(mut s, .Char { ch: 'f' }, cmd)
+    assert s.section == .Search
+}
+
+test "the keys keep working while a note is on screen" {
+    let cmd = ui.Mods { cmd: true }
+    for k in [(ui.KeyIn.Space, ui.Mods {}), (.Right, cmd), (.Char { ch: 'z' }, cmd)] {
+        let s = bloodson.demo.state("undo")
+        s.outbox.clear()
+        press(mut s, k.0, k.1)
+        assert s.outbox.len() == 1
+    }
+    let s = bloodson.demo.state("undo")
+    press(mut s, .Char { ch: 'k' }, cmd)
+    assert s.panel == .Command
 }

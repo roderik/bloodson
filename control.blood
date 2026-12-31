@@ -108,9 +108,19 @@ pub fn move_track(host: str, from: u64, to: u64) needs { http.Client } fails { b
 
 pub fn clear(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "RemoveAllTracksFromQueue", [])? }
 
-/// Saves the queue as a new playlist.
-pub fn save(host: str, title: str) needs { http.Client } fails { bloodson.player.Error } {
-    run(host, .Transport, "SaveQueue", [bloodson.soap.arg("Title", title), bloodson.soap.arg("ObjectID", "")])?
+/// Saves the queue as a new playlist and returns its id, like `SQ:4`.
+pub fn save(host: str, title: str) -> str needs { http.Client } fails { bloodson.player.Error } {
+    let doc = bloodson.player.call(host, .Transport, "SaveQueue", [bloodson.soap.arg("InstanceID", "0"), bloodson.soap.arg("Title", title), bloodson.soap.arg("ObjectID", "")])?
+    bloodson.soap.field(doc, "AssignedObjectID") ?? ""
+}
+
+/// Adds the playlist `id` to the end of the queue.
+pub fn refill(host: str, id: str) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = enqueue(host, bloodson.model.Item { uri: "file:///jffs/settings/savedqueues.rsq#${id.replace("SQ:", "")}" }, 0)?
+}
+
+pub fn drop_playlist(host: str, id: str) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = bloodson.player.call(host, .Content, "DestroyObject", [bloodson.soap.arg("ObjectID", id)])?
 }
 
 /// Stops the music after `seconds`; 0 switches the timer off.

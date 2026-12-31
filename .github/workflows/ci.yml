@@ -41,11 +41,15 @@ jobs:
           path: dist
           pattern: "*-*64"
           merge-multiple: true
+      - name: Sign the archives for the updater
+        env:
+          SIGN_UPDATE: ${{ secrets.SIGN_UPDATE }}
+        run: scripts/sign-archives.sh "$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
       - name: Publish, and keep the last ten
         run: |
           set -euo pipefail
           version="$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
-          gh release create "v$version" dist/*.zip dist/*.tar.gz dist/*.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "v$version" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/*.sig --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "Nightly $version" --notes "Built from $GITHUB_SHA."
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
             | { grep -- '-nightly\.' || true; } | sort -t. -k4 -n -r | tail -n +11 \

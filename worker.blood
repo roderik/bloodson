@@ -22,9 +22,10 @@ pub enum Order {
     Remove { position: u64, uri: str }
     Move { from: u64, to: u64, uri: str }
     Clear
-    /// Puts entries back from the 1-based `at`, or at the end for 0. With `track` the queue becomes the
-    /// source again at that track, and plays when `play` is set.
-    Restore { items: Vec<bloodson.model.Item>, at: u64, track: u64, play: bool }
+    /// Puts a removed entry back at the 1-based `at`.
+    Restore { item: bloodson.model.Item, at: u64 }
+    /// Puts a cleared queue back from its copy, at `track`, and plays when `play` is set.
+    Refill { copy: str, track: u64, play: bool }
     Save { title: str }
     RoomVolume { member_host: str, level: u64 }
     /// Asks for the sound settings of one room.
@@ -69,8 +70,8 @@ pub enum News {
     Replaced
     /// Why updates do not work here. Shown in the About panel only.
     UpdateNote { text: str }
-    /// The queue was emptied. These were its entries, the track it was at, and whether it played.
-    Cleared { items: Vec<bloodson.model.Item>, track: u64, play: bool }
+    /// The queue of `count` entries was emptied. `copy` holds them for a while; `track` was the one it was at.
+    Cleared { copy: str, count: u64, track: u64, play: bool }
     /// Something worked that the window does not show by itself.
     Note { text: str }
     /// `order` is what failed, when it can be sent again.
@@ -101,6 +102,18 @@ struct Desk {
     memory: str = ""
     /// Folder of kept pictures; empty keeps none.
     cache: str = ""
+    /// The playlist that holds the cleared queue, and the half seconds it is kept.
+    copy: str = ""
+    copy_left: u64 = 0
+}
+
+/// Longer than the window offers to undo.
+priv const COPY_BEATS: u64 = 40
+
+/// Removes the copy of a cleared queue, which would otherwise show up between the playlists.
+priv fn drop_copy(mut d: Desk) needs { http.Client } {
+    if !d.copy.is_empty() { let _ = try bloodson.control.drop_playlist(d.host, d.copy) }
+    d.copy = ""
 }
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
@@ -146,6 +159,8 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
         let step: u64 = if d.brisk > 0 || d.pulse.state == "PLAYING" { 1 } else { 4 }
         turn = turn / step * step + step
         d.brisk = if d.brisk > step { d.brisk - step } else { 0 }
+        d.copy_left = if d.copy_left > step { d.copy_left - step } else { 0 }
+        if d.copy_left == 0 { drop_copy(mut d) }
         match orders.recv_timeout(BEAT * step) {
             .Ok(first) => {
                 if !obey_all(mut d, orders, out, first.clone()) { return }
@@ -172,7 +187,7 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             if batch[i] is .Bass { .. } && batch[i + 1] is .Bass { .. } { continue }
             if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
-        if batch[i] is .Quit { return false }
+        if batch[i] is .Quit { drop_copy(mut d); return false }
         obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(batch[i].clone()) }) }
     }
     true
@@ -209,18 +224,26 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Remove { position, uri } => { if !still(mut d, out, position, uri)? { return }; bloodson.control.remove(h, position)?; list(mut d, out) }
         .Move { from, to, uri } => { if !still(mut d, out, from, uri)? { return }; bloodson.control.move_track(h, from, to)?; list(mut d, out) }
         .Clear => {
-            let all = whole(h)?
+            // A copy on the player goes back at once and exactly. Adding the entries one by one takes most of a second each.
+            let count = bloodson.player.browse(h, "Q:0", 0, 1)?.total
             let was = bloodson.player.now(h)?
+            drop_copy(mut d)
+            d.copy = bloodson.control.save(h, "Cleared queue")?
+            d.copy_left = COPY_BEATS
             bloodson.control.clear(h)?
-            tell(out, .Cleared { items: move all, track: was.index, play: was.state == .Playing })
+            tell(out, .Cleared { copy: d.copy.clone(), count, track: was.index, play: was.state == .Playing })
             list(mut d, out)
         }
-        .Restore { items, at, track, play } => {
-            for i in 0..items.len() { bloodson.control.restore(h, items[i], if at > 0 { at + i } else { 0 })? }
-            if track > 0 { bloodson.control.stand_at(h, d.coordinator, track)?; if play { bloodson.control.play(h)? } }
+        .Restore { item, at } => { bloodson.control.restore(h, item, at)?; list(mut d, out) }
+        .Refill { copy, track, play } => {
+            if copy != d.copy { return }
+            bloodson.control.refill(h, copy)?
+            drop_copy(mut d)
+            bloodson.control.stand_at(h, d.coordinator, track)?
+            if play { bloodson.control.play(h)? }
             list(mut d, out)
         }
-        .Save { title } => bloodson.control.save(h, title)?
+        .Save { title } => { let _ = bloodson.control.save(h, title)? }
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
         .Inspect { member_host, sub } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host, sub)? })
         .Extra { member_host, extra, value } => bloodson.control.set_extra(member_host, extra, value)?
@@ -235,16 +258,6 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .DropAlarm { id } => { bloodson.control.drop_alarm(d.seed, id)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
         .Retry => { d.seed = ""; d.failures = 0 }
         .Quit => {}
-    }
-}
-
-/// Every entry of the queue, so that clearing it can be undone.
-priv fn whole(host: str) -> Vec<bloodson.model.Item> needs { http.Client } fails { bloodson.player.Error } {
-    let all: Vec<bloodson.model.Item> = []
-    loop {
-        let p = bloodson.player.browse(host, "Q:0", all.len(), LIST_MAX)?
-        for it in p.items { all.push(it.clone()) }
-        if p.items.is_empty() || all.len() >= p.total { return all }
     }
 }
 

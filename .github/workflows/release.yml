@@ -36,5 +36,9 @@ jobs:
           path: dist
           pattern: "*-*64"
           merge-multiple: true
+      - name: Sign the archives for the updater
+        env:
+          SIGN_UPDATE: ${{ secrets.SIGN_UPDATE }}
+        run: scripts/sign-archives.sh "$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
       - name: Publish
-        run: gh release create "$TAG" dist/*.zip dist/*.tar.gz dist/*.sha256 --repo "$GITHUB_REPOSITORY" --title "Bloodson ${TAG#v}" --generate-notes
+        run: gh release create "$TAG" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/*.sig --repo "$GITHUB_REPOSITORY" --title "Bloodson ${TAG#v}" --generate-notes

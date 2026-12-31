@@ -344,8 +344,8 @@ test "a removed track can be put back" {
     assert s.undo.orders.len() == 1
     s.outbox.clear()
     update(mut s, .Undo)
-    let .Restore { items, at, track, .. } = s.outbox[0] else { assert false; return }
-    assert items.len() == 1 && items[0].title == "2" && at == 2 && track == 0
+    let .Restore { item, at } = s.outbox[0] else { assert false; return }
+    assert item.title == "2" && at == 2
     assert s.undo.left == 0
 }
 
@@ -362,10 +362,10 @@ test "undo goes away by itself, and when the change failed" {
 
 test "a cleared queue comes back at the track it was at" {
     let s = home()
-    hear(mut s, .Cleared { items: [song("1"), song("2")], track: 2, play: true })
+    hear(mut s, .Cleared { copy: "SQ:4", count: 2, track: 2, play: true })
     update(mut s, .Undo)
-    let .Restore { items, at, track, play } = s.outbox[0] else { assert false; return }
-    assert items.len() == 2 && at == 0 && track == 2 && play
+    let .Refill { copy, track, play } = s.outbox[0] else { assert false; return }
+    assert copy == "SQ:4" && track == 2 && play
 }
 
 test "undoing a group sends the joined room home and brings the others back" {

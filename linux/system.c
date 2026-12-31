@@ -4,7 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 static uint32_t posed;
 
@@ -55,3 +58,26 @@ uint64_t bloodson_media_position(void) { return 0; }
 // The menu bar item and the mini player exist on a Mac only.
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
+
+int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) { (void)line; (void)n; (void)out; (void)out_n; (void)ms; return -1; }
+
+// Starts a program in a session of its own. The process between the two ends at once, so nothing waits.
+uint32_t bloodson_start(const uint8_t *path, uint64_t n) {
+    char file[4096];
+    if (n == 0 || n >= sizeof file) return 0;
+    memcpy(file, path, n);
+    file[n] = 0;
+    if (access(file, X_OK) != 0) return 0;
+    pid_t child = fork();
+    if (child < 0) return 0;
+    if (child == 0) {
+        setsid();
+        if (fork() == 0) {
+            for (int fd = 3; fd < 1024; fd++) close(fd);
+            execl(file, file, (char *)0);
+        }
+        _exit(0);
+    }
+    waitpid(child, 0, 0);
+    return 1;
+}

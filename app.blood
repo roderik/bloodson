@@ -368,7 +368,8 @@ priv fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) 
     s.undo = Undo { text: text.clone(), orders: move orders, left: UNDO_TICKS }
 }
 
-priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.outbox.push(move o) } }
+/// Sends an order. What went wrong before no longer matters then.
+priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.trouble = ""; s.outbox.push(move o) } }
 
 /// Starts from what the last run showed, so that the window is not empty while the speakers answer.
 pub fn resume(mut s: State, last: bloodson.cache.Last) {
@@ -654,7 +655,7 @@ priv fn edit(mut s: State, msg: Msg) {
             if s.now.index > i + 1 { s.now.index -= 1 }
             s.picked = if s.items.is_empty() { .None } else { .Some(std.num.min(i, s.items.len() - 1)) }
             send(mut s, .Remove { position: i + 1, uri: gone.uri.clone() })
-            offer(mut s, "Removed “${gone.title}”", [.Restore { items: [gone.clone()], at: i + 1, track: 0, play: false }])
+            offer(mut s, "Removed “${gone.title}”", [.Restore { item: gone.clone(), at: i + 1 }])
         }
         .MoveRow(from, to) => {
             if !s.on_queue() || from == to || from >= s.items.len() || to >= s.items.len() { return }
@@ -1041,7 +1042,7 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             complain(mut s, text)
             s.failed = order.clone()
         }
-        .Cleared { items, track, play } => if !items.is_empty() { offer(mut s, "Cleared ${items.len()} tracks", [.Restore { items: items.clone(), at: 0, track, play }]) }
+        .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]) }
         .Note { text } => s.undo = Undo { text: text.clone(), left: NOTE_TICKS }
         .Favorites { list } => s.favorites = list.clone()
         .Levels { levels } => if s.hold.levels == 0 { s.levels = levels.clone() }

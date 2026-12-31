@@ -33,3 +33,45 @@ test "only a program inside an app bundle updates itself" {
 test "the package and the app name the same version" {
     provide { std.sys.Host } { assert std.sys.Fs.read_text("package.blood")?.contains("version: \"${bloodson.version.VERSION}\"") }
 }
+
+test "an archive is accepted only under its own name and version" {
+    let seed: [u8; 32] = [7; 32]
+    let public: Vec<u8> = []
+    for b in std.crypto.ed25519_public(seed) { public.push(b) }
+    let key = std.text.to_hex(public)
+    let archive: Vec<u8> = [1, 2, 3]
+    let sum: Vec<u8> = []
+    for b in std.crypto.sha256(archive) { sum.push(b) }
+    let mark: Vec<u8> = []
+    for b in std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str("bloodson 0.2.0 a.zip ${std.text.to_hex(sum)}")) { mark.push(b) }
+    let sig = std.text.to_hex(mark)
+    assert signed(key, "0.2.0", "a.zip", archive, "$sig\n")
+    assert !signed(key, "0.2.1", "a.zip", archive, sig) && !signed(key, "0.2.0", "b.zip", archive, sig)
+    assert !signed(key, "0.2.0", "a.zip", [1, 2, 4], sig) && !signed(KEY, "0.2.0", "a.zip", archive, sig)
+    assert !signed(key, "0.2.0", "a.zip", archive, "") && !signed(key, "0.2.0", "a.zip", archive, "zz")
+}
+
+test "only an installed copy updates itself" {
+    assert folder_of("/home/a/.local/share/bloodson/Bloodson") == .Some("/home/a/.local/share/bloodson")
+    assert folder_of("C:\\Apps\\Bloodson\\Bloodson.exe") == .Some("C:/Apps/Bloodson") && folder_of("/src/bloodson").is_none()
+}
+
+test "new files replace old ones, and the old ones are kept" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.temp_dir()}/bloodson-swap-${std.sys.Process.pid()}"
+        let _ = try std.sys.Fs.remove_tree(dir)
+        std.sys.Fs.make_dir_all("$dir/fresh")?
+        for f in [("app", "old"), ("fresh/app", "new"), ("fresh/font", "new"), ("mine", "kept")] { std.sys.Fs.write_atomic("$dir/${f.0}", std.bytes.of_str(f.1))? }
+        swap(dir, "$dir/fresh", "$dir/old")?
+        assert std.sys.Fs.read_text("$dir/app")? == "new" && std.sys.Fs.read_text("$dir/font")? == "new"
+        assert std.sys.Fs.read_text("$dir/old/app")? == "old" && std.sys.Fs.read_text("$dir/mine")? == "kept"
+        assert (try swap(dir, "$dir/missing", "$dir/old")).is_err()
+        assert std.sys.Fs.read_text("$dir/app")? == "new"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "the tags are read from GitHub's list" {
+    let list = "[{\"url\": \"https://x\", \"tag_name\": \"v0.2.0\", \"name\": \"tag\"}, {\"tag_name\":\"v0.2.1-nightly.4\"}]"
+    assert tags_of(list) == ["v0.2.0", "v0.2.1-nightly.4"] && tags_of("").is_empty() && tags_of("{\"message\": \"limit\"}").is_empty()
+}

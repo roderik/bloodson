@@ -38,3 +38,45 @@ uint64_t bloodson_media_position(void) { return 0; }
 // The menu bar item and the mini player exist on a Mac only.
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
+
+static int wide(const uint8_t *p, uint64_t n, wchar_t *to, int room) {
+    int got = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, to, room - 1);
+    if (got <= 0) return 0;
+    to[got] = 0;
+    return 1;
+}
+
+// Runs a command line without a console window. Its output goes to the file `out`.
+int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) {
+    wchar_t text[8192], file[2048];
+    if (!wide(line, n, text, 8192) || !wide(out, out_n, file, 2048)) return -1;
+    SECURITY_ATTRIBUTES keep = {sizeof keep, 0, TRUE};
+    HANDLE to = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ, &keep, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (to == INVALID_HANDLE_VALUE) return -1;
+    STARTUPINFOW how = {sizeof how};
+    how.dwFlags = STARTF_USESTDHANDLES;
+    how.hStdOutput = to;
+    how.hStdError = to;
+    PROCESS_INFORMATION it;
+    int64_t code = -1;
+    if (CreateProcessW(0, text, 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &how, &it)) {
+        DWORD end = 1;
+        if (WaitForSingleObject(it.hProcess, (DWORD)ms) == WAIT_OBJECT_0 && GetExitCodeProcess(it.hProcess, &end)) code = end;
+        else TerminateProcess(it.hProcess, 1);
+        CloseHandle(it.hThread);
+        CloseHandle(it.hProcess);
+    }
+    CloseHandle(to);
+    return code;
+}
+
+uint32_t bloodson_start(const uint8_t *path, uint64_t n) {
+    wchar_t file[2048];
+    if (!wide(path, n, file, 2048)) return 0;
+    STARTUPINFOW how = {sizeof how};
+    PROCESS_INFORMATION it;
+    if (!CreateProcessW(file, 0, 0, 0, FALSE, 0, 0, 0, &how, &it)) return 0;
+    CloseHandle(it.hThread);
+    CloseHandle(it.hProcess);
+    return 1;
+}

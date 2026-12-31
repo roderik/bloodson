@@ -46,6 +46,8 @@ test "search words are escaped" { assert apple_url("a&b c", "song", "US").contai
 test "a queue entry gets the description its service needs" {
     let it = described(bloodson.model.Item { title: "A & B", uri: "x-sonosapi-hls-static:song%3a42?sid=204&flags=8232&sn=1" })
     assert it.meta.contains("id=\"00032020song%3a42\"") && it.meta.contains("A &amp; B") && it.meta.contains("SA_RINCON52231_")
+    let library = described(bloodson.model.Item { title: "x", uri: "x-sonos-http:librarytrack%3aa.42.mp4?sid=204&flags=8232&sn=2" })
+    assert library.meta.contains("id=\"00032020librarytrack%3aa.42\"")
     let own = described(bloodson.model.Item { title: "x", uri: "x-file-cifs://nas/x.mp3" })
     assert own.meta.contains("RINCON_AssociatedZPUDN")
 }

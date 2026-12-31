@@ -113,10 +113,13 @@ priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.
     if !fresh.is_none() { s.thumbs.push(bloodson.app.Thumb { url: url.clone(), image: fresh }) }
 }
 
-/// Native glass behind the sidebar, unless the system asks for solid surfaces.
+/// Native frost behind the whole window. The clear and regular kinds of glass hide what lies behind the
+/// window in the light appearance; frost shows its colours in both. Solid when the system asks for
+/// solid surfaces.
 priv fn set_glass(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { ui.WindowHost } {
     let wanted = !s.look.solid && !s.look.contrast
-    let knobs = if wanted { ui.GlassKnobs.glass(.Regular, 0.0) } else { ui.GlassKnobs.off() }
+    let knobs = ui.GlassKnobs.off()
+    if wanted { knobs.frost_opacity = 1.0 }
     knobs.appearance = if s.look.dark { .Dark } else { .Light }
     let done = false
     let _ = r.with_window(.Main) { mut w => done = w.set_glass(knobs) }

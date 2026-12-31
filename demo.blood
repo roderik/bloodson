@@ -83,16 +83,20 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
         .Select { .. } => { s.now.track = queue()[5].clone(); s.now.index = 6; s.now.state = .Paused; s.queued = 10; s.items = queue(); s.total = 10; s.loading = false }
         .Clear => {
             let was = s.now.index
-            let all = queue()
             let host = s.host.clone()
-            bloodson.app.hear(mut s, .Cleared { items: move all, track: was, play: true })
+            bloodson.app.hear(mut s, .Cleared { copy: "SQ:0", count: queue().len(), track: was, play: true })
             bloodson.app.hear(mut s, .List { host, id: "Q:0", items: [], total: 0 })
         }
-        .Restore { items, at, .. } => {
+        .Restore { item, at } => {
             let list = s.items.clone()
-            let to = if at == 0 { list.len() } else { std.num.min(at - 1, list.len()) }
-            for i in 0..items.len() { list.insert(to + i, items[i].clone()) catch { _ => return } }
+            list.insert(std.num.min(at - 1, list.len()), item.clone()) catch { _ => return }
             let host = s.host.clone()
+            let total = list.len()
+            bloodson.app.hear(mut s, .List { host, id: "Q:0", items: list, total })
+        }
+        .Refill { .. } => {
+            let host = s.host.clone()
+            let list = queue()
             let total = list.len()
             bloodson.app.hear(mut s, .List { host, id: "Q:0", items: list, total })
         }

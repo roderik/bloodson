@@ -92,7 +92,9 @@ pub fn described(it: bloodson.model.Item) -> bloodson.model.Item {
     if !song_in(it.uri).is_empty() {
         let from = it.uri.find(":") catch { _ => 0 }
         let to = it.uri.find("?") catch { _ => it.uri.len() }
-        id = "00032020${it.uri[from + 1..to]}"
+        // The player refuses the name of the file it plays (error 800): `song%3a12.mp4` is `song%3a12`.
+        let name = it.uri[from + 1..to].clone().replace(".mp4", "").replace(".m4a", "")
+        id = "00032020$name"
         account = "SA_RINCON${type_of(APPLE)}_X_#Svc${type_of(APPLE)}-0-Token"
     }
     out.meta = didl(it, Label { id, parent: "-1", class: "object.item.audioItem.musicTrack", account })

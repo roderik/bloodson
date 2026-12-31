@@ -15,7 +15,7 @@ pub fn shows_menubar(file: str) -> bool needs { std.sys.Fs } { file.is_empty() |
 
 /// Looks for updates until told to quit. `file` keeps the channel, `scenes` the scenes and `menubar`
 /// whether the menu bar item shows.
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str, scenes: str, menubar: str) needs { std.sys.Process, std.sys.Fs } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str, scenes: str, menubar: str) needs { std.sys.Process, std.sys.Fs, bloodson.update.UpdateSys } {
     let nightly = follows_nightly(file)
     let wait = bloodson.update.FIRST_CHECK_S
     loop {
@@ -42,7 +42,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
     }
 }
 
-priv fn check(nightly: bool, out: std.sync.Channel<bloodson.worker.News>) needs { std.sys.Process, std.sys.Fs } {
+priv fn check(nightly: bool, out: std.sync.Channel<bloodson.worker.News>) needs { std.sys.Process, std.sys.Fs, bloodson.update.UpdateSys } {
     let r = try bloodson.update.prepare(nightly)
     match r {
         .Ok(.Some(version)) => { let _ = out.send(.Update { version: version.clone() }) }
