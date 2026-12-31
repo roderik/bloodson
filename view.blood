@@ -583,7 +583,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
 }
 
 priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    let w = std.num.min(width - 48.0, 742.0)
+    let w = width - 48.0
     v.scroll("rooms", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
         for g in 0..s.groups.len() {
             let here = s.is_current(s.groups[g])
@@ -693,7 +693,7 @@ priv fn room_name(s: bloodson.app.State, uuid: str) -> str {
 priv fn short(start: str) -> str { if start.len() >= 5 { start[0..5].clone() } else { start.clone() } }
 
 priv fn alarms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    let w = std.num.min(width - 48.0, 742.0)
+    let w = width - 48.0
     if s.alarms.is_empty() {
         blank(mut v, c, "alarm", if s.alarms_known { "No alarms" } else { "Loading…" }, if s.alarms_known { "Wake up to a chime in any room." } else { "" }) { mut v =>
             if s.alarms_known { push(mut v, c, "new", "New alarm", true, .NewAlarm) }
@@ -725,7 +725,7 @@ priv fn switch_only(mut v: ui.View<bloodson.app.Msg>, c: Ink, label: str, on: bo
 }
 
 priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    let w = std.num.min(width - 48.0, 742.0)
+    let w = width - 48.0
     v.scroll("services", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
         service(mut v, c, "apple", "music.note", "Apple Music", if s.apple.is_empty() { "Search works. No account was seen on your speakers yet." } else { "Search and play, with the account on your speakers." }, if s.apple.is_empty() { "Not seen yet" } else { "Connected" }, w)
         service(mut v, c, "radio", "antenna.radiowaves.left.and.right", "Internet radio", "Search and play TuneIn stations. No account needed.", "Ready", w)
@@ -734,7 +734,7 @@ priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
 }
 
 priv fn settings_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    let w = std.num.min(width - 48.0, 742.0)
+    let w = width - 48.0
     let card = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 14.0) })
     v.scroll("settings", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
         v.col("updates", ui.Box { w: .Fixed { pt: w }, gap: 10.0, style: card }) { mut v =>

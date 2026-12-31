@@ -16,7 +16,12 @@ curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$VER
 if command -v sha256sum > /dev/null; then got="$(sha256sum < "$work/$name")"; else got="$(shasum -a 256 < "$work/$name")"; fi
 [ "${got%% *}" = "$sha" ] || { echo "$name has the wrong checksum." >&2; exit 1; }
 mkdir "$work/out"
-if [ "$ext" = zip ]; then unzip -q "$work/$name" -d "$work/out"; else tar -xzf "$work/$name" -C "$work/out"; fi
+if [ "$ext" = zip ]; then
+  # Git Bash has no unzip; the tar that comes with Windows reads zip files.
+  /c/Windows/System32/tar.exe -xf "$(cygpath -w "$work/$name")" -C "$(cygpath -w "$work/out")"
+else
+  tar -xzf "$work/$name" -C "$work/out"
+fi
 # The archive holds the toolchain either at its top or in one folder.
 root="$(dirname "$(find "$work/out" -maxdepth 3 -type f \( -name blood -o -name blood.exe \) | head -1)")"
 dest="$HOME/.blood/toolchains/v$VERSION"
