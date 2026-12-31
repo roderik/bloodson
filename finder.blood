@@ -12,6 +12,8 @@ pub enum Ask {
     Stand { url: str }
     /// Keeps the view for the next start.
     Keep { last: bloodson.cache.Last }
+    /// Update check, channel switch, install, or settings persistence (avoids a dedicated thread).
+    Update { ask: bloodson.keeper.Ask }
     Quit
 }
 
@@ -23,17 +25,40 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs, std.tasks.Tasks } {
-    bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
-    bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let trimmed = false
     let quick: Vec<Job> = []
     // Left to the players, which serve one cover at a time.
     let slow: Vec<Job> = []
+    let nightly = nightly_init
+    let next_update_ns = std.perf.now_ns() + bloodson.update.FIRST_CHECK_S * 1_000_000_000
     loop {
         let batch: Vec<Ask> = []
         if quick.is_empty() && slow.is_empty() {
-            let first = asks.recv() catch { _ => return }
-            batch.push(first.clone())
+            let now = std.perf.now_ns()
+            let wait_ns = if next_update_ns > now { next_update_ns - now } else { 1_000_000 }
+            match asks.recv_timeout(wait_ns) {
+                .Ok(first) => batch.push(first.clone())
+                .Err(.Timeout) => {
+                    if !trimmed {
+                        trimmed = true
+                        bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
+                        bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+                    }
+                    bloodson.keeper.check(nightly, out)
+                    next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
+                    continue
+                }
+                .Err(_) => return
+            }
+        } else if std.perf.now_ns() >= next_update_ns {
+            if !trimmed {
+                trimmed = true
+                bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
+                bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+            }
+            bloodson.keeper.check(nightly, out)
+            next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
         }
         let _ = asks.drain(mut batch)
         // While typing, only the newest search matters.
@@ -57,6 +82,11 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     if small.len() == side * side * 4 { notify(out, .Stand { url: url.clone(), side: side * 4, rgba: enlarged(small, side, 4) }) }
                 }
                 .Keep { last } => bloodson.cache.remember(cache, last)
+                .Update { ask } => {
+                    let save_only = ask is .Scenes { .. } || ask is .Menubar { .. }
+                    if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar) { return }
+                    if !save_only { next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000 }
+                }
                 _ => {}
             }
         }
@@ -139,28 +169,31 @@ priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<J
     slow = move rest
 }
 
-/// Fetches in four lanes; returns the jobs that failed twice.
+/// Fetches in two lanes (this task + one helper) to keep pool thread memory lean; returns failed jobs.
 priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs, std.tasks.Tasks } {
+    if jobs.len() <= 1 {
+        let missed: Vec<Job> = []
+        for i in lane(jobs, 0, 1, cache, out) { missed.push(jobs[i].clone()) }
+        return missed
+    }
     let missed: Vec<Job> = []
     scope {
-        let a = fork { lane(jobs, 0, cache, out) }
-        let b = fork { lane(jobs, 1, cache, out) }
-        let c = fork { lane(jobs, 2, cache, out) }
-        let d = fork { lane(jobs, 3, cache, out) }
-        for list in [std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c), std.tasks.Task.join_ok(move d)] {
-            for i in list { missed.push(jobs[i].clone()) }
-        }
+        let b = fork { lane(jobs, 1, 2, cache, out) }
+        let a_missed = lane(jobs, 0, 2, cache, out)
+        let b_missed = std.tasks.Task.join_ok(move b)
+        for i in a_missed { missed.push(jobs[i].clone()) }
+        for i in b_missed { missed.push(jobs[i].clone()) }
     }
     missed
 }
 
-priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
+priv fn lane(jobs: Vec<Job>, first: u64, step: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
     let missed: Vec<u64> = []
     let i = first
     while i < jobs.len() {
         // The picture host drops a connection now and then.
         if !one(jobs[i].url, jobs[i].quick, cache, out) && !one(jobs[i].url, jobs[i].quick, cache, out) { missed.push(i) }
-        i += 4
+        i += step
     }
     missed
 }

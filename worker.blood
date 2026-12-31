@@ -81,7 +81,7 @@ pub enum News {
 }
 
 /// Pixels per side: the large cover shows at up to 462 points, the small ones at up to 44.
-pub const ART_SIDE: u32 = 800
+pub const ART_SIDE: u32 = 600
 pub const COVER_SIDE: u32 = 88
 
 /// The largest list the window asks for.
@@ -177,12 +177,17 @@ priv fn renew_all(mut d: Desk) needs { std.sys.Net } {
 /// Runs until `Quit` or until the window closes the channel. Subscribes to speaker UPnP GENA
 /// events so steady-state playback does zero polling, and falls back to `pulse()` polling if a
 /// firewall blocks incoming NOTIFY callbacks.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll, std.sys.Fs, std.tasks.Tasks } {
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str, recalled_art: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
     let ready = std.sync.Channel.new<u16>(1)
     let stop = std.sync.Channel.new<u8>(1)
     scope {
         let listener = fork { bloodson.events.run_listener(ready, stop, orders) }
+        if !recalled_art.is_empty() {
+            // Decode the cached large cover in parallel with listener bind and window creation.
+            let rgba = scaled(bloodson.cache.get(bloodson.cache.path(d.cache, "pictures", recalled_art)), ART_SIDE)
+            if !rgba.is_empty() { d.art = recalled_art.clone(); tell(out, .Art { url: recalled_art.clone(), side: ART_SIDE.to_u64(), rgba }) }
+        }
         d.port = ready.recv() catch { _ => 0 }
         work_loop(mut d, orders, out)
         unsubscribe_all(mut d)
@@ -196,12 +201,6 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
 
 priv fn work_loop(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let turn: u64 = 0
-    if bloodson.cache.recall(d.cache) is .Some(last) {
-        // The large cover of the last view, only when it is on disk.
-        let url = bloodson.model.art_url(last.host, last.now.track.art)
-        let rgba = scaled(bloodson.cache.get(bloodson.cache.path(d.cache, "pictures", url)), ART_SIDE)
-        if !rgba.is_empty() { d.art = url.clone(); tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba }) }
-    }
     let known = bloodson.memory.load(d.memory)
     if !known.is_empty() {
         if (try bloodson.player.groups(known)) is .Ok(gs) {

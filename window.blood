@@ -7,7 +7,6 @@ namespace bloodson
 struct Lines {
     orders: std.sync.Channel<bloodson.worker.Order>
     asks: std.sync.Channel<bloodson.finder.Ask>
-    keeps: std.sync.Channel<bloodson.keeper.Ask>
     news: std.sync.Channel<bloodson.worker.News>
 }
 
@@ -95,7 +94,34 @@ priv fn forget(mut s: bloodson.app.State, gone: ui.ImageId) {
 }
 
 /// Covers kept in the window; the oldest go first.
-priv const KEPT: u64 = 300
+priv const KEPT: u64 = 48
+
+/// Whether a small cover URL is shown on the current page (so offscreen arrivals skip GPU redraws).
+priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
+    match s.section {
+        .Now => {
+            let from = s.now.index
+            let end = std.num.min(from + 25, s.items.len())
+            for i in from..end {
+                if !s.items[i].art.is_empty() && bloodson.model.art_url(s.host, s.items[i].art) == url { return true }
+            }
+            false
+        }
+        .Queue | .Favorites | .Playlists | .Library => {
+            for it in s.items {
+                if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true }
+            }
+            false
+        }
+        .Search => {
+            for it in s.found.songs { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
+            for it in s.found.albums { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
+            for it in s.found.stations { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
+            false
+        }
+        _ => false
+    }
+}
 
 priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, url: str, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
     let fresh = ui.ImageId.none()
@@ -286,7 +312,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         if lines is .Some(l) {
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
-            for k in s.keeps { let _ = l.keeps.send(k.clone()) }
+            for k in s.keeps { let _ = l.asks.send(.Update { ask: k.clone() }) }
         }
         if lines is .None {
             for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
@@ -322,7 +348,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                 }
                 .Cover { url, side, rgba } => {
                     show_cover(mut r, mut s, url, side, rgba)
-                    heard = true
+                    if cover_visible(s, url) { heard = true }
                 }
                 _ => if bloodson.app.hear_changed(mut s, n) { heard = true }
             }

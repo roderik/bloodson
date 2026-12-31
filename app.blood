@@ -162,7 +162,7 @@ priv const NOTE_TICKS: u64 = 12
 pub struct Thumb { pub url: str, pub image: ui.ImageId }
 
 /// Covers asked of the players per list; each takes one about two seconds.
-priv const SLOW_COVERS: u64 = 40
+priv const SLOW_COVERS: u64 = 16
 
 pub struct State {
     pub searching: bool = true
@@ -403,7 +403,11 @@ pub fn resume(mut s: State, last: bloodson.cache.Last) {
 
 priv fn keep(mut s: State) {
     if !s.on_queue() || s.stale || s.items.is_empty() { return }
-    let last = bloodson.cache.Last { groups: s.groups.clone(), host: s.host.clone(), coordinator: s.coordinator.clone(), now: s.now.clone(), items: s.items.clone(), total: s.total }
+    let light: Vec<bloodson.model.Item> = []
+    for it in s.items {
+        light.push(bloodson.model.Item { id: it.id.clone(), title: it.title.clone(), artist: it.artist.clone(), album: it.album.clone(), uri: it.uri.clone(), art: it.art.clone(), seconds: it.seconds, container: it.container })
+    }
+    let last = bloodson.cache.Last { groups: s.groups.clone(), host: s.host.clone(), coordinator: s.coordinator.clone(), now: s.now.clone(), items: move light, total: s.total }
     s.asks.push(.Keep { last })
 }
 
