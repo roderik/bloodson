@@ -3,8 +3,8 @@
 namespace bloodson.herald
 
 pub enum Ask {
-    /// Without a volume each room uses the one it has.
-    Say { text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64> }
+    /// Without a volume each room uses the one it has. No room gets louder than `limits` allow.
+    Say { text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, limits: Vec<bloodson.limits.Limit> }
     Quit
 }
 
@@ -19,13 +19,13 @@ priv const KEY: str = "123e4567-e89b-12d3-a456-426655440000"
 
 priv fn why(text: str) -> Error { Error.Why { text: text.clone() } }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     loop {
         let ask = asks.recv() catch { _ => return }
-        let .Say { text, rooms, volume } = ask else { return }
-        let done = try say(text, rooms, volume, folder)
+        let .Say { text, rooms, volume, limits } = ask else { return }
+        let done = try say(text, rooms, volume, limits, folder)
         let _ = match done {
-            .Ok(_) => out.send(.Note { text: "Said in ${names(rooms)}" })
+            .Ok(held) => out.send(.Note { text: said(rooms, held) })
             .Err(.Why { text }) => out.send(.Trouble { text: text.clone(), order: .None })
         }
         bloodson.wake.WakeSys.ring()
@@ -41,8 +41,14 @@ pub fn names(rooms: Vec<bloodson.model.Member>) -> str {
     out
 }
 
-/// Returns when every room has fetched the sentence.
-pub fn say(text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Error } {
+/// `Said in Kitchen and Bedroom, held at the limit in Bedroom`
+pub fn said(rooms: Vec<bloodson.model.Member>, held: Vec<bloodson.model.Member>) -> str { if held.is_empty() { "Said in ${names(rooms)}" } else { "Said in ${names(rooms)}, held at the limit in ${names(held)}" } }
+
+/// How loud each room says it. `volume` is what was asked for, or what the room has.
+pub fn loud(caps: Vec<bloodson.limits.Cap>, room: str, volume: u64) -> (u64, bool) { let v = bloodson.limits.allowed(caps, room, volume); (v, v < std.num.min(volume, 100)) }
+
+/// Returns when every room has fetched the sentence, with the rooms that were held at their limit.
+pub fn say(text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, limits: Vec<bloodson.limits.Limit>, folder: str) -> Vec<bloodson.model.Member> needs { http.Client, bloodson.net.NetSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
     let words = text.trim().clone()
     if words.is_empty() { fail why("Say what to announce.") }
     if words.len() > TEXT_MAX { fail why("This is too long for an announcement.") }
@@ -58,12 +64,16 @@ pub fn say(text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, fo
     defer { std.sys.Net.close_quiet(move listener) }
     let port = std.sys.Net.local_port(listener) catch { _ => fail why("The speakers cannot fetch the announcement: this computer does not let Bloodson listen.") }
 
+    let caps = bloodson.limits.in_force(limits, bloodson.limits.now())
+    let held: Vec<bloodson.model.Member> = []
     for i in 0..rooms.len() {
-        let level = volume ?? (bloodson.player.room_volume(rooms[i].host) catch { _ => 20 })
+        let wish = volume ?? (bloodson.player.room_volume(rooms[i].host) catch { _ => 20 })
+        let (level, less) = loud(caps, rooms[i].uuid, wish)
+        if less { held.push(rooms[i].clone()) }
         ask(rooms[i], order(level, "http://$own:$port${place(mark, i)}"), "$folder/say-$mark")?
     }
     let missing = serve(listener, mark, sound, rooms.len())
-    if missing.is_empty() { return }
+    if missing.is_empty() { return held }
     let late: Vec<bloodson.model.Member> = []
     for i in missing { late.push(rooms[i].clone()) }
     fail why("${names(late)} could not fetch the announcement from this computer. If your firewall asks, allow Bloodson, and say it again.")

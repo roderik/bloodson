@@ -97,7 +97,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 }
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 .Update { ask } => {
-                    let save_only = ask is .Scenes { .. } || ask is .Menubar { .. }
+                    let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. }
                     if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar) { return }
                     if !save_only { next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000 }
                 }

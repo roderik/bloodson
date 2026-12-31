@@ -1,0 +1,201 @@
+/// The highest volume of a room, always or in quiet hours. Kept in a file of this computer; the
+/// speakers know nothing about it. Times are what the clock on the wall shows, so they stay right when
+/// the clocks change or the computer travels.
+namespace bloodson.limits
+
+@derive(Eq, Show, std.Json)
+pub struct Limit {
+    pub room: str = ""
+    pub top: u64 = 20
+    /// Without it the limit holds from `from` until `until`, in minutes after midnight.
+    pub always: bool = false
+    pub from: u64 = 1260
+    pub until: u64 = 420
+    /// The days on which a quiet time starts, written as in an alarm.
+    pub days: str = "DAILY"
+}
+
+/// A limit that is in force now. `until` is when it ends, in minutes after midnight.
+@derive(Eq, Show)
+pub struct Cap { pub room: str, pub top: u64, pub until: Option<u64> = .None }
+
+/// A point in the week on the wall clock. Day 0 is Sunday.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub day: u64, pub minute: u64 }
+
+/// Changes made in the panel of a limit.
+pub enum Edit {
+    /// Opens the panel for a room, or for a room to be chosen.
+    Open { room: str }
+    New
+    Room { room: str }
+    Top { ratio: f32 }
+    Always { on: bool }
+    From { ratio: f32 }
+    Until { ratio: f32 }
+    Day { day: u64 }
+    Save
+    Drop
+}
+
+priv const DAY: u64 = 1440
+/// Times are set in quarters of an hour.
+pub const STEPS: u64 = 95
+
+pub fn moment(t: std.time.DateTime) -> Moment {
+    let day: u64 = match std.time.weekday(t.date) { .Sun => 0, .Mon => 1, .Tue => 2, .Wed => 3, .Thu => 4, .Fri => 5, .Sat => 6 }
+    Moment { day, minute: t.time.hour.to_u64() * 60 + t.time.minute.to_u64() }
+}
+
+/// What the wall clock shows now. The zone is asked each time, because it can change.
+pub fn now() -> Moment needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    moment(std.time.local(t) catch { _ => std.time.utc(t) })
+}
+
+/// Whether `x` is in force at `at`. A quiet time across midnight belongs to the day it starts on, and
+/// one that ends when it starts lasts a whole day.
+pub fn holds(x: Limit, at: Moment) -> bool {
+    if x.always { return true }
+    let today = bloodson.model.day_on(x.days, at.day)
+    if x.from < x.until { return today && at.minute >= x.from && at.minute < x.until }
+    let yesterday = bloodson.model.day_on(x.days, (at.day + 6) % 7)
+    today && at.minute >= x.from || yesterday && at.minute < x.until
+}
+
+pub fn in_force(all: Vec<Limit>, at: Moment) -> Vec<Cap> {
+    let out: Vec<Cap> = []
+    for x in all { if holds(x, at) { out.push(Cap { room: x.room.clone(), top: x.top, until: if x.always { .None } else { .Some(x.until) } }) } }
+    out
+}
+
+pub fn cap_of(caps: Vec<Cap>, room: str) -> Option<Cap> {
+    for c in caps { if c.room == room { return .Some(c.clone()) } }
+    .None
+}
+
+/// The volume a room may get when `level` is asked for. Every volume that is sent goes through here.
+pub fn allowed(caps: Vec<Cap>, room: str, level: u64) -> u64 {
+    let v = std.num.min(level, 100)
+    if cap_of(caps, room) is .Some(c) { std.num.min(v, c.top) } else { v }
+}
+
+/// What each room gets when its group goes to `level`: the balance stays, and nobody passes a limit.
+/// `rooms` holds the volume each one has.
+pub fn shared(caps: Vec<Cap>, rooms: Vec<(str, u64)>, level: u64) -> Vec<u64> {
+    let sum: u64 = 0
+    for r in rooms { sum += r.1 }
+    let out: Vec<u64> = []
+    for r in rooms { out.push(allowed(caps, r.0, asked(r.1, sum, rooms.len(), level))) }
+    out
+}
+
+/// The same without limits. Silent rooms have no balance, so all of them go to `level`.
+pub fn asked(had: u64, sum: u64, count: u64, level: u64) -> u64 { if sum == 0 { level } else { std.num.min((had * level * count + sum / 2) / sum, 100) } }
+
+pub fn average(all: Vec<u64>) -> u64 {
+    if all.is_empty() { return 0 }
+    let sum: u64 = 0
+    for v in all { sum += v }
+    (sum + all.len() / 2) / all.len()
+}
+
+/// The rooms that are limited now and were not, or not this much.
+pub fn tightened(before: Vec<Cap>, after: Vec<Cap>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in after {
+        let was = cap_of(before, c.room)
+        if was is .Some(b) { if b.top <= c.top { continue } }
+        out.push(c.room.clone())
+    }
+    out
+}
+
+/// The limit that an alarm goes over when it rings, in its room or in one of `along`.
+pub fn clash(all: Vec<Limit>, a: bloodson.model.Alarm, along: Vec<str>) -> Option<Limit> {
+    let minute = bloodson.model.parse_time(a.start) / 60
+    for x in all {
+        if a.volume <= x.top || x.room != a.room && !along.contains(x.room) { continue }
+        for day in 0..7u64 {
+            // An alarm that rings once may ring on any day.
+            if (a.days == "ONCE" || bloodson.model.day_on(a.days, day)) && holds(x, Moment { day, minute }) { return .Some(x.clone()) }
+        }
+    }
+    .None
+}
+
+/// `07:05`
+pub fn clock(minute: u64) -> str { bloodson.model.clock_time(minute % DAY * 60)[0..5].clone() }
+
+/// `20 until 07:00`, or `20`.
+pub fn Cap.words(c: Cap) -> str { if c.until is .Some(m) { "${c.top} until ${clock(m)}" } else { "${c.top}" } }
+
+/// `At most 20 · Every day, 21:00 to 07:00`
+pub fn Limit.words(x: Limit) -> str {
+    if x.always { return "At most ${x.top}, always" }
+    "At most ${x.top} · ${bloodson.model.days_text(x.days)}, ${clock(x.from)} to ${clock(x.until)}"
+}
+
+/// Says once which rooms got less than was asked for.
+pub fn held(caps: Vec<Cap>, rooms: Vec<bloodson.model.Member>) -> str {
+    if rooms.is_empty() { return "" }
+    if rooms.len() > 1 { return "${bloodson.herald.names(rooms)} go no louder than their limits" }
+    let .Some(c) = cap_of(caps, rooms[0].uuid) else { return "" }
+    "${rooms[0].name}: at most ${c.words()}"
+}
+
+priv fn quarter(ratio: f32) -> u64 { std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * STEPS.to_f32()).to_u64() * 15 }
+
+/// Changes the limit in the panel.
+pub fn change(mut x: Limit, e: Edit) {
+    match e {
+        .Room { room } => x.room = room.clone()
+        .Top { ratio } => x.top = std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 100.0).to_u64()
+        .Always { on } => x.always = on
+        .From { ratio } => x.from = quarter(ratio)
+        .Until { ratio } => x.until = quarter(ratio)
+        // Without any day the limit would never hold.
+        .Day { day } => { let days = bloodson.model.toggle_day(x.days, day); if days != "ONCE" { x.days = days } }
+        _ => {}
+    }
+}
+
+pub fn find(all: Vec<Limit>, room: str) -> Option<Limit> {
+    for x in all { if x.room == room { return .Some(x.clone()) } }
+    .None
+}
+
+/// `all` with `x` in place of the limit its room had.
+pub fn with_limit(all: Vec<Limit>, x: Limit) -> Vec<Limit> {
+    let out = without(all, x.room)
+    out.push(x.clone())
+    out
+}
+
+pub fn without(all: Vec<Limit>, room: str) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    for x in all { if x.room != room { out.push(x.clone()) } }
+    out
+}
+
+/// The file with the limits, in the folder of the app's file `other`.
+pub fn beside(other: str) -> str {
+    if other.is_empty() { return "" }
+    let dir = std.path.parent(other) catch { _ => return "" }
+    "$dir/limits.json"
+}
+
+/// Reads the text of the file. What makes no sense is left out.
+pub fn parse(text: str) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    let all = std.json.decode<Vec<Limit>>(text) catch { _ => return out }
+    for x in all { if !x.room.is_empty() && x.top <= 100 && x.from < DAY && x.until < DAY && find(out, x.room).is_none() { out.push(x.clone()) } }
+    out
+}
+
+pub fn load(file: str) -> Vec<Limit> needs { std.sys.Fs } {
+    if file.is_empty() { return [] }
+    parse(std.sys.Fs.read_text(file) catch { _ => return [] })
+}
+
+pub fn save(file: str, all: Vec<Limit>) needs { std.sys.Fs } { bloodson.memory.keep(file, std.json.encode(all)) }

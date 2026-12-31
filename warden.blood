@@ -1,0 +1,35 @@
+/// Sends volumes to speakers without passing the limits of their rooms (`limits.blood`).
+namespace bloodson.warden
+
+/// Sets the volume of a group and returns the rooms that got less than was asked. The players would
+/// lift a limited room along with the others, if only for a moment, so with a limit in force each room
+/// gets its own volume instead.
+pub fn set_group(host: str, members: Vec<bloodson.model.Member>, level: u64, caps: Vec<bloodson.limits.Cap>) -> Vec<bloodson.model.Member> needs { http.Client } fails { bloodson.player.Error } {
+    let limited = false
+    for m in members { if bloodson.limits.cap_of(caps, m.uuid).is_some() { limited = true } }
+    if !limited { bloodson.control.set_volume(host, level)?; return [] }
+    let top = std.num.min(level, 100)
+    let here: Vec<bloodson.model.Member> = []
+    let had: Vec<(str, u64)> = []
+    if members.len() == 1 {
+        here.push(members[0].clone())
+        had.push((members[0].uuid.clone(), 0))
+    } else {
+        for m in members {
+            // A room that does not answer keeps the volume it has.
+            let v = bloodson.player.room_volume(m.host) catch { _ => continue }
+            here.push(m.clone())
+            had.push((m.uuid.clone(), v))
+        }
+    }
+    if here.is_empty() { fail .Unreachable }
+    let sum: u64 = 0
+    for h in had { sum += h.1 }
+    let gets = bloodson.limits.shared(caps, had, top)
+    let held: Vec<bloodson.model.Member> = []
+    for i in 0..here.len() {
+        bloodson.control.set_room_volume(here[i].host, gets[i])?
+        if gets[i] < bloodson.limits.asked(had[i].1, sum, had.len(), top) { held.push(here[i].clone()) }
+    }
+    held
+}

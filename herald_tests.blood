@@ -26,3 +26,10 @@ test "a player is known by its serial number" {
     assert bloodson.trust.name_of("RINCON_00112233445501400") == .Some("sonos-001122334455.local")
     for u in ["", "RINCON_0011", "RINCON_0011223344/501400", "UUID_00112233445501400xx"] { assert bloodson.trust.name_of(u).is_none() }
 }
+
+test "an announcement is held at the limit of a room" {
+    let caps: Vec<bloodson.limits.Cap> = [bloodson.limits.Cap { room: "A", top: 15 }]
+    assert loud(caps, "A", 40) == (15, true) && loud(caps, "A", 10) == (10, false) && loud(caps, "B", 40) == (40, false)
+    let bed = bloodson.model.Member { uuid: "A", name: "Bedroom", host: "10.0.0.1" }
+    assert said([bed.clone()], []) == "Said in Bedroom" && said([bed.clone()], [bed.clone()]) == "Said in Bedroom, held at the limit in Bedroom"
+}

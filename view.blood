@@ -125,7 +125,7 @@ priv fn push(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, str
 
 /// A slider with a thumb. `step` is what an arrow key changes, as a part of the whole. With `seek` it
 /// only shows the new position while the thumb is held, and sends `change` once, on release.
-priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, ratio: f32, width: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg, seek: bool = false) {
+priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, ratio: f32, width: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg, seek: bool = false, top: Option<f32> = .None) {
     let r = std.num.clamp(ratio, 0.0, 1.0)
     let thumb: f32 = 14.0
     let run = width - thumb
@@ -144,6 +144,13 @@ priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, r
             v.decorative()
             v.rect("done", ui.Box { w: .Fixed { pt: run * r }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.lead) }) })
             v.rect("rest", ui.Box { w: .Fixed { pt: run * (1.0 - r) }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.rest) }) })
+        }
+        if top is .Some(t) {
+            // The highest volume of the room, as a mark on the track.
+            v.row("top", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: run * t + 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.decorative()
+                v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 16.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.warn) }) })
+            }
         }
         v.row("grip", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: run * r, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.decorative()
@@ -249,6 +256,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Command => command_panel(s, mut v, c)
             .Keep => sheet(mut v, c, "Keep “${short_title(s.keeping.title)}”", 400.0) { mut v => keep_panel(s, mut v, c) }
             .Rename => sheet(mut v, c, "Rename the playlist", 380.0) { mut v => rename_panel(s, mut v, c) }
+            .Limit => sheet(mut v, c, if s.limit_new { "Highest volume" } else { "Highest volume in ${short_title(room_name(s, s.limit.room))}" }, 400.0) { mut v => limit_panel(s, mut v, c) }
             .Announce => sheet(mut v, c, "Announce", 400.0) { mut v => announce_panel(s, mut v, c) }
             .DropList => sheet(mut v, c, "Delete this playlist?", 380.0) { mut v => drop_list_panel(s, mut v, c) }
             .Clear => sheet(mut v, c, "Clear the queue?", 380.0) { mut v => clear_panel(s, mut v, c) }
@@ -364,7 +372,7 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
         }
         v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0 }) { mut v =>
             icon(mut v, c, "mute", if s.now.muted { "Unmute $place" } else { "Mute $place" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 30.0, s.now.muted, .Mute)
-            slider(mut v, c, "slide", "Volume in $place", s.now.volume.to_f32() / 100.0, 118.0, 0.01, Units {}) { r => .Volume(r) }
+            slider(mut v, c, "slide", "Volume in $place${group_words(s)}", s.now.volume.to_f32() / 100.0, 118.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
             v.text_box("num", "${s.now.volume}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
         }
     }
@@ -477,7 +485,7 @@ pub fn mini(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                     icon(mut v, c, "next", "Next", "forward.fill", 32.0, false, .Next)
                     v.space()
                     icon(mut v, c, "mute", if s.now.muted { "Unmute" } else { "Mute" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 26.0, false, .Mute)
-                    slider(mut v, c, "slide", "Volume", s.now.volume.to_f32() / 100.0, words - 32.0 - 38.0 - 32.0 - 26.0 - 28.0, 0.01, Units {}) { r => .Volume(r) }
+                    slider(mut v, c, "slide", "Volume${group_words(s)}", s.now.volume.to_f32() / 100.0, words - 32.0 - 38.0 - 32.0 - 26.0 - 28.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
                 }
             }
         }
@@ -823,6 +831,7 @@ priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
                 for m in 0..s.groups[g].members.len() { room_row(s, mut v, c, g, m, w - 36.0) }
             }
         }
+        limits_card(s, mut v, c, w)
         v.text("note", "Grouped rooms play the same music. Volume changes take effect at once.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
     }
 }
@@ -838,12 +847,15 @@ priv fn room_row(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
         hairline(mut v, c, "rule")
         v.row("row", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 10.0 }) { mut v =>
             bloodson.symbols.draw(mut v, "sym", "hifispeaker", 20.0, 16.0, ui.FACE_MEDIUM, c.lead)
-            say(mut v, "name", r.name, 140.0, 13.0, ui.FACE_MEDIUM, c.text)
+            v.col("words", ui.Box { w: .Fixed { pt: 140.0 }, gap: 2.0 }) { mut v =>
+                say(mut v, "name", r.name, 140.0, 13.0, ui.FACE_MEDIUM, c.text)
+                if bloodson.limits.cap_of(s.caps, r.uuid) is .Some(top) { say(mut v, "top", "Up to ${top.words()}", 140.0, 12.0, ui.FACE_REGULAR, c.soft) }
+            }
             let slide = width - 140.0 - 20.0 - 36.0 - 34.0 - 50.0 - 42.0
             if s.level_of(r.uuid) is .Some(level) {
                 let off = s.quiet(r.uuid)
                 icon(mut v, c, "mute", if off { "Unmute ${r.name}" } else { "Mute ${r.name}" }, if off { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 32.0, false, .MuteRoom(m))
-                slider(mut v, c, "level", "Volume in ${r.name}", level.to_f32() / 100.0, slide, 0.01, Units {}) { x => .RoomVolume(m, x) }
+                slider(mut v, c, "level", "Volume in ${r.name}${notch_words(s, r.uuid)}", level.to_f32() / 100.0, slide, 0.01, Units {}, |x| .RoomVolume(m, x), false, notch(s, r.uuid))
                 v.text_box("num", "$level", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
             } else { v.text("wait", "Reading the volume…", v.style(face(12.0, ui.FACE_REGULAR, c.soft))); v.space() }
             icon(mut v, c, "sound", "Sound in ${r.name}", "slider.vertical.3", 32.0, false, .OpenSound(m))
@@ -1161,7 +1173,7 @@ priv fn sound_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
         let extras = [s.sound.night.is_some(), s.sound.speech.is_some(), s.sound.surround.is_some(), s.sound.sub.is_some(), s.sound.sub == .Some(true)]
         let tall: f32 = 38.0
         for e in extras { if e { tall += 38.0 } }
-        let room = v.vp().h - 370.0 - all.len().to_f32() * 34.0
+        let room = v.vp().h - 416.0 - all.len().to_f32() * 34.0
         v.scroll("more", ui.Box { h: .Fixed { pt: std.num.max(std.num.min(tall, room), 76.0) }, gap: 4.0 }) { mut v =>
         toggle(mut v, c, "loud", "Loudness: fuller sound at low volume", s.sound.loudness, .Loudness)
         if s.sound.night is .Some(on) { toggle(mut v, c, "night", "Night sound: quieter peaks", on, .Night) }
@@ -1180,6 +1192,7 @@ priv fn sound_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
         if s.members().len() > 1 { v.text("whole", "For the whole group: ${group_names(s)}", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
         toggle(mut v, c, "cross", "Crossfade between tracks", s.sound.crossfade, .Crossfade)
     }
+    limit_line(s, mut v, c)
     v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "done", "Done", true, .ClosePanel) }
 }
 
@@ -1454,8 +1467,11 @@ priv fn alarm_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
         slider(mut v, c, "slide", "Alarm volume", a.volume.to_f32() / 100.0, 280.0, 0.01, Units {}) { r => .AlarmVolume(r) }
         v.text_box("num", "${a.volume}", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
     }
+    let loud = s.too_loud(a)
+    if !loud.is_empty() { v.text("loud", loud, v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
     toggle(mut v, c, "linked", "Also wake rooms grouped with it", a.linked, .AlarmLinked)
-    v.text("sound", if a.program == bloodson.model.CHIME { "Plays the speaker's own chime." } else { "Plays the music chosen for this alarm." }, v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+    // The warning takes the place of this line, so that the panel still fits a small window.
+    if loud.is_empty() { v.text("sound", if a.program == bloodson.model.CHIME { "Plays the speaker's own chime." } else { "Plays the music chosen for this alarm." }, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
     if !s.trouble.is_empty() { v.text("trouble", s.trouble, v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
     v.row("end", ui.Box { gap: 8.0 }) { mut v =>
         if !a.id.is_empty() { push(mut v, c, "drop", "Delete alarm…", false, .Toggle(.DropAlarm)) }

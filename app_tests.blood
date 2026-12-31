@@ -669,3 +669,48 @@ test "a page never goes to a speaker as a list, and a search leaves it" {
     update(mut s, .Find("moon"))
     assert s.leaf().is_none() && s.section == .Search
 }
+
+test "a limit is kept, sent and taken away" {
+    let s = bloodson.demo.state("rooms")
+    update(mut s, .Limit(.New))
+    assert s.panel == .Limit && s.limit_new && s.limit.room == "DEMO_1"
+    update(mut s, .Limit(.Room { room: "DEMO_3" }))
+    update(mut s, .Limit(.Top { ratio: 0.15 }))
+    update(mut s, .Limit(.Save))
+    assert s.panel == .None && s.limits.len() == 1 && s.limits[0].room == "DEMO_3" && s.limits[0].top == 15
+    assert s.outbox[0] is .Limits { .. } && s.keeps[0] is .Limits { .. }
+    update(mut s, .Limit(.Open { room: "DEMO_3" }))
+    assert s.limit.top == 15 && !s.limit_new
+    update(mut s, .Limit(.Drop))
+    assert s.limits.is_empty() && s.outbox.len() == 2 && s.keeps.len() == 2
+}
+
+test "sliders stop at the limit in force" {
+    let s = home()
+    hear(mut s, .Levels { levels: [bloodson.worker.Level { uuid: "RINCON_1", volume: 40 }, bloodson.worker.Level { uuid: "RINCON_2", volume: 20 }] })
+    hear(mut s, .Caps { caps: [bloodson.limits.Cap { room: "RINCON_2", top: 15 }] })
+    update(mut s, .RoomVolume(1, 0.9))
+    assert s.level_of("RINCON_2") == .Some(15) && s.outbox[0] is .RoomVolume { level: 90, .. }
+    update(mut s, .Volume(0.55))
+    // 80 and 15 instead of 80 and 30.
+    assert s.now.volume == 48 && s.outbox[1] is .Volume { level: 55 }
+}
+
+test "an alarm over a limit is kept as it is, with a warning" {
+    let s = bloodson.demo.state("louder")
+    assert s.too_loud(s.draft).contains("Bedroom")
+    update(mut s, .SaveAlarm)
+    let .PutAlarm { alarm } = s.outbox[0] else { assert false; return }
+    assert alarm.volume == 18 && s.undo.text.contains("louder")
+    s.draft.start = "12:00:00"
+    assert s.too_loud(s.draft).is_empty()
+}
+
+test "a note about a limit does not take an undo away" {
+    let s = bloodson.demo.state("undo")
+    hear(mut s, .Held { text: "x" })
+    assert s.undo.can()
+    update(mut s, .UndoOff)
+    hear(mut s, .Held { text: "x" })
+    assert s.undo.text == "x"
+}

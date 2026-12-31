@@ -143,8 +143,10 @@ priv fn block(items: Vec<bloodson.model.Item>, none: str) -> str {
 }
 
 /// Carries out one request and says what happened.
-priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } fails { Error } {
+priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, std.sys.Clock } fails { Error } {
     let gs = homes(mut l)?
+    // Read each time: the window may have changed them.
+    let limits = bloodson.limits.load(bloodson.limits.beside(l.file))
     if r.verb == "rooms" {
         let out = ""
         for g in gs {
@@ -165,18 +167,24 @@ priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, s
             let at = place_in(names(gs), r.room)
             for m in g.members { if at.is_none() || names(gs)[at ?? 0] == m.name { rooms.push(m.clone()) } }
         }
-        bloodson.herald.say(r.what, rooms, r.level, l.cache) catch { bloodson.herald.Error.Why { text } => fail why(text) }
-        return "Said in ${bloodson.herald.names(rooms)}"
+        let held = bloodson.herald.say(r.what, rooms, r.level, limits, l.cache) catch { bloodson.herald.Error.Why { text } => fail why(text) }
+        return bloodson.herald.said(rooms, held)
     }
     let g = group_of(l, gs, r.room)?
-    act(l, g, r) catch {
+    act(l, g, r, bloodson.limits.in_force(limits, bloodson.limits.now())) catch {
         Error.Why { text } => fail why(text)
         bloodson.player.Error.Unreachable => fail why(bloodson.player.Error.Unreachable.text())
         bloodson.player.Error.Refused { code } => fail why(bloodson.player.Error.Refused { code }.text())
     }
 }
 
-priv fn act(l: Link, g: bloodson.model.Group, r: Request) -> str needs { http.Client } fails { Error, bloodson.player.Error } {
+/// Sets the volume of a group and says which rooms were held at their limit.
+pub fn loud(g: bloodson.model.Group, level: u64, caps: Vec<bloodson.limits.Cap>) -> str needs { http.Client } fails { bloodson.player.Error } {
+    let text = bloodson.limits.held(caps, bloodson.warden.set_group(g.host, g.members, level, caps)?)
+    if text.is_empty() { "" } else { ". $text" }
+}
+
+priv fn act(l: Link, g: bloodson.model.Group, r: Request, caps: Vec<bloodson.limits.Cap>) -> str needs { http.Client } fails { Error, bloodson.player.Error } {
     let h = g.host.clone()
     let place = g.label()
     match r.verb {
@@ -198,8 +206,8 @@ priv fn act(l: Link, g: bloodson.model.Group, r: Request) -> str needs { http.Cl
         "unmute" => { bloodson.control.set_mute(h, false)?; "$place is no longer muted" }
         "volume" => {
             let level = r.level ?? number(r.what, 100)?
-            bloodson.control.set_volume(h, level)?
-            "Volume $level in $place"
+            let held = loud(g, level, caps)?
+            if held.is_empty() { "Volume $level in $place" } else { "Asked for volume $level in $place$held" }
         }
         "sleep" => {
             let minutes = number(r.what, 720)?
@@ -213,15 +221,16 @@ priv fn act(l: Link, g: bloodson.model.Group, r: Request) -> str needs { http.Cl
             if out.is_empty() { "Nothing found for “${r.what}”." } else { out }
         }
         "play" | "add" => {
-            if r.level is .Some(level) { bloodson.control.set_volume(h, level)? }
+            let held = ""
+            if r.level is .Some(level) { held = loud(g, level, caps)? }
             if r.what.is_empty() {
                 if r.verb == "add" { fail why("Say what to add.") }
                 bloodson.control.play(h)?
-                return "Playing in $place"
+                return "Playing in $place$held"
             }
             for m in matches(l, h, r.what, 1)? {
                 let it = bloodson.catalog.whole(m.1)
-                if r.verb == "play" { bloodson.control.play_item(h, g.coordinator, it)?; return "Playing ${line(it)} (${m.0}) in $place" }
+                if r.verb == "play" { bloodson.control.play_item(h, g.coordinator, it)?; return "Playing ${line(it)} (${m.0}) in $place$held" }
                 if bloodson.control.is_stream(it.uri) { continue }
                 let _ = bloodson.control.enqueue(h, it, 0)?
                 return "Added ${line(it)} (${m.0}) to the queue in $place"
@@ -309,7 +318,7 @@ priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
     l
 }
 
-pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, bloodson.caster.SoundSys, bloodson.wake.WakeSys } {
+pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, bloodson.caster.SoundSys, bloodson.wake.WakeSys, std.sys.Clock } {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
     let l = link(file, cache, country)
     if args[0] == "mcp" { serve(mut l); return 0 }
@@ -373,7 +382,7 @@ priv fn failed(id: str, code: i64, text: str) -> str { "{\"jsonrpc\":\"2.0\",\"i
 priv fn said(text: str, bad: bool) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}" }
 
 /// The answer to one line. Nothing for a notification.
-priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
+priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, std.sys.Clock } {
     let v = std.json.decode_value_bytes(std.bytes.of_str(text), 32) catch { _ => return failed("null", -32700, "This is not JSON.") }
     let .Some(given) = v.get_view("id") else { return "" }
     let id = given.encode()
@@ -399,7 +408,7 @@ priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, 
 /// The longest line taken from an agent.
 priv const LINE_MAX: u64 = 1_048_576
 
-priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
+priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, std.sys.Clock } {
     let held: Vec<u8> = []
     loop {
         let more = std.bytes.Bytes.new()

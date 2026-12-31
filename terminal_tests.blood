@@ -47,3 +47,14 @@ test "a sentence keeps its words" {
     // Part of a room's name is not enough here.
     assert typed("say we leave in bed") == Request { verb: "say", what: "we leave in bed" }
 }
+
+test "the command line keeps to the limits and says so" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str("<r><CurrentVolume>10</CurrentVolume></r>") }))
+        let g = bloodson.model.Group { id: "1", coordinator: "A", host: "10.0.0.1", members: [bloodson.model.Member { uuid: "A", name: "Bedroom", host: "10.0.0.1" }] }
+        let caps: Vec<bloodson.limits.Cap> = [bloodson.limits.Cap { room: "A", top: 20, until: .Some(420) }]
+        let r = Request { verb: "volume", what: "60" }
+        assert act(Link {}, g, r, caps)? == "Asked for volume 60 in Bedroom. Bedroom: at most 20 until 07:00"
+        assert act(Link {}, g, r, [])? == "Volume 60 in Bedroom"
+    }
+}

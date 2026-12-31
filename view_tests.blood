@@ -38,7 +38,7 @@ test "the play button pauses a playing room" {
 
 test "every page and panel draws in both appearances" {
     for dark in [true, false] {
-        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics", "artist", "album"] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics", "artist", "album", "limits", "limit", "newlimit", "louder"] {
             let s = bloodson.demo.state(page)
             s.look.dark = dark
             let scene = frame(s, 860.0, 560.0)
@@ -185,4 +185,17 @@ test "typing in the search field leaves a page that was opened from the results"
     assert s.leaf().is_some()
     scene.input_with(mut s, .Key { key: .Space, mods: ui.Mods {} }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
     assert s.leaf().is_none() && s.path.is_empty() && s.section == .Search
+}
+
+test "the panel of a limit fits the smallest window, and a limit shows on the slider" {
+    let panel = ui.key("window").child("sheet").child("place").child("panel")
+    for page in ["limit", "sound", "newlimit", "louder"] {
+        let scene = frame(bloodson.demo.state(page), 860.0, 560.0)
+        let .Some(r) = scene.rect_of(panel) else { assert false; return }
+        assert r.y >= 0.0 && r.y + r.h <= 560.0
+    }
+    let rows = root().child("detail").child("body").index(5).child("rooms").index(0)
+    let scene = frame(bloodson.demo.state("limits"), 940.0, 640.0)
+    assert scene.rect_of(rows.index(1).child("row").child("level").child("top")).is_some()
+    assert scene.rect_of(rows.index(0).child("row").child("level").child("top")).is_none()
 }

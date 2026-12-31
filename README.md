@@ -110,6 +110,12 @@ Pick **This computer's sound** in the room menu at the bottom left, and every so
 
 macOS asks once for permission to record the sound. On Linux it needs `parec`, from the package `pulseaudio-utils`. Like announcements, it listens for the speaker only while it runs.
 
+### Keep the nights quiet
+
+Give a room a highest volume, always or in quiet hours on the days you choose, under **Quiet hours** on the Rooms page or in the sound settings of a room. The volume slider shows the limit. Everything Bloodson sends keeps to it: sliders, keys, scenes, announcements, the command line and agents. An alarm over the limit is saved as you set it, with a warning.
+
+This works while Bloodson runs. When somebody makes a room you control louder elsewhere, Bloodson turns it down slowly. Other rooms are checked once, when their quiet time starts. When it ends, the volume stays as it is. Limits stay on this computer.
+
 ### Set the whole evening with one click
 
 A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.
@@ -209,7 +215,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 
 ## Good to know
 
-- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, and other models.
+- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: quiet hours, grouping several rooms, home cinema sound, and other models.
 - Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
 - Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.

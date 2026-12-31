@@ -2,7 +2,7 @@
 namespace bloodson.keeper
 
 /// `Follow` changes the channel for good and checks it at once.
-pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Scenes { all: Vec<bloodson.scenes.Scene> }, Menubar { on: bool }, Quit }
+pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Scenes { all: Vec<bloodson.scenes.Scene> }, Limits { all: Vec<bloodson.limits.Limit> }, Menubar { on: bool }, Quit }
 
 /// The remembered channel. Without one, a nightly build follows nightlies and a release does not.
 pub fn follows_nightly(file: str) -> bool needs { std.sys.Fs } {
@@ -18,6 +18,7 @@ pub fn step(mut nightly: bool, ask: Ask, out: std.sync.Channel<bloodson.worker.N
     match ask {
         .Quit => return false
         .Scenes { all } => bloodson.scenes.save(scenes, all)
+        .Limits { all } => bloodson.limits.save(bloodson.limits.beside(scenes), all)
         .Menubar { on } => bloodson.memory.keep(menubar, if on { "on" } else { "off" })
         .Install { version } => {
             let done = try bloodson.update.install(version)
@@ -44,7 +45,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
     loop {
         match asks.recv_timeout(wait * 1_000_000_000) {
             .Ok(ask) => {
-                let save_only = ask is .Scenes { .. } || ask is .Menubar { .. }
+                let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. }
                 if !step(mut nightly, ask, out, file, scenes, menubar) { return }
                 if save_only { continue }
             }

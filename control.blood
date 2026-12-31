@@ -219,6 +219,12 @@ pub fn mute_room(member_host: str, on: bool) needs { http.Client } fails { blood
 pub fn glide(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
     let v = std.num.min(level, 100)
     if bloodson.player.room_volume(member_host)? >= v { set_room_volume(member_host, v)?; return }
+    ramp(member_host, v)?
+}
+
+/// Moves a room to `level`, up or down, about one step a second.
+pub fn ramp(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.min(level, 100)
     run(member_host, .Rendering, "RampToVolume", [
         bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("RampType", "SLEEP_TIMER_RAMP_TYPE"), bloodson.soap.arg("DesiredVolume", "$v")
         bloodson.soap.arg("ResetVolumeAfter", "0"), bloodson.soap.arg("ProgramURI", ""),

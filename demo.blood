@@ -4,6 +4,8 @@ namespace bloodson.demo
 
 pub const COVERS: u64 = 10
 
+priv const EVENING: bloodson.limits.Moment = bloodson.limits.Moment { day: 3, minute: 1290 }
+
 priv const SOUND: bloodson.model.Sound = bloodson.model.Sound { bass: 3, treble: -1, loudness: true, night: .Some(false), speech: .Some(true), sub: .Some(true), sub_level: 4, surround: .Some(true) }
 
 priv fn track(n: u64, title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
@@ -121,6 +123,8 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             for a in s.alarms { if a.id != id { list.push(a.clone()) } }
             bloodson.app.hear(mut s, .Alarms { list })
         }
+        // It is always Wednesday evening here.
+        .Limits { all } => { let caps = bloodson.limits.in_force(all, EVENING); bloodson.app.hear(mut s, .Caps { caps }) }
         .Inspect { member_host, .. } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: SOUND })
         _ => {}
     }
@@ -290,6 +294,18 @@ pub fn state(page: str) -> bloodson.app.State {
         "scene" => { s.section = .Scenes; bloodson.app.update(mut s, .NewScene); s.name.set("Late evening"); s.scene_item = .Some(0) }
         "cast" => { s.casting = s.host.clone(); s.panel = .Output }
         "announce" => { s.section = .Rooms; bloodson.app.update(mut s, .Announce); s.name.set("Dinner is ready") }
+        "limits" | "limit" | "newlimit" | "louder" => {
+            s.section = .Rooms
+            s.limits = [
+                bloodson.limits.Limit { room: "DEMO_2", top: 30, from: 1260, until: 420 }
+                bloodson.limits.Limit { room: "DEMO_3", top: 15, from: 1170, until: 390, days: "ON_01234" }
+                bloodson.limits.Limit { room: "DEMO_4", top: 40, always: true }
+            ]
+            s.caps = bloodson.limits.in_force(s.limits, EVENING)
+            if page == "limit" { bloodson.app.update(mut s, .Limit(.Open { room: "DEMO_3" })) }
+            if page == "newlimit" { bloodson.app.update(mut s, .Limit(.New)) }
+            if page == "louder" { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.draft.start = "06:15:00"; s.panel = .Alarm }
+        }
         "command" => { bloodson.app.update(mut s, .Command); s.wish.set("harbor in the bedroom at 15") }
         "lyrics" => {
             s.words.open = true
