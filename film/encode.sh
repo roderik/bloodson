@@ -13,19 +13,19 @@ case "$2" in
     tiktok) render portrait 13 film/renders/tiktok.mp4 ;;
     master)
         render album 32 "$out/Bloodson.mp4"
-        bloodshot project still "$out/album-print.json" --at f235 --replace -o "$out/Bloodson-poster.png"
+        bloodshot project still "$out/album-print.json" --at f113 --replace -o "$out/Bloodson-poster.png"
         ;;
     hd)
-        ffmpeg -v error -y -i "$out/Bloodson.mp4" -codec:v libx264 -preset fast -crf 18 \
+        ffmpeg -v error -y -i "$out/Bloodson.mp4" -codec:v libx264 -threads 2 -preset fast -crf 18 \
             -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
             -codec:a copy -movflags +faststart -map_metadata -1 film/renders/bloodson.mp4
         ;;
     web)
         ffmpeg -v error -y -i "$out/Bloodson.mp4" -vf 'fps=30,scale=1280:720:flags=lanczos' \
-            -codec:v libx264 -preset fast -crf 21 -pix_fmt yuv420p -color_primaries bt709 \
+            -codec:v libx264 -threads 2 -preset fast -crf 21 -pix_fmt yuv420p -color_primaries bt709 \
             -color_trc bt709 -colorspace bt709 -codec:a copy -movflags +faststart \
             -map_metadata -1 docs/bloodson.mp4
-        ffmpeg -v error -y -ss 9.25 -i "$out/Bloodson.mp4" -frames:v 1 -q:v 2 \
+        ffmpeg -v error -y -ss 3.50 -i "$out/Bloodson.mp4" -frames:v 1 -q:v 2 \
             -vf 'scale=1440:810:flags=lanczos' docs/bloodson-film.jpg
         ffmpeg -v error -y -i "$out/Bloodson-poster.png" -frames:v 1 -q:v 2 film/renders/poster.jpg
         ;;

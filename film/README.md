@@ -1,8 +1,10 @@
-# Bloodson • One song, two rooms
+# Bloodson on your desktop
 
-The Bloodson mark becomes a set of raised keys on a vinyl record. They hit
-in sequence. A sleeve assembles inside Now Playing, then the rings of the
-Harbor Jazz cover split into two synchronized records with independent volume.
+The Bloodson mark is a set of raised keys on a spinning record. Cut to Now
+Playing, pick a track, organize the queue and put it on in two rooms.
+A dinner scene leads to the announcement panel. The last two actions
+send computer audio to the speakers from the CLI and set a sleep timer via
+an MCP tool. The spectrum is drawn from the score in 24 frequency bands.
 
 | Edition | Run time | Frame | Project |
 | --- | --- | --- | --- |
@@ -12,19 +14,19 @@ Harbor Jazz cover split into two synchronized records with independent volume.
 | [LinkedIn](renders/linkedin.mp4) | 20s | 1080 × 1080, 60 fps | single |
 | [TikTok](renders/tiktok.mp4) | 20s | 1080 × 1920, 60 fps | portrait |
 
-[Poster](renders/poster.jpg) · [English sound captions](../docs/bloodson.vtt)
+[Poster](renders/poster.jpg) · [English sound captions](../docs/bloodson.vtt) · [Chapters](../docs/bloodson-chapters.vtt)
 
 X cuts from the close-up to the app at two seconds. The square and portrait
-edits go straight into the command palette. The portrait layout keeps the UI
+edits start with a close-up of the player. The portrait layout keeps the UI
 away from the share controls and captions. All four editions carry the story
 through pictures and type, with no narration.
 
 ## Measurements on screen
 
-At 0:40 the full film compares CPU time, memory and size on disk. The short
-cuts show CPU and memory at 0:11. The measurements come from the
+At 0:44 the full film compares CPU time, memory and size on disk. The short
+cuts show CPU and memory at 0:12. The measurements come from the
 [README benchmark](../README.md#compared-with-the-official-app) on 31 December
-2026. Processor time is for 30 seconds of playback with the clock active,
+2026. Processor time is for 30 seconds of playback with the screen locked and the firewall on,
 converted to milliseconds. Memory shows physical footprint in this run.
 The apps had different uptimes, shown beside the figures. The official app
 was already open for 14 days and 20 hours, so these values cannot establish
@@ -43,7 +45,7 @@ export PATH="$HOME/.local/bin:$PATH"
 out="$(mktemp -d "$HOME/Movies/Bloodson.XXXXXX")"
 python3 -m venv "$out/venv"
 "$out/venv/bin/pip" install -r film/requirements.txt
-"$out/venv/bin/python" film/studio.py "$out" needle bridge single3d finale macro up upmacro upend quick --taps 4
+"$out/venv/bin/python" film/studio.py "$out" bridge single3d finale up upend quick --taps 4
 "$out/venv/bin/python" film/cut.py "$out"
 film/master.sh "$out"
 film/encode.sh "$out" master
@@ -52,6 +54,7 @@ film/encode.sh "$out" web
 film/encode.sh "$out" x
 film/encode.sh "$out" linkedin
 film/encode.sh "$out" tiktok
+"$out/venv/bin/python" film/check.py "$out"
 for video in "$out/Bloodson.mp4" docs/bloodson.mp4 film/renders/*.mp4; do
     bloodshot qa --video "$video" --check-audio
 done
@@ -66,7 +69,7 @@ whole `docs` directory into the site at deploy time.
 
 - [studio.metal](studio.metal) defines the geometry, lights and camera.
   [studio.py](studio.py) writes silent ProRes clips. For a lighting test, use
-  `film/studio.py "$out" needle --frames 0 60 180` with the same Python.
+  `film/studio.py "$out" bridge --frames 0 60 160` with the same Python.
 - [art.py](art.py) prepares the demo artwork. [cut.py](cut.py) builds four
   editable Bloodshot projects with frame numbers, markers, movement and
   compositing. Pass `--reuse` to keep existing artwork and stems.
@@ -86,6 +89,11 @@ recordings, third-party covers or font files are bundled. The mark follows
 [the icon](../assets/icon/), the wordmark comes from [the site](../site/wordmark.svg),
 and the covers and invented names come from [demo mode](../demo.blood).
 [Demo screenshots](../docs/) supply Now Playing, the command panel, mini
-player and scenes. Queue and room controls are enlarged animations of
+player, search, grouping, sound, alarms and scenes. The additional
+[demo captures](demo/) are from Bloodson on Linux. The film crops the
+announcement panel to the controls and omits its former help text.
+The CLI and MCP shots illustrate the [actual interface](../terminal.blood)
+using computer audio and a 30-minute sleep timer. The commands are typeset,
+never executed. Queue and room controls are enlarged animations of
 [the UI](../view.blood), with secondary controls omitted for readability.
 Bloodson is independent of Sonos, Inc.

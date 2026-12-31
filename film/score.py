@@ -198,37 +198,57 @@ def compose(folder, short):
             for j in range(3):
                 switch(start + 98 + j * 7.5, 540 + j * 82, j * 0.31 - 0.31)
 
-    # Needle, sleeve, key travel, and independent room detents.
-    for frame in (
-        [60, 240, 480, 660, 810, 960, 1050]
+    # Pans follow the app controls. Screens, percussion and the five moving
+    # parts of the emblem share a 30-frame beat.
+    cuts = (
+        [60, 240, 480, 600, 720, 870, 1020]
         if short
-        else [120, 330, 480, 600, 960, 1200, 1560, 1680, 1920, 2160, 2400, 2640, 2880, 3120, 3360]
-    ):
-        swell(frame, 28 if frame % 120 else 43)
+        else [
+            60,
+            240,
+            390,
+            660,
+            900,
+            1050,
+            1200,
+            1380,
+            1620,
+            1800,
+            1950,
+            2100,
+            2340,
+            2490,
+            2640,
+            2820,
+            3000,
+            3180,
+            3360,
+        ]
+    )
+    for frame in cuts:
+        swell(frame, 25 if frame % 120 else 36)
     switch(2, 441, -0.22, 0.155)
     if not short:
-        for j in range(16):
-            switch(330 + j * 4, 510 + j * 49, (j % 4 - 1.5) * 0.29, 0.064)
-        for f in (645, 690, 765, 855, 862, 960, 1230, 1237, 2220):
+        for f in (270, 300, 330, 444, 591, 705, 750, 795, 853, 860, 964, 1117, 1428, 1553, 1680, 1884):
             switch(f, 770, gain=0.23)
+        for j, offset in enumerate(TAPS):
+            switch(2100 + offset, rng.uniform(560, 1020), -0.35 + j * 0.026, 0.126)
+        switch(2265, 540, 0.3, 0.24)
+        for k in range(2):
+            for j in range(8):
+                switch(
+                    1230 + k * 60 + round(31 * (1 - (1 - j / 8) ** 0.6)),
+                    640 + (-1) ** k * j * 62,
+                    -0.52 if not k else 0.52,
+                    0.08,
+                )
         for j, note in enumerate([62, 69, 72, 76, 81]):
-            key(3120 + j * 15, note, 0.136, -0.5 + j * 0.25, 1.2)
-    for start in [660, 810] if short else [2400, 2640, 2880]:
+            key(3180 + j * 15, note, 0.136, -0.5 + j * 0.25, 1.2)
+    for start in [720, 870] if short else [2640, 2820, 3000]:
         switch(start + 8, 1230, -0.36)
         switch(start + 16, 640, 0.36)
-    for j, offset in enumerate(TAPS):
-        switch((240 if short else 1320) + offset, rng.uniform(560, 1020), -0.35 + j * 0.026, 0.126)
-    switch(405 if short else 1485, 540, 0.3, 0.24)
-    for k in range(2):
-        for j in range(8):
-            switch(
-                (510 if short else 1950) + k * 60 + round(31 * (1 - (1 - j / 8) ** 0.6)),
-                640 + (-1) ** k * j * 62,
-                -0.52 if not k else 0.52,
-                0.08,
-            )
     for j, note in enumerate([74, 81, 88]):
-        key(n // STEP - (150 if short else 240) + 15 * j, note, 0.105, -0.3 + j * 0.3, 2.75)
+        key(n // STEP - (180 if short else 240) + 15 * j, note, 0.105, -0.3 + j * 0.3, 2.75)
 
     # Preserve the balance between the three editable, sample-aligned stems.
     music *= pump[:, None]

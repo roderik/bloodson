@@ -121,6 +121,7 @@ def keycap(text):
 
 
 def make(folder):
+    prepare_tour(folder)
     record(folder)
     backdrop(
         folder,
@@ -184,13 +185,10 @@ def make(folder):
             ImageDraw.Draw(tile).pieslice((-285, -285, 285, 285), 0, 90, colors[j % 3])
             for k in range(4):
                 a.paste(tile, (j * 300, k * 300))
-            if i == 0:
-                save(f"tile{j}", tile)
         save(f"cover{i}", rounded(a, 36))
     y, x = np.mgrid[0:1000, 0:1000] / 1000
     r = np.hypot(x - 0.60, y - 0.36)
     col = np.array([(247, 198, 133), (242, 84, 45), (18, 52, 59), (255, 241, 207)], "uint8")
-    save("jazz", rounded(Image.fromarray(col[(r * 14).astype(int) % 4]), 70))
     save("pressing", rounded(Image.fromarray(col[(np.hypot(x - 0.5, y - 0.5) * 14).astype(int) % 4]), 500))
     col = np.array([(61, 64, 91), (242, 204, 143), (224, 122, 95), (129, 178, 154)], "uint8")
     save(
@@ -204,3 +202,38 @@ def make(folder):
         7,
     )
     save("arrow", shadow(cursor, 36, 7, 8, 0.55))
+
+
+def prepare_tour(folder):
+    """Crop app controls without any of the computer's desktop or window chrome."""
+
+    def panel(name, src, box, radius=18):
+        source = ROOT / ("docs" if src.startswith("docs/") else "film/demo") / (src.split("/")[-1] + ".png")
+        im = Image.open(source).convert("RGBA").crop(box)
+        shadow(rounded(im, radius), 44, 10, 14).save(folder / f"{name}.png")
+
+    panel("transport", "now-dark", (226, 475, 682, 708))
+    panel("portraitPlayer", "now-dark", (233, 50, 681, 701))
+    panel("find", "docs/search-dark", (351, 136, 1482, 530), 27)
+    panel("radio", "docs/search-dark", (991, 133, 1472, 481))
+    panel("service", "services-dark", (215, 405, 1072, 638))
+    panel("keep", "keep-light", (340, 175, 740, 545))
+    panel("list", "playlist-dark", (216, 3, 1076, 382))
+    panel("pair", "docs/group-dark", (508, 312, 1092, 788), 23)
+    panel("eq", "docs/sound-light", (536, 136, 1064, 966), 22)
+    panel("alarm", "docs/alarm-dark", (495, 186, 1105, 912), 23)
+    panel("rooms", "rooms-light", (215, 59, 1074, 258))
+    # The recorded demo used an earlier description. Use only the controls
+    # below it, and title this shot with the current action.
+    panel("announce", "announce-dark", (341, 289, 739, 524))
+
+    font = ImageFont.truetype("/System/Library/Fonts/Menlo.ttc", 63)
+    for name, code in {
+        "cli": "$ bloodson sleep 30",
+        "cast": "$ bloodson cast",
+        "server": "$ bloodson mcp",
+        "call": 'sleep  {"minutes": 30}',
+    }.items():
+        im = Image.new("RGBA", (int(font.getlength(code)) + 12, 100))
+        ImageDraw.Draw(im).text((4, 50), code, anchor="lm", fill=CREAM, font=font)
+        im.save(folder / (name + ".png"))
