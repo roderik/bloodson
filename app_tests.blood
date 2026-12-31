@@ -547,3 +547,51 @@ test "the sound of this computer starts and stops with the same button" {
     hear(mut s, .Casting { host: "" })
     assert s.casting.is_empty()
 }
+
+priv fn songs_asked(s: State) -> u64 {
+    let n: u64 = 0
+    for a in s.asks { if a is .Words { .. } { n += 1 } }
+    n
+}
+
+test "lyrics are asked for once per track, and only while they are open" {
+    let s = bloodson.demo.state("")
+    want_words(mut s)
+    assert songs_asked(s) == 0
+    update(mut s, .Lyrics)
+    want_words(mut s)
+    want_words(mut s)
+    assert songs_asked(s) == 1 && s.words.found == .Waiting
+    let host = s.host.clone()
+    let now = s.now.clone()
+    now.track = s.items[4].clone()
+    hear(mut s, .Now { host, now })
+    want_words(mut s)
+    assert songs_asked(s) == 2
+    // The answer for the track before it comes too late.
+    let late = bloodson.lyrics.Song { title: "Low Tide Radio" }
+    assert !hear_changed(mut s, .Words { song: late, reply: .None }) && s.words.found == .Waiting
+    let song = s.words.song.clone()
+    assert hear_changed(mut s, .Words { song, reply: .None }) && s.words.found == .Failed
+    update(mut s, .LyricsAgain)
+    want_words(mut s)
+    assert songs_asked(s) == 3
+    s.asks.clear()
+    s.now.track = s.items[5].clone()
+    update(mut s, .Show(.Rooms))
+    want_words(mut s)
+    assert songs_asked(s) == 0
+}
+
+test "a click on a line plays from there" {
+    let s = bloodson.demo.state("lyrics")
+    s.outbox.clear()
+    let to = s.words.lines[3].at / 1000
+    update(mut s, .SingFrom(3))
+    assert s.elapsed_ms == to * 1000 && s.words.line == 4
+    assert s.outbox.len() == 1
+    let .Seek { seconds } = s.outbox[0] else { assert false; return }
+    assert seconds == to
+    update(mut s, .SingFrom(999))
+    assert s.outbox.len() == 1
+}

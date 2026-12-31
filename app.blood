@@ -172,6 +172,11 @@ pub enum Msg {
     AskRename
     RenameList
     DropList
+    /// Shows the lyrics beside the player, or what comes next. `LyricsAgain` repeats a failed lookup.
+    Lyrics
+    LyricsAgain
+    /// Plays from line `i` of the lyrics.
+    SingFrom(u64)
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
@@ -331,6 +336,7 @@ pub struct State {
     pub pixels_side: u64 = 0
     /// Whether the native 1 Hz clock/seek overlay is active so Runner needs no 1 Hz timer.
     pub clock_offloaded: bool = false
+    pub words: bloodson.lyrics.Board = bloodson.lyrics.Board {}
 }
 
 /// The list now on screen.
@@ -436,6 +442,23 @@ pub fn turn_cover(mut s: State) {
     s.under = s.top
     s.top = best
     s.turn += 1
+}
+
+/// The song whose lyrics are on screen now, when they are.
+pub fn State.singing(s: State) -> Option<bloodson.lyrics.Song> {
+    if !s.words.open || s.section != .Now || s.mini || !s.ready() { return .None }
+    bloodson.lyrics.song_of(s.now.track)
+}
+
+/// Asks for the lyrics on screen, once per song.
+pub fn want_words(mut s: State) {
+    let .Some(song) = s.singing() else { return }
+    if s.words.song == song { return }
+    s.words.song = song.clone()
+    s.words.found = .Waiting
+    s.words.lines = []
+    s.words.line = 0
+    s.asks.push(.Words { song })
 }
 
 /// Asks for the covers of `items`, starting at the playing track.
@@ -692,6 +715,17 @@ pub fn update(mut s: State, move msg: Msg) {
         .Menubar(on) => { s.menubar = on; s.keeps.push(.Menubar { on }) }
         .Quit => s.quit = true
         .UndoOff => s.undo = Undo {}
+        .Lyrics => s.words.open = !s.words.open
+        .LyricsAgain => s.words.song = bloodson.lyrics.Song {}
+        .SingFrom(i) => {
+            if !s.ready() || s.words.found != .Timed || i >= s.words.lines.len() || s.now.track.seconds == 0 { return }
+            let to = std.num.min(s.words.lines[i].at / 1000, s.now.track.seconds)
+            s.scrub = .None
+            s.words.line = i + 1
+            s.elapsed_ms = to * 1000
+            s.hold.seek = HOLD
+            send(mut s, .Seek { seconds: to })
+        }
         .Undo => {
             let orders = s.undo.orders.clone()
             let scene = s.undo.scene.clone()
@@ -1433,6 +1467,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         } else { false }
         .UpdateNote { text } => { let visible = s.update_note != text; s.update_note = text.clone(); visible }
         .Replaced => { s.quit = true; true }
+        .Words { song, reply } => if song == s.words.song { let clock = s.now.track.seconds > 0; s.words.take(reply, clock); s.singing().is_some() } else { false }
         .Art { .. } | .Stand { .. } | .Cover { .. } => false
     }
 }

@@ -27,6 +27,10 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
   <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
 </picture>
 
+### Sing along
+
+The speech bubble on Now Playing swaps what comes next for the lyrics. The line that is sung lights up and stays in view; click a line to play from there. Lyrics without times just scroll. They come from [LRCLIB](https://lrclib.net), a free collection that anyone can add to, and are asked for only while you have them open.
+
 ### Edit playlists and favorites
 
 Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
@@ -193,6 +197,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
 | TuneIn | Search words | You search |
 | A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
+| LRCLIB | Title, artist, album and length of the playing track | The lyrics are open, once per track. Replies stay on your computer |
 | GitHub | A request for the latest version | Every hour |
 
 ## Good to know

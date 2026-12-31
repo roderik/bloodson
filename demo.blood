@@ -126,6 +126,20 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
     }
 }
 
+/// Plays the part of the lyrics service, with words made up here. One track has none, and one no times.
+pub fn sing(mut s: bloodson.app.State, song: bloodson.lyrics.Song) {
+    let words = ["The harbor hums a quarter tone", "Below the kettle and the rain", "", "I tuned the dial to anywhere", "And heard you call the tide by name", "Low, low, the lamps are swimming home", "Turn the volume down to blue", "A sleepy gull reads out the news to no one in particular but you", "", "Seven boats and none of them in tune", "Seven bells that nearly said hello", "Leave the window open for the moon", "She only knows the songs we do not know", "Low, low, the lamps are swimming home", "Turn the volume down to blue", "", "And when the static learns to swim", "I will be humming next to you"]
+    let reply = bloodson.lyrics.Reply {}
+    let step = std.num.max(song.seconds, 60) * 1000 / (words.len() + 2)
+    for i in 0..words.len() {
+        if song.title == "Copper Wire" { break }
+        reply.plain.push("${words[i]}\n")
+        let ms = step * (i + 1)
+        if song.title != "Kettle Song" { reply.timed.push("[${bloodson.model.clock(ms / 1000)}.${ms % 1000 / 100}] ${words[i]}\n") }
+    }
+    bloodson.app.hear(mut s, .Words { song: song.clone(), reply: .Some(reply) })
+}
+
 /// Plays the part of the music services.
 pub fn serve(mut s: bloodson.app.State, a: bloodson.clerk.Ask) {
     match a {
@@ -246,6 +260,14 @@ pub fn state(page: str) -> bloodson.app.State {
         "cast" => { s.casting = s.host.clone(); s.panel = .Output }
         "announce" => { s.section = .Rooms; bloodson.app.update(mut s, .Announce); s.name.set("Dinner is ready") }
         "command" => { bloodson.app.update(mut s, .Command); s.wish.set("harbor in the bedroom at 15") }
+        "lyrics" => {
+            s.words.open = true
+            bloodson.app.want_words(mut s)
+            s.asks.clear()
+            let song = s.words.song.clone()
+            sing(mut s, song)
+            let _ = s.words.follow(s.elapsed_ms)
+        }
         "mini" => { s.mini = true; s.menubar = true }
         "services" => s.section = .Services
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }

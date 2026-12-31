@@ -193,6 +193,8 @@ priv fn hairline(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str) {
 /// The search field, and the name field of the save panel.
 pub fn find_id() -> ui.Id { ui.key("window").child("root").child("detail").child("header").child("find") }
 pub fn wish_id() -> ui.Id { ui.key("window").child("command").child("place").child("panel").child("wish") }
+/// The scrolling lyrics; `turn` tells one song's from the next.
+pub fn words_id(turn: u64) -> ui.Id { ui.key("window").child("root").child("detail").child("body").index(0).child("now").child("next").index(turn).child("rows") }
 pub fn name_id() -> ui.Id { ui.key("window").child("sheet").child("place").child("panel").child("name") }
 
 pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
@@ -617,7 +619,7 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
                 icon(mut v, c, "repeat", word, if m.repeat == .One { "repeat.1" } else { "repeat" }, 34.0, m.repeat != .Off, .Repeat)
             }
         }
-        up_next(s, mut v, c, next_w)
+        if s.singing().is_some() { lyrics(s, mut v, c, next_w) } else { up_next(s, mut v, c, next_w) }
     }
 }
 
@@ -629,6 +631,7 @@ priv fn up_next(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink,
             v.space()
             let st = v.style(ui.Style { radius: 7.0, pad: ui.Insets.xy(8.0, 5.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.group), ..face(13.0, ui.FACE_MEDIUM, c.lead) })
             v.button_box("all", "Open queue", .Hug, .Hug, st, .Show(.Queue))
+            if bloodson.lyrics.song_of(s.now.track).is_some() { icon(mut v, c, "lyrics", "Show the lyrics", "quote.bubble", 34.0, false, .Lyrics) }
         }
         let from = s.now.index
         if s.now.index == 0 && !s.items.is_empty() {
@@ -655,6 +658,54 @@ priv fn up_next(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink,
                     v.space()
                     if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(12.0, c.soft))) }
                 }
+            }
+        }
+    }
+}
+
+/// The words of the playing track, in the place of what comes next.
+priv fn lyrics(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let b = s.words
+    v.col("next", ui.Box { w: .Fixed { pt: width }, h: .Fill, pad: ui.Insets { left: 0.0, top: 22.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+            v.text("t", "Lyrics", v.style(face(17.0, ui.FACE_SEMIBOLD, c.text)))
+            v.describe_heading()
+            v.space()
+            icon(mut v, c, "lyrics", "Show what comes next", "quote.bubble", 34.0, true, .Lyrics)
+        }
+        let note = match b.found {
+            .Waiting => "Looking for the lyrics…"
+            .Missing => "No lyrics found for this track."
+            .Failed => "The lyrics did not load."
+            .Instrumental => "This track has no words."
+            .Plain | .Timed => ""
+        }
+        if !note.is_empty() {
+            v.text("note", note, v.style(ui.Style { pad: ui.Insets.xy(0.0, 10.0), ..face(13.0, ui.FACE_REGULAR, c.soft) }))
+            v.describe_live_polite()
+            if b.found == .Failed { push(mut v, c, "again", "Try again", false, .LyricsAgain) }
+            return
+        }
+        let timed = b.found == .Timed
+        v.col_ix(b.turn, ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 26.0 } }) { mut v =>
+                for i in 0..b.lines.len() {
+                    let text = if timed && b.lines[i].text.is_empty() { "…" } else { b.lines[i].text }
+                    if !timed {
+                        v.text_box("p$i", if text.is_empty() { " " } else { text }, .Fixed { pt: width - 16.0 }, .Hug, v.style(ui.Style { pad: ui.Insets.xy(0.0, 3.0), ..face(15.0, ui.FACE_REGULAR, c.text) }))
+                        continue
+                    }
+                    // Only colours change with the current line, so that nothing below it moves.
+                    let on = b.line == i + 1
+                    let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(8.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.group) })
+                    v.row_ix(i, ui.Box { align: .Center, gap: 11.0, style: st }) { mut v =>
+                        v.on_click(.SingFrom(i))
+                        v.describe_click_label("${if on { "Now: " } else { "" }}$text. Play from ${bloodson.model.clock(b.lines[i].at / 1000)}")
+                        v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c.lead } else { ui.Color.clear() }) }) })
+                        v.text_box("text", text, .Fixed { pt: width - 46.0 }, .Hug, v.style(face(17.0, ui.FACE_SEMIBOLD, if on { c.text } else { c.soft })))
+                    }
+                }
+                v.text("from", "Lyrics from LRCLIB", v.style(ui.Style { pad: ui.Insets { left: if timed { 22.0 } else { 0.0 }, top: 14.0, right: 0.0, bottom: 0.0 }, ..face(12.0, ui.FACE_REGULAR, c.soft) }))
             }
         }
     }

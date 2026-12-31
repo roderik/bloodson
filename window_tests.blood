@@ -1,0 +1,43 @@
+namespace bloodson
+
+test "the lyrics start at the current line without waiting for a tick" {
+    provide { std.sys.Host, ui.WindowHost, bloodson.clock.ClockSys } {
+        let s = bloodson.demo.state("lyrics")
+        s.now.state = .Paused
+        s.look.calm = true
+        s.words.line = 12
+        s.elapsed_ms = s.words.lines[11].at
+        let r = ui.app.Runner.open_headless<Win, bloodson.app.Msg>()
+        defer { r.close() }
+        let turns: u64 = 0
+        while turns < 40 && s.words.fresh && r.next(
+            mut s,
+            |s, mut sh| {
+                sh.window(.Main, "Test", 900.0, 560.0)
+                if s.words.wake_ns > 0 { sh.at("line", s.words.wake_ns, .Wake) }
+                sh.every("end", std.time.millis(3000), .Wake)
+            },
+            |_id, s, mut v| bloodson.view.draw(s, mut v),
+            |mut s, move msg, mut _cmds| bloodson.app.update(mut s, move msg),
+        ) {
+            turns += 1
+            follow_words(mut r, mut s)
+        }
+        assert !s.words.fresh && s.words.shown == 12
+        // Then once more for a moment that lies ahead, and not before it.
+        let due = r.now_ns() + 150_000_000
+        s.queued = 0
+        let t0 = std.perf.now_ns()
+        while std.perf.now_ns() - t0 < 5_000_000_000 && s.queued == 0 && r.next(
+            mut s,
+            |s, mut sh| {
+                sh.window(.Main, "Test", 900.0, 560.0)
+                if s.queued == 0 { sh.at("line", due, .Lyrics) }
+                sh.every("end", std.time.millis(50), .Wake)
+            },
+            |_id, s, mut v| bloodson.view.draw(s, mut v),
+            |mut s, move msg, mut _cmds| if msg is .Lyrics { s.queued = (std.perf.now_ns() - t0) / 1_000_000 },
+        ) {}
+        assert s.queued >= 140
+    }
+}

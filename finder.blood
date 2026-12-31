@@ -14,6 +14,8 @@ pub enum Ask {
     Keep { last: bloodson.cache.Last }
     /// Update check, channel switch, install, or settings persistence (avoids a dedicated thread).
     Update { ask: bloodson.keeper.Ask }
+    /// Wants the words of the playing song.
+    Words { song: bloodson.lyrics.Song }
     Quit
 }
 
@@ -25,8 +27,9 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
+    let lyrics_quiet_ns: u64 = 0
     let quick: Vec<Job> = []
     // Left to the players, which serve one cover at a time.
     let slow: Vec<Job> = []
@@ -44,6 +47,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                         trimmed = true
                         bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
                         bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+                        bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
                     }
                     bloodson.keeper.check(nightly, out)
                     next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
@@ -56,6 +60,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 trimmed = true
                 bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
                 bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
+                bloodson.cache.trim(cache, "lyrics", bloodson.cache.LYRICS)
             }
             bloodson.keeper.check(nightly, out)
             next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000
@@ -90,6 +95,10 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 _ => {}
             }
         }
+        // After a quick run through the queue only the newest song matters.
+        let song: Option<bloodson.lyrics.Song> = .None
+        for a in batch { if a is .Words { song: one } { song = .Some(one.clone()) } }
+        if song is .Some(x) { let reply = bloodson.lyrics.find(x, cache, mut lyrics_quiet_ns); notify(out, .Words { song: x.clone(), reply }) }
         if !quick.is_empty() {
             let now: Vec<Job> = []
             while now.len() < TOGETHER && !quick.is_empty() { now.push(quick.remove(0) catch { _ => break }) }

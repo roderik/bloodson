@@ -1,0 +1,134 @@
+namespace bloodson.lyrics
+
+priv const WORDS: str = "[ar:Nobody]\n[00:12.50] First\n[00:20.00][00:40.00] Again\n[00:30.25]\n[01:05.123] Last\n[01:20.00] \n"
+
+priv fn page(status: u16, body: str) -> http.StubReply { .Ok { status, body: std.bytes.of_str(body) } }
+
+priv fn song() -> Song { Song { title: "Salt & Pine", artist: "Halden", album: "Workshop", seconds: 61 } }
+
+test "timed words are read in order" {
+    let l = parse(WORDS)
+    assert l.len() == 5
+    assert l[0] == Line { at: 12_500, text: "First" } && l[1].text == "Again" && l[1].at == 20_000
+    assert l[2].text.is_empty() && l[3] == Line { at: 40_000, text: "Again" } && l[4].at == 65_123
+    assert parse("no times\n[x:y] z\n[00:99.0] w").is_empty() && parse("").is_empty()
+}
+
+test "the line follows the music" {
+    let b = Board {}
+    b.take(.Some(Reply { timed: WORDS.clone() }), true)
+    assert b.found == .Timed && !b.follow(5_000) && b.line == 0
+    assert b.until_next(5_000) == .Some(7_000)
+    assert b.follow(12_100) && b.line == 1 && !b.follow(13_000)
+    assert b.follow(20_000) && b.line == 2
+    // A report a second behind does not turn it back; a seek does.
+    assert !b.follow(19_000) && b.line == 2
+    assert b.follow(13_000) && b.line == 1
+    assert b.follow(300_000) && b.line == 5 && b.until_next(300_000).is_none()
+}
+
+test "a reply says what there is to show" {
+    let b = Board {}
+    b.take(.None, true)
+    assert b.found == .Failed
+    b.take(.Some(Reply {}), true)
+    assert b.found == .Missing
+    b.take(.Some(Reply { instrumental: true }), true)
+    assert b.found == .Instrumental
+    b.take(.Some(Reply { plain: "One\n\nTwo\n" }), true)
+    assert b.found == .Plain && b.lines.len() == 3 && !b.follow(10_000)
+    // Radio has no position to follow.
+    b.take(.Some(Reply { timed: WORDS.clone() }), false)
+    assert b.found == .Plain && b.lines.len() == 5 && b.turn == 5
+}
+
+test "radio is asked for only while it names a song" {
+    let t = bloodson.model.Item { title: "Harbor FM", artist: "Radio", uri: "x-sonosapi-stream:s1?sid=254" }
+    assert song_of(t).is_none()
+    t.stream = "TYPE=SNG|TITLE Salt|ARTIST Halden|ALBUM "
+    assert song_of(t).is_some() == !bloodson.model.stream_words(t.stream).0.is_empty()
+    assert song_of(bloodson.model.Item { title: "Salt" }).is_none()
+    assert song_of(bloodson.model.Item { title: "Salt", artist: "Halden", uri: "x-file-cifs://nas/a.flac" }).is_some()
+}
+
+test "only the track is sent" {
+    assert get_url(song()) == "https://lrclib.net/api/get?track_name=Salt+%26+Pine&artist_name=Halden&album_name=Workshop&duration=61"
+    assert get_url(Song { title: "a", artist: "b" }) == "https://lrclib.net/api/get?track_name=a&artist_name=b"
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(page(200, "{\"id\":1,\"plainLyrics\":\"One\",\"syncedLyrics\":null,\"instrumental\":false}")))
+        let .Known(r) = look_up(song()) else { assert false; return }
+        assert r == Reply { plain: "One" }
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "of several records the one of the same length with times wins" {
+    let doc = "[{\"id\":1,\"duration\":200.0,\"syncedLyrics\":\"[00:01.00] No\"},{\"id\":2,\"duration\":60,\"plainLyrics\":\"Plain\"},{\"id\":3,\"duration\":62.5,\"syncedLyrics\":\"[00:01.00] Yes\"}]"
+    assert parse_list(doc, 61) == .Some(Reply { timed: "[00:01.00] Yes" })
+    assert parse_list(doc, 100) == .Some(Reply {}) && parse_list("<html>", 61).is_none()
+}
+
+test "replies are kept, also that there is none, and failures are not" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        let dir = "${std.sys.temp_dir()}/bloodson-lyrics-${std.sys.Process.pid()}"
+        let _ = try std.sys.Fs.remove_tree(dir)
+        let quiet: u64 = 0
+        http.ClientStubCtrl.set_default_reply(.Some(page(500, "")))
+        assert find(song(), dir, mut quiet).is_none() && quiet == 0
+        assert http.ClientStubCtrl.requests().len() == 1
+        http.ClientStubCtrl.set_default_reply(.Some(page(404, "{}")))
+        assert find(song(), dir, mut quiet) == .Some(Reply {})
+        // The exact track and then the search.
+        assert http.ClientStubCtrl.requests().len() == 3
+        assert find(song(), dir, mut quiet) == .Some(Reply {})
+        assert http.ClientStubCtrl.requests().len() == 3
+        // Too busy: nothing more is sent for a while, and what is on disk still shows.
+        http.ClientStubCtrl.set_default_reply(.Some(page(429, "")))
+        let other = Song { title: "Other", artist: "Halden" }
+        assert find(other, dir, mut quiet).is_none() && quiet > 0
+        assert find(other, dir, mut quiet).is_none() && http.ClientStubCtrl.requests().len() == 4
+        assert find(song(), dir, mut quiet).is_some()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+priv fn drawn(s: bloodson.app.State) -> ui.Scene<bloodson.app.Msg> {
+    let scene = ui.Scene.open<bloodson.app.Msg>(4096, 1080.0, 560.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, bloodson.view.draw)
+    scene
+}
+
+test "the current line stays in view, unless someone reads elsewhere" {
+    let s = bloodson.demo.state("lyrics")
+    let long = ""
+    for i in 10..70u64 { long.push("[01:$i.00] Line $i\n") }
+    s.words.take(.Some(Reply { timed: long.replace("[01:6", "[02:0") }), true)
+    let rows = bloodson.view.words_id(s.words.turn)
+    let scene = drawn(s)
+    let .Some(view) = scene.rect_of(rows) else { assert false; return }
+    s.words.line = 40
+    assert reveal(mut scene, rows, mut s.words) && !s.words.fresh && s.words.shown == 40
+    let at = scene.scroll_of(rows)
+    let .Some(r) = scene.rect_of(rows.index(39)) else { assert false; return }
+    assert at > 0.0 && r.y - at >= view.y && r.y + r.h - at <= view.y + view.h
+    s.words.line = 41
+    assert reveal(mut scene, rows, mut s.words)
+    assert scene.scroll_of(rows) > at
+    // Scrolled back to the top to read: the next line does not pull the column away.
+    let _ = scene.eph.scroll_by(rows, -5000.0, 5000.0, 0)
+    s.words.line = 42
+    assert reveal(mut scene, rows, mut s.words) && scene.scroll_of(rows) == 0.0
+    // A jump in the music does.
+    s.words.line = 50
+    assert reveal(mut scene, rows, mut s.words) && scene.scroll_of(rows) > 0.0
+}
+
+test "a column that is not drawn yet is waited for" {
+    let s = bloodson.demo.state("")
+    let scene = drawn(s)
+    let b = Board {}
+    b.take(.Some(Reply { timed: WORDS.clone() }), true)
+    let _ = b.follow(20_000)
+    assert !reveal(mut scene, bloodson.view.words_id(b.turn), mut b) && b.fresh
+}

@@ -232,6 +232,30 @@ priv fn sync_clock_overlay(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: b
     s.clock_offloaded = armed != 0u32
 }
 
+/// Keeps the lyrics on the line that is sung. Costs nothing while they are closed. While the native
+/// clock runs there is no tick, so the window asks to be woken once, for the next line.
+priv fn follow_words(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { bloodson.clock.ClockSys } {
+    s.words.wake_ns = 0
+    if s.singing().is_none() { s.words.fresh = true; s.words.tries = 0; return }
+    let soon: Option<u64> = if s.asks.is_empty() { .None } else { .Some(0) }
+    let at = if s.clock_offloaded { bloodson.clock.ClockSys.elapsed_ms() } else { s.elapsed_ms }
+    if s.words.follow(at) { r.invalidate(.Main) }
+    if s.words.found == .Timed && (s.words.fresh || s.words.line != s.words.shown) {
+        let done = false
+        if r.find_slot(.Main) is .Some(ix) {
+            let leased = r.take_slot(ix)
+            if move leased is .Some(lw) {
+                done = bloodson.lyrics.reveal(mut lw.session.scene, bloodson.view.words_id(s.words.turn), mut s.words)
+                r.restore_slot(ix, move lw)
+            }
+        }
+        // The column is laid out with the next frame; a window that draws none is not waited for.
+        if done { s.words.tries = 0; r.invalidate(.Main) } else if s.words.tries < 20 { s.words.tries += 1; soon = .Some(20) }
+    }
+    if soon.is_none() && s.clock_offloaded && bloodson.clock.ClockSys.occluded() == 0u32 { soon = s.words.until_next(at) }
+    if soon is .Some(ms) { s.words.wake_ns = r.now_ns() + (ms + 5) * 1_000_000 }
+}
+
 /// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
 priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys } {
     let s = move start
@@ -268,6 +292,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                 sh.on_close(.Mini(false))
             }
             if wake_fd >= 0i32 { sh.fd(wake_fd, .Wake) }
+            if s.words.wake_ns > 0 { sh.at("line", s.words.wake_ns, .Wake) }
             if !s.calm() {
                 sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick)
             } else if s.needs_second_tick() && !s.clock_offloaded {
@@ -290,7 +315,8 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     ) {
         if r.has_open_error(.Main) { return 2 }
         if wake_fd >= 0i32 { bloodson.wake.WakeSys.drain() }
-        if s.clock_offloaded {
+        // After a seek the position is the new one, not the one the clock still shows.
+        if s.clock_offloaded && s.hold.seek == 0 {
             let cur = bloodson.clock.ClockSys.elapsed_ms()
             if cur > 0 { s.elapsed_ms = cur }
         }
@@ -314,6 +340,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             if what == 0 { break }
             if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate_all() }
         }
+        bloodson.app.want_words(mut s)
         if lines is .Some(l) {
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
@@ -327,6 +354,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for k in s.clerks.clone() { bloodson.demo.serve(mut s, k); r.invalidate_all() }
             for k in s.says.clone() { if k is .Say { rooms, .. } { let _ = bloodson.app.hear(mut s, .Note { text: "Said in ${bloodson.herald.names(rooms)}" }); r.invalidate_all() } }
             for k in s.casts.clone() { bloodson.app.hear(mut s, .Casting { host: if k is .Start { host, .. } { host.clone() } else { "" } }); r.invalidate_all() }
+            for a in s.asks.clone() { if a is .Words { song } { bloodson.demo.sing(mut s, song); r.invalidate_all() } }
             bloodson.app.turn_cover(mut s)
             if s.art_url != s.now.track.art {
                 let url = s.now.track.art.clone()
@@ -341,7 +369,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         s.clerks.clear()
         s.says.clear()
         s.casts.clear()
-        let .Some(l) = lines else { continue }
+        let .Some(l) = lines else { follow_words(mut r, mut s); continue }
         let heard = false
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()
         let was_ready = s.ready()
@@ -373,6 +401,8 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         announce(s, mut shown, mut at)
         let layout_pending = (!s.update.is_empty() || !s.trouble.is_empty()) != had_banner || s.ready() != was_ready
         sync_clock_overlay(mut r, mut s, !layout_pending)
+        bloodson.app.want_words(mut s)
+        follow_words(mut r, mut s)
     }
     0
 }

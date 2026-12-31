@@ -1,0 +1,282 @@
+/// The words of the playing track, from LRCLIB (https://lrclib.net/docs). Asked for only while the
+/// lyrics are on screen; replies stay on disk, also the one that there are none.
+namespace bloodson.lyrics
+
+/// What identifies a track to LRCLIB, and all that is sent there.
+@derive(Eq, Show)
+pub struct Song { pub title: str = "", pub artist: str = "", pub album: str = "", pub seconds: u64 = 0 }
+
+/// What LRCLIB knows about a song. Everything empty means that it has no words for it.
+@derive(Eq, Show, std.Json)
+pub struct Reply { pub timed: str = "", pub plain: str = "", pub instrumental: bool = false }
+
+/// Whether nothing is known for the song.
+pub fn Reply.none(r: Reply) -> bool { r.timed.is_empty() && r.plain.is_empty() && !r.instrumental }
+
+@derive(Eq, Show)
+pub struct Line { pub at: u64 = 0, pub text: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum Found { Waiting, Missing, Failed, Instrumental, Plain, Timed }
+
+/// The lyrics column. Lines count from 1 here; 0 is before the first one.
+pub struct Board {
+    pub open: bool = false
+    pub song: Song = Song {}
+    pub found: Found = .Waiting
+    pub lines: Vec<Line> = []
+    pub line: u64 = 0
+    /// The line last brought into view, and how far the column was scrolled for it.
+    pub shown: u64 = 0
+    pub rest: f32 = 0.0
+    /// The column has just appeared, so it starts at the right place instead of moving there.
+    pub fresh: bool = true
+    /// Counts the replies, so that each one starts at the top.
+    pub turn: u64 = 0
+    /// When the window has to look again without a tick, on its own clock; 0 when it need not.
+    pub wake_ns: u64 = 0
+    pub tries: u64 = 0
+}
+
+/// A line lights up this much early: players report whole seconds, so the music is half of one ahead.
+priv const LEAD_MS: u64 = 500
+/// A report may be this much behind the window's own clock without the lines going back.
+priv const SLACK_MS: u64 = 1_500
+priv const LINES_MAX: u64 = 600
+/// How long "no lyrics" is believed. Others may add the words later.
+priv const MISSING_NS: i64 = 604_800_000_000_000
+/// Two recordings of the same length to this many seconds count as the same.
+priv const NEAR_S: f64 = 3.0
+
+/// The song to ask for, or nothing: a station that names no song has no words.
+pub fn song_of(t: bloodson.model.Item) -> Option<Song> {
+    if t.title.is_empty() || t.artist.is_empty() { return .None }
+    if bloodson.control.is_stream(t.uri) && bloodson.model.stream_words(t.stream).0.is_empty() { return .None }
+    .Some(Song { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), seconds: t.seconds })
+}
+
+/// `mm:ss.xx` in milliseconds.
+priv fn stamp(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() != 2 { return .None }
+    let m = std.num.parse_u64(parts[0].trim()) catch { _ => return .None }
+    let s = std.num.parse_f64(parts[1].trim()) catch { _ => return .None }
+    if m > 600 || !(s >= 0.0 && s < 60.0) { return .None }
+    .Some(m * 60_000 + (s * 1000.0 + 0.5).to_u64())
+}
+
+/// The lines of an LRC text by time. A line may carry several times; tags such as `[ar:…]` are left out.
+pub fn parse(text: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for raw in text.split("\n") {
+        let rest = raw.trim().clone()
+        let times: Vec<u64> = []
+        while rest.starts_with("[") {
+            let end = rest.find("]") catch { _ => break }
+            let .Some(at) = stamp(rest[1..end]) else { break }
+            times.push(at)
+            rest = rest[end + 1..rest.len()].trim().clone()
+        }
+        for at in times { if out.len() < LINES_MAX { out.push(Line { at, text: rest.clone() }) } }
+    }
+    out.sort_by_key { l => l.at }
+    // An empty last line only marks the end.
+    while out.len() > 0 && out[out.len() - 1].text.is_empty() { let _ = out.pop() catch { _ => break } }
+    out
+}
+
+/// Takes a reply in; none means that the lookup failed. Without a clock to follow the times are dropped.
+pub fn Board.take(mut b: Board, reply: Option<Reply>, clock: bool) {
+    b.lines = []
+    b.line = 0
+    b.shown = 0
+    b.fresh = true
+    b.turn += 1
+    let .Some(r) = reply else { b.found = .Failed; return }
+    let timed = parse(r.timed)
+    if clock && !timed.is_empty() { b.lines = move timed; b.found = .Timed; return }
+    if !r.plain.trim().is_empty() {
+        for l in r.plain.trim().split("\n") { if b.lines.len() < LINES_MAX { b.lines.push(Line { text: l.trim().clone() }) } }
+    } else { for l in timed { b.lines.push(Line { text: l.text.clone() }) } }
+    b.found = if !b.lines.is_empty() { .Plain } else if r.instrumental { .Instrumental } else { .Missing }
+}
+
+/// The line that is sung at `ms`.
+pub fn line_at(lines: Vec<Line>, ms: u64) -> u64 {
+    let n: u64 = 0
+    while n < lines.len() && lines[n].at <= ms + LEAD_MS { n += 1 }
+    n
+}
+
+/// Moves to the line at `ms` and returns whether it is another one.
+pub fn Board.follow(mut b: Board, ms: u64) -> bool {
+    if b.found != .Timed { return false }
+    let next = line_at(b.lines, ms)
+    if next == b.line { return false }
+    if next < b.line && ms + SLACK_MS >= b.lines[b.line - 1].at { return false }
+    b.line = next
+    true
+}
+
+/// Milliseconds from `ms` until the next line, when there is one.
+pub fn Board.until_next(b: Board, ms: u64) -> Option<u64> {
+    if b.found != .Timed || b.line >= b.lines.len() { return .None }
+    let at = b.lines[b.line].at
+    .Some(if at > ms + LEAD_MS { at - ms - LEAD_MS } else { 0 })
+}
+
+/// Brings the current line into view. `rows` is the scrolling column. Someone who has scrolled away to
+/// read is left alone until the line is in sight again or the music jumps. Returns `false` while the
+/// column is not laid out yet.
+pub fn reveal<Msg>(mut scene: ui.Scene<Msg>, rows: ui.Id, mut b: Board) -> bool {
+    if b.found != .Timed || b.line == b.shown && !b.fresh { return true }
+    let .Some(view) = scene.rect_of(rows) else { return false }
+    let .Some(range) = scene.scroll_range_of(rows) else { return false }
+    let at = scene.scroll_of(rows)
+    let to: f32 = 0.0
+    let seen = b.line == 0
+    if b.line > 0 {
+        let .Some(r) = scene.rect_of(rows.index(b.line - 1)) else { return false }
+        let y = r.y - view.y
+        to = std.num.clamp(y + r.h * 0.5 - view.h * 0.4, 0.0, std.num.max(range.most, 0.0))
+        // One line further than the last one still counts as in sight.
+        seen = y + r.h > at - r.h && y < at + view.h + r.h
+    }
+    let jumped = b.line != b.shown + 1
+    let still = std.num.max(at - b.rest, b.rest - at) < 2.0
+    let first = b.fresh
+    b.shown = b.line
+    b.fresh = false
+    if !(first || jumped || still || seen) { return true }
+    b.rest = to
+    let now = scene.clock().now_ns()
+    // The eased step becomes a jump by itself when the system asks for less motion.
+    if first { let _ = scene.eph.scroll_by(rows, to - at, range.most, now) } else { let _ = scene.eph.scroll_wheel_notch(rows, to - at, range.most, now) }
+    true
+}
+
+// Looking up
+
+priv const HOME: str = "https://lrclib.net/api"
+
+priv fn asked(song: Song) -> str {
+    let out = "track_name="
+    std.url.encode_form(mut out, song.title)
+    out.push("&artist_name=")
+    std.url.encode_form(mut out, song.artist)
+    out
+}
+
+pub fn get_url(song: Song) -> str {
+    let q = asked(song)
+    if !song.album.is_empty() { q.push("&album_name="); std.url.encode_form(mut q, song.album) }
+    if song.seconds >= 1 && song.seconds <= 3600 { q.push("&duration=${song.seconds}") }
+    "$HOME/get?$q"
+}
+
+pub fn search_url(song: Song) -> str { "$HOME/search?${asked(song)}" }
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+priv fn record(v: std.json.Value) -> Reply {
+    let none = if v.get_view("instrumental") is .Some(x) { x.as_bool() ?? false } else { false }
+    Reply { timed: text(v, "syncedLyrics"), plain: text(v, "plainLyrics"), instrumental: none }
+}
+
+pub fn parse_one(doc: str) -> Option<Reply> {
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return .None }
+    if v.get_view("id").is_none() { return .None }
+    .Some(record(v))
+}
+
+/// The best of a list of records: as long as the track, and with times when there is one.
+pub fn parse_list(doc: str, seconds: u64) -> Option<Reply> {
+    let list = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return .None }
+    if !list.is_array() { return .None }
+    let best = Reply {}
+    for i in 0..list.len() {
+        let .Some(v) = list.at_view(i) else { continue }
+        let long = if v.get_view("duration") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
+        let off = long - seconds.to_f64()
+        if off > NEAR_S || off < 0.0 - NEAR_S { continue }
+        let r = record(v)
+        if !r.timed.is_empty() { return .Some(r) }
+        if best.none() { best = r }
+    }
+    .Some(best)
+}
+
+pub enum Answer {
+    Known(Reply)
+    /// Too many requests: none may follow for this many seconds.
+    Busy(u64)
+    Failed
+}
+
+priv enum Page { Text(str), None, Busy(u64), Failed }
+
+priv fn fetch(url: str) -> Page needs { http.Client } {
+    let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, total_ms: 10_000 }).with_max_response_bytes(2_000_000)
+    // Says what kind of program asks, and nothing about who uses it.
+    req = (move req).with_header("User-Agent", "desktop-music-player/1.0") catch { _ => return .Failed }
+    let resp = http.Client.execute(req) catch { _ => return .Failed }
+    if resp.status == 404 { return .None }
+    if resp.status == 429 || resp.status == 503 { return .Busy(resp.retry_after_secs() ?? 30) }
+    if resp.status != 200 { return .Failed }
+    let doc = std.text.from_utf8_slice(resp.body) catch { _ => return .Failed }
+    .Text(doc)
+}
+
+/// Asks for the exact track, and when there is none for the same song of the same length.
+pub fn look_up(song: Song) -> Answer needs { http.Client } {
+    match fetch(get_url(song)) {
+        .Text(doc) => return if parse_one(doc) is .Some(r) { .Known(r) } else { .Failed }
+        .Busy(n) => return .Busy(n)
+        .Failed => return .Failed
+        .None => {}
+    }
+    if song.seconds == 0 { return .Known(Reply {}) }
+    match fetch(search_url(song)) {
+        .Text(doc) => if parse_list(doc, song.seconds) is .Some(r) { .Known(r) } else { .Failed }
+        .Busy(n) => .Busy(n)
+        .None => .Known(Reply {})
+        .Failed => .Failed
+    }
+}
+
+/// The file that keeps the reply for a song below `root`.
+pub fn file_of(root: str, song: Song) -> str { bloodson.cache.path(root, "lyrics", "${song.title}\n${song.artist}\n${song.album}\n${song.seconds}") }
+
+/// The reply on disk, unless it says "none" and is old.
+priv fn kept(file: str) -> Option<Reply> needs { std.sys.Fs, std.sys.Clock } {
+    let bytes = bloodson.cache.get(file)
+    if bytes.is_empty() { return .None }
+    let doc = std.text.from_utf8_slice(bytes) catch { _ => return .None }
+    let r = std.json.decode<Reply>(doc) catch { _ => return .None }
+    if r.none() {
+        let st = std.sys.Fs.stat(file) catch { _ => return .None }
+        if std.sys.Clock.wall().ns - st.modified.ns > MISSING_NS { return .None }
+    }
+    .Some(r)
+}
+
+/// The words of a song, from disk or from LRCLIB; none when the lookup failed. No request leaves
+/// before `quiet_ns`, which LRCLIB moves when it has too much to do.
+pub fn find(song: Song, root: str, mut quiet_ns: u64) -> Option<Reply> needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let file = file_of(root, song)
+    if kept(file) is .Some(r) { return .Some(r) }
+    if std.perf.now_ns() < quiet_ns { return .None }
+    match look_up(song) {
+        .Known(r) => {
+            let bytes: Vec<u8> = []
+            for b in std.bytes.of_str(std.json.encode(r)) { bytes.push(b) }
+            bloodson.cache.put(file, bytes)
+            .Some(r)
+        }
+        .Busy(n) => { quiet_ns = std.perf.now_ns() + std.num.min(n, 3600) * 1_000_000_000; .None }
+        .Failed => .None
+    }
+}

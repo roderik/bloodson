@@ -76,6 +76,8 @@ pub enum News {
     /// The small cover enlarged, until the large one is here.
     Stand { url: str, side: u64, rgba: Vec<u8> }
     Cover { url: str, side: u64, rgba: Vec<u8> }
+    /// The words of a song; none when the lookup failed.
+    Words { song: bloodson.lyrics.Song, reply: Option<bloodson.lyrics.Reply> }
     Levels { levels: Vec<Level> }
     Sound { member_host: str, sound: bloodson.model.Sound }
     Sleep { left: u64 }
