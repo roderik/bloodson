@@ -246,18 +246,19 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     while r.next(
         mut s,
         |s, mut sh| {
+            let motion: ui.MotionPref = if bloodson.clock.ClockSys.occluded() != 0u32 { .Instant } else if s.look.calm { .Reduced } else { .Full }
             let spec = ui.app.WindowSpec {
                 kind: .Standard {
                     initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 560.0 })
                     toolbar: .Unified { sidebar_w: bloodson.view.RAIL_W }, visible: !s.mini
                 }
-                theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 256
+                theme: if s.look.dark { .Dark } else { .Light }, motion, capacity: 256
             }
             sh.window_with(.Main, "Bloodson", spec)
             if s.mini {
                 let small = ui.app.WindowSpec {
                     kind: .FloatingPanel { size: ui.Size { w: bloodson.view.MINI_W, h: bloodson.view.MINI_H }, close: .Close }
-                    theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 128
+                    theme: if s.look.dark { .Dark } else { .Light }, motion, capacity: 128
                 }
                 sh.window_with(.Mini, "Bloodson mini player", small)
                 sh.on_close(.Mini(false))

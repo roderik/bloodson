@@ -121,6 +121,7 @@ uint32_t bloodson_clock_arm(float bx, float by, float bw, float bh, float tx, fl
 void bloodson_clock_hide(void) {}
 uint64_t bloodson_clock_elapsed_ms(void) { return 0; }
 void bloodson_clock_tune_window(void) {}
+uint32_t bloodson_clock_occluded(void) { return 0; }
 
 int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) { (void)line; (void)n; (void)out; (void)out_n; (void)ms; return -1; }
 

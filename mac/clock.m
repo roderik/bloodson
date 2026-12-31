@@ -42,6 +42,42 @@ static CATextLayer *txt_layer;
 static dispatch_source_t clk_timer;
 static id resize_start_obs;
 static id resize_end_obs;
+static id occlude_obs;
+static id lock_obs;
+static id unlock_obs;
+static bool screen_locked;
+static bool lock_checked;
+
+static NSWindow *main_bloodson_window(void);
+static void start_clock_timer(uint64_t elapsed_ms);
+static void stop_clock_timer(void);
+
+static bool is_screen_locked(void) {
+    if (!lock_checked) {
+        lock_checked = true;
+        CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
+        if (dict) {
+            CFBooleanRef v = (CFBooleanRef)CFDictionaryGetValue(dict, CFSTR("CGSSessionScreenIsLocked"));
+            if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) screen_locked = CFBooleanGetValue(v);
+            CFRelease(dict);
+        }
+    }
+    return screen_locked;
+}
+
+static bool is_window_occluded(void) {
+    if (is_screen_locked()) return true;
+    NSWindow *win = main_bloodson_window();
+    if (!win) return false;
+    return (win.occlusionState & NSWindowOcclusionStateVisible) == 0;
+}
+
+static void stop_clock_timer(void) {
+    if (clk_timer) {
+        dispatch_source_cancel(clk_timer);
+        clk_timer = nil;
+    }
+}
 
 static uint64_t monotonic_ns(void) {
     static mach_timebase_info_data_t tb;
@@ -79,6 +115,10 @@ static uint64_t current_elapsed_ms(void) {
 
 static void render_clock(void) {
     if (!clk.armed || !clk_view || clk.total_s == 0) return;
+    if (is_window_occluded()) {
+        stop_clock_timer();
+        return;
+    }
     uint64_t cur_ms = current_elapsed_ms();
     uint64_t sec = cur_ms / 1000uLL;
     double ratio = (double)cur_ms / ((double)clk.total_s * 1000.0);
@@ -121,13 +161,51 @@ static void render_clock(void) {
     }
 }
 
+static void start_clock_timer(uint64_t elapsed_ms) {
+    if (clk_timer || is_window_occluded()) return;
+    clk_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    uint64_t rem_ms = 1000uLL - (elapsed_ms % 1000uLL);
+    dispatch_source_set_timer(clk_timer,
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(rem_ms * NSEC_PER_MSEC)),
+        1000uLL * NSEC_PER_MSEC,
+        50uLL * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(clk_timer, ^{
+        render_clock();
+    });
+    dispatch_resume(clk_timer);
+}
+
+static void sync_occlusion_state(void) {
+    if (is_window_occluded()) {
+        stop_clock_timer();
+    } else if (clk.armed && clk_view && !clk_view.hidden) {
+        clk.last_sec = UINT64_MAX;
+        render_clock();
+        start_clock_timer(current_elapsed_ms());
+    }
+    bloodson_wake_ring();
+}
+
+static void install_occlusion_observers(void) {
+    if (!occlude_obs) {
+        occlude_obs = [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *n) { (void)n; sync_occlusion_state(); }];
+    }
+    if (!lock_obs) {
+        lock_obs = [[NSDistributedNotificationCenter defaultCenter]
+            addObserverForName:@"com.apple.screenIsLocked" object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *n) { (void)n; screen_locked = true; lock_checked = true; sync_occlusion_state(); }];
+        unlock_obs = [[NSDistributedNotificationCenter defaultCenter]
+            addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *n) { (void)n; screen_locked = false; lock_checked = true; sync_occlusion_state(); }];
+    }
+}
+
 void bloodson_clock_hide(void) {
     clk.armed = false;
     clk.last_sec = UINT64_MAX;
-    if (clk_timer) {
-        dispatch_source_cancel(clk_timer);
-        clk_timer = nil;
-    }
+    stop_clock_timer();
     if (clk_view) {
         clk_view.hidden = YES;
     }
@@ -225,7 +303,7 @@ uint32_t bloodson_clock_arm(
 
         uint64_t cur = current_elapsed_ms();
         bool drift_small = same && (cur >= elapsed_ms ? (cur - elapsed_ms < 1500uLL) : (elapsed_ms - cur < 1500uLL));
-        if (drift_small && clk_timer && !clk_view.hidden) {
+        if (drift_small && !clk_view.hidden && (clk_timer || is_window_occluded())) {
             return 1;
         }
 
@@ -240,20 +318,12 @@ uint32_t bloodson_clock_arm(
         clk.last_sec = UINT64_MAX;
         clk.armed = true;
 
-        render_clock();
         clk_view.hidden = NO;
-
-        if (!clk_timer) {
-            clk_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            uint64_t rem_ms = 1000uLL - (elapsed_ms % 1000uLL);
-            dispatch_source_set_timer(clk_timer,
-                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(rem_ms * NSEC_PER_MSEC)),
-                1000uLL * NSEC_PER_MSEC,
-                50uLL * NSEC_PER_MSEC);
-            dispatch_source_set_event_handler(clk_timer, ^{
-                render_clock();
-            });
-            dispatch_resume(clk_timer);
+        if (is_window_occluded()) {
+            stop_clock_timer();
+        } else {
+            render_clock();
+            start_clock_timer(elapsed_ms);
         }
         return 1;
     }
@@ -263,7 +333,12 @@ uint64_t bloodson_clock_elapsed_ms(void) {
     return current_elapsed_ms();
 }
 
+uint32_t bloodson_clock_occluded(void) {
+    return is_window_occluded() ? 1u : 0u;
+}
+
 void bloodson_clock_tune_window(void) {
+    install_occlusion_observers();
     NSWindow *win = main_bloodson_window();
     if (!win || !win.contentView) return;
     for (NSView *sub in win.contentView.subviews) {

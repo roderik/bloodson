@@ -64,6 +64,7 @@ uint32_t bloodson_clock_arm(float bx, float by, float bw, float bh, float tx, fl
 void bloodson_clock_hide(void) {}
 uint64_t bloodson_clock_elapsed_ms(void) { return 0; }
 void bloodson_clock_tune_window(void) {}
+uint32_t bloodson_clock_occluded(void) { return 0; }
 
 static int wide(const uint8_t *p, uint64_t n, wchar_t *to, int room) {
     int got = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, to, room - 1);
