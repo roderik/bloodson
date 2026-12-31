@@ -175,6 +175,7 @@ label{font-size:14px;padding-right:5px}
 <label><input id="windows" type="radio" name="os">Windows</label>
 <article id="apple"><h3>macOS 15 or later · Apple silicon</h3>
 <pre><code>brew tap roderik/bloodson https://github.com/roderik/bloodson
+brew trust --cask roderik/bloodson/bloodson
 brew install --cask bloodson</code></pre>
 <p>Or unzip the download and move Bloodson to Applications. The app is notarized by Apple. Allow local network access when asked.</p></article>
 <article id="unix"><h3>Linux · x86-64 or ARM64</h3><p>Unpack the archive and run <code>./install.sh</code> for your user. Requires Wayland or X11 and Vulkan. The Linux window has only been seen in demo mode.</p></article>

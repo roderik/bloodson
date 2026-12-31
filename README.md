@@ -178,6 +178,7 @@ On a Mac, with [Homebrew](https://brew.sh):
 
 ```sh
 brew tap roderik/bloodson https://github.com/roderik/bloodson
+brew trust --cask roderik/bloodson/bloodson
 brew install --cask bloodson
 ```
 
