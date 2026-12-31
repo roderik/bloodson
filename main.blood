@@ -30,6 +30,9 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         }
         // `--demo` alone, or `--demo queue dark` and the like for a picture of one page.
         let args = std.os.args()
+        let (file, channel, scenes, menubar, signins) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel", "$dir/scenes.json", "$dir/menubar", "$dir/signins") } else { ("", "", "", "", "") }
+        let cache = bloodson.memory.cache_folder()
+        if args.len() > 0 && bloodson.terminal.knows(args[0]) { return bloodson.terminal.run(args, file, cache, bloodson.look.country()) }
         for i in 0..args.len() {
             if args[i] == "--version" { let _ = try std.sys.Stdio.write_out("${bloodson.version.current()}\n"); return 0 }
             if args[i] == "--update" { return bloodson.update.from_terminal(if i + 1 < args.len() { args[i + 1].clone() } else { "stable" }) }
@@ -37,8 +40,6 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
             if i + 2 < args.len() { bloodson.look.LookSys.pose(if args[i + 2] == "dark" { 2 } else { 1 }) }
             return window(bloodson.demo.state(if i + 1 < args.len() { args[i + 1].clone() } else { "" }), .None, symbol_file)
         }
-        let (file, channel, scenes, menubar, signins) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel", "$dir/scenes.json", "$dir/menubar", "$dir/signins") } else { ("", "", "", "", "") }
-        let cache = bloodson.memory.cache_folder()
         let lines = Lines {
             orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
             clerks: std.sync.Channel.unbounded<bloodson.clerk.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)

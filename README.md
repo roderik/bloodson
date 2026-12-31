@@ -68,6 +68,25 @@ Press ⌘K, or Ctrl K, and write it: `jazz in the kitchen at 20`, `bedroom 12`, 
   <img src="docs/command-light.png" alt="The command field, with the words “harbor in the bedroom at 15” understood as playing a favorite">
 </picture>
 
+### Let scripts and agents do it
+
+The same program works without a window:
+
+```sh
+bloodson play jazz in the kitchen at 20
+bloodson search miles davis
+bloodson now
+bloodson help
+```
+
+`bloodson mcp` serves an agent over the Model Context Protocol. It can see what plays, search, play, add to the queue, and set the volume and the sleep timer. For Claude Code:
+
+```sh
+claude mcp add bloodson -- bloodson mcp
+```
+
+The Homebrew and the Linux install put `bloodson` on your path. In a downloaded Mac app it is `Bloodson.app/Contents/MacOS/Bloodson`. On Windows only `mcp` and output to a file or a pipe are shown.
+
 ### Set the whole evening with one click
 
 A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.
