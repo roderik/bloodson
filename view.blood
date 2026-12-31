@@ -145,7 +145,10 @@ priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, r
         v.on_drag { ev =>
             if ev.kind is .Cancel || ev.rect.w <= 14.0 { return if seek { .Some(.ScrubOff) } else { .None } }
             let at = (ev.x - ev.rect.x - 7.0) / (ev.rect.w - 14.0)
-            .Some(if seek && !(ev.kind is .End) { .Scrub(at) } else { change(at) })
+            if seek && !(ev.kind is .End) { return .Some(.Scrub(at)) }
+            let action = change(at)
+            if action is .Volume(_) || action is .RoomVolume(_, _) { return .Some(.Slide(action)) }
+            .Some(action)
         }
         v.on_key(.Left, ui.Mods {}, change(r - step))
         v.on_key(.Right, ui.Mods {}, change(r + step))

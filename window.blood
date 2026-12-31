@@ -433,6 +433,10 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
 }
 
 fn dispatch(mut s: bloodson.app.State, move msg: bloodson.app.Msg, mut cmds: ui.Cmds<bloodson.app.Msg>) {
+    if msg is .Slide(_) || msg is .FlushVolume {
+        bloodson.app.slide(mut s, msg, std.perf.now_ns(), mut cmds)
+        return
+    }
     let find = msg is .Show(.Search)
     let was = s.panel
     bloodson.app.update(mut s, move msg)

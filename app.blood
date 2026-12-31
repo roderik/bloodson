@@ -53,6 +53,8 @@ pub enum Msg {
     Next
     Previous
     Seek(f32)
+    Slide(Msg)
+    FlushVolume
     Volume(f32)
     VolumeBy(i64)
     Mute
@@ -267,6 +269,7 @@ pub struct State {
     pub panel: Panel = .None
     pub opener: ui.Id = ui.Id.none()
     pub levels: Vec<bloodson.worker.Level> = []
+    pub volume_drag: VolumeDrag = VolumeDrag {}
     /// The picked search result.
     pub picked_found: Option<(Shelf, u64)> = .None
     /// Ticks left in which a second click counts as a double click.
@@ -576,7 +579,7 @@ pub fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
 }
 
 /// Sends an order. What went wrong before no longer matters then.
-fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.trouble = ""; s.outbox.push(move o) } }
+fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale && !hold_volume(mut s, o) { s.trouble = ""; s.outbox.push(move o) } }
 
 /// Starts from what the last run showed, so that the window is not empty while the speakers answer.
 pub fn resume(mut s: State, last: bloodson.cache.Last) {

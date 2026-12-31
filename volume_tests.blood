@@ -1,0 +1,36 @@
+namespace bloodson.app
+
+test "volume drag keeps the last value and never sends early" {
+    let s = bloodson.demo.state("")
+    let cmds = ui.Cmds.new<Msg>()
+    slide(mut s, .Slide(.Volume(0.23)), 0, mut cmds)
+    slide(mut s, .Slide(.Volume(0.24)), 10_000_000, mut cmds)
+    slide(mut s, .Slide(.Volume(0.26)), 87_000_000, mut cmds)
+    slide(mut s, .Slide(.Volume(0.26)), 90_000_000, mut cmds)
+    assert s.now.volume == 26 && s.outbox.len() == 1 && cmds.len() == 1
+    slide(mut s, .FlushVolume, 99_999_999, mut cmds)
+    assert s.outbox.len() == 1
+    slide(mut s, .FlushVolume, 100_000_000, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox[1] is .Volume { level: 26 }
+    slide(mut s, .FlushVolume, 200_000_000, mut cmds)
+    assert s.outbox.len() == 2 && s.volume_drag.pending.is_empty()
+}
+
+test "volume drag respects the room, a later exact step and a room switch" {
+    let s = bloodson.demo.state("rooms")
+    let cmds = ui.Cmds.new<Msg>()
+    slide(mut s, .Slide(.RoomVolume(0, 0.21)), 0, mut cmds)
+    slide(mut s, .Slide(.RoomVolume(0, 0.22)), 1, mut cmds)
+    slide(mut s, .FlushVolume, 100_000_000, mut cmds)
+    assert s.outbox.len() == 2 && s.outbox[1] is .RoomVolume { level: 22, .. }
+    slide(mut s, .Slide(.Volume(0.3)), 100_000_001, mut cmds)
+    update(mut s, .VolumeBy(1))
+    slide(mut s, .FlushVolume, 200_000_000, mut cmds)
+    assert s.outbox.len() == 3 && s.outbox[2] is .Volume { level: 31 }
+    slide(mut s, .Slide(.Volume(0.29)), 200_000_001, mut cmds)
+    slide(mut s, .Slide(.Volume(0.28)), 200_000_002, mut cmds)
+    update(mut s, .PickRoom(1))
+    s.outbox.clear()
+    slide(mut s, .FlushVolume, 400_000_000, mut cmds)
+    assert s.outbox.is_empty()
+}
