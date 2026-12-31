@@ -29,6 +29,7 @@ case "$2" in
             -map_metadata -1 docs/bloodson.mp4
         ffmpeg -v error -y -ss 3.50 -i "$out/Bloodson.mp4" -frames:v 1 -q:v 2 \
             -vf 'scale=1440:810:flags=lanczos' docs/bloodson-film.jpg
+        "${PYTHON:-python3}" film/art.py
         ffmpeg -v error -y -i "$out/Bloodson-poster.png" -frames:v 1 -q:v 2 film/renders/poster.jpg
         ;;
     *) echo "usage: film/encode.sh EXPORT_FOLDER master|hd|web|x|linkedin|tiktok" >&2; exit 2 ;;

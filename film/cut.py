@@ -4,10 +4,11 @@ import argparse
 import itertools
 import json
 import wave
+from functools import cache
 from pathlib import Path
 
 import numpy as np
-from art import CORAL, CREAM, make
+from art import CORAL, CREAM, ROOT, make
 from PIL import Image
 from score import TAPS, WISH, compose
 
@@ -15,6 +16,22 @@ OUT = [0.16, 1, 0.3, 1]
 IN = [0.65, 0, 0.88, 0.32]
 TRAVEL = [0.72, 0, 0.13, 1]
 DARK = "#29171a"
+
+
+@cache
+def benchmark(label):
+    """Read the displayed values and relative bar lengths from the published table."""
+    rows = (ROOT / "README.md").read_text().splitlines()
+    row = next(line for line in rows if line.startswith(f"| {label} |"))
+    values = [cell.replace("**", "").strip() for cell in row.split("|")[2:4]]
+    scale = {"GB": 1000, "MB": 1, "s": 1000, "": 1}
+    numbers = []
+    for i, value in enumerate(values):
+        amount, _, unit = value.partition(" ")
+        numbers.append(float(amount) * scale[unit])
+        if unit == "s":
+            values[i] = f"{numbers[i]:g} ms"
+    return values, numbers[0] / numbers[1]
 
 
 def keys(*knots):
@@ -491,11 +508,14 @@ class Cut:
         duration = 150
         t = (720 if self.short else 2760) + index * duration
         self.shot(metric, t, t + duration, "night")
-        headline, values, fraction = {
-            "CPU": ("CPU time in 30 seconds", ("30 ms", "95 ms"), 30 / 95),
-            "Memory": ("Memory in use", ("93 MB", "1.8 GB"), 93 / 1800),
-            "Disk": ("Size on disk", ("3.1 MB", "130 MB"), 3.1 / 130),
+        headline, row = {
+            "CPU": ("CPU time in 30 seconds", "Processor time in 30 s"),
+            "Memory": ("Memory in use", "Memory"),
+            "Disk": ("Size on disk", "Size on disk"),
         }[metric]
+        values, fraction = benchmark(row)
+        if metric == "Disk":
+            threads, _ = benchmark("Threads")
         width = (820 if self.portrait else 900) if narrow else 1400
         left = self.x - width / 2
         self.rise(headline, 3, 178, 74 if narrow else 114)
@@ -507,6 +527,8 @@ class Cut:
             z = 8 + i * 5
             ratio = fraction if i == 0 else 1
             value = values[i]
+            if metric == "Disk":
+                self.text(f"{threads[i]} threads", z + 4, self.x, y, 55, CREAM, "medium", width=490)
             if metric == "Memory":
                 uptime = "Open 5 min" if i == 0 else "Open 14 d 20 h"
                 if narrow:

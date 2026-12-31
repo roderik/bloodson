@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check_edit(out, name):
     project = json.loads((out / f"{name}-print.json").read_text())
+    readme = (ROOT / "README.md").read_text().replace("**", "")
     full = name == "album"
     frames = 3600 if full else 1200
     assert all(f % 30 == 0 for f in project["markers"].values()), f"{name}: off-beat cut"
@@ -31,7 +32,11 @@ def check_edit(out, name):
             assert markers[scene] in chapters, f"missing chapter for {scene}"
         site = (ROOT / "site/index.html").read_text()
         seek = markers["CPU"] // 60
-        assert f"bloodson.mp4#t={seek}" in site and f"film.currentTime = {seek};" in site
+        assert f"bloodson.mp4#t={seek}" in site and f"?t={seek}#film" in readme
+        assert "docs/bloodson-watch.jpg" in readme and (ROOT / "docs/bloodson-watch.jpg").is_file()
+        assert 'id="film"' in site and 'src="docs/bloodson.mp4"' in site
+        for sec in re.findall(r'href="docs/bloodson.mp4#t=(\d+)"', site):
+            assert int(sec) * 60 in markers.values(), f"site link without a shot at {sec}s"
         assert f"Watch the comparison at 0:{seek:02}" in site
     else:
         assert markers["CPU"] == 720
@@ -45,12 +50,13 @@ def check_edit(out, name):
     assert len(mix) == 1 and mix[0]["src"] == "master" and mix[0]["duration"] == frames
 
     # In particular, catch a measurement update on main before re-exporting.
-    readme = (ROOT / "README.md").read_text().replace("**", "")
     lines = {m["text"] for m in project["media"].values() if isinstance(m, dict) and "text" in m}
-    for row in ["Memory", "Processor time in 30 s"] + (["Size on disk"] if full else []):
+    for row in ["Memory", "Processor time in 30 s"] + (["Size on disk", "Threads"] if full else []):
         raw = next(s for s in readme.splitlines() if s.startswith(f"| {row} |"))
         for value in raw.split("|")[2:4]:
             label = value.strip()
+            if row == "Threads":
+                label += " threads"
             if label.endswith(" s"):
                 label = f"{float(label[:-2]) * 1000:g} ms"
             assert label in lines, f"{name}: missing {label} from {row}"

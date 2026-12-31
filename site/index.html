@@ -130,32 +130,32 @@ label{font-size:14px;padding-right:5px}
 <h2>Inside Bloodson</h2>
 <details name="view" open data-view="search" data-alt="Search results for songs, albums and radio stations">
 <summary>Apple Music and radio</summary>
-<p>One field for songs, albums and TuneIn stations. Apple Music uses the account already on your speakers.</p></details>
+<p>Search Apple Music, TuneIn radio and your library together. Open an artist to browse their albums and play one with the Apple Music account on your speakers. <a class="chapter" href="docs/bloodson.mp4#t=12">Watch at 0:12</a></p></details>
 <details name="view" data-view="queue" data-alt="Queue with actions for the selected track">
 <summary>Queue and undo</summary>
-<p>Reorder tracks by dragging or with the keyboard. Undo a removal, or a cleared queue, within ten seconds. Save the queue as a playlist, and edit playlists and favorites song by song.</p></details>
+<p>Drag one track or several. Undo a removal or a cleared queue within ten seconds. Turn on Keep playing to add similar songs from Apple Music as the queue runs low. <a class="chapter" href="docs/bloodson.mp4#t=15">Watch at 0:15</a></p></details>
 <details name="view" data-view="command" data-alt="Command field showing a favorite, room and volume">
 <summary>Command field</summary>
-<p>Press ⌘K or Ctrl K and type <em>jazz in the kitchen at 20</em>. The field finds favorites, rooms, scenes and controls.</p></details>
+<p>Press ⌘K or Ctrl K and type <em>jazz in the kitchen at 20</em>. The field finds favorites, rooms, scenes and controls. <a class="chapter" href="docs/bloodson.mp4#t=39">Watch at 0:39</a></p></details>
 <details name="view" data-view="rooms" data-alt="Room volumes and grouping controls">
 <summary>Rooms and scenes</summary>
-<p>Preview a group before applying it. A scene remembers the group, volumes and music. Scenes stay on this computer.</p></details>
+<p>Preview a group before applying it. Save rooms, volumes and music as a scene on this computer. <a class="chapter" href="docs/bloodson.mp4#t=23">Watch at 0:23</a></p></details>
 <details name="view" data-view="sound" data-alt="Room sound settings in light mode or alarm editor in dark mode">
 <summary>Sound and alarms</summary>
-<p>Adjust bass, treble, loudness and crossfade. Set alarms by room and day, or pick a sleep timer.</p></details>
+<p>Adjust bass, treble, loudness and crossfade. Set an alarm or sleep timer. Limit each room’s volume during quiet hours while Bloodson runs. <a class="chapter" href="docs/bloodson.mp4#t=27">Watch at 0:27</a></p></details>
 <details name="view" data-view="mini" data-alt="Mini player with cover, position, playback and volume controls">
 <summary>Mini player on Mac</summary>
-<p>The floating player takes its colors from the cover. The menu bar item has play, pause and skip controls.</p></details>
+<p>The floating player takes its colors from the cover. The menu bar item has play, pause and skip controls. <a class="chapter" href="docs/bloodson.mp4#t=37">Watch at 0:37</a></p></details>
 <p class="note">Bloodson follows your system’s light or dark appearance. On macOS the window is glass and your desktop shines through.</p>
 </div>
 </section>
 </div>
 <section>
-<div><p class="tag">On the same Mac</p><h2>Memory, disk and CPU</h2>
+<div><p class="tag">On the same Mac</p><h2>Memory, disk, threads and CPU</h2>
 <p>Both apps played the same music on an Apple M5 Max running macOS 27.3 on 31 December 2026.</p>
 <p><strong>Memory wasn’t measured on equal terms.</strong> The official app had been open for 14 days and 20 hours, Bloodson for five minutes. There was no fresh start measurement for the official app.</p>
 <p class="note">Measured with the macOS firewall on (polling, no inbound port). Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak is Metal’s transient driver heap while rendering. Processor time was measured with the screen locked (pausing the 1 Hz seek-bar overlay, which adds ~0.023 s when visible). Each pair of bars has its own scale.</p>
-<p><a class="comparison" href="docs/bloodson.mp4#t=46">Watch the comparison at 0:46</a></p></div>
+<p><a class="chapter" id="comparison" href="docs/bloodson.mp4#t=46">Watch the comparison at 0:46</a></p></div>
 <div>
 <div class="key"><span>Bloodson 0.1</span><span>Sonos 17.2.5</span></div>
 <div class="metric">Memory<b style="--value:93/1840"><span class="sr">Bloodson </span>93 MB</b><b style="--value:1"><span class="sr">Sonos </span>1.8 GB</b></div>
@@ -195,20 +195,27 @@ if (film.canPlayType('video/mp4')) {
     watch.hidden = true;
     film.controls = true;
   };
-  const playFilm = () => {
+  const comparison = document.getElementById('comparison');
+  const start = new URLSearchParams(location.search).get('t');
+  const linked = start && comparison.hash === '#t=' + start;
+  if (linked) watch.textContent = '▶ Play from 0:' + start;
+  const playFilm = (seconds = 0) => {
     showControls();
+    if (seconds) film.currentTime = seconds;
     film.focus({preventScroll: true});
     film.play().catch(() => { /* Native controls remain available. */ });
   };
-  watch.addEventListener('click', playFilm);
-  document.querySelector('.comparison').addEventListener('click', event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    film.scrollIntoView({block: 'center'});
-    film.currentTime = 46;
-    playFilm();
-  });
-  film.addEventListener('click', () => { if (!film.controls) playFilm(); });
+  const playFromPoster = () => playFilm(linked ? Number(start) : 0);
+  watch.addEventListener('click', playFromPoster);
+  for (const link of document.querySelectorAll('a.chapter')) {
+    link.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      film.scrollIntoView({block: 'center'});
+      playFilm(Number(link.hash.slice(3)));
+    });
+  }
+  film.addEventListener('click', () => { if (!film.controls) playFromPoster(); });
   film.addEventListener('play', showControls, {once: true});
 }
 

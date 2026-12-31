@@ -37,7 +37,7 @@ Mini player and keyboard commands
 Computer audio from the CLI and a sleep timer via MCP
 
 00:46.000 --> 00:53.500
-CPU time, memory and size on disk
+CPU time, memory, thread count and size on disk
 
 00:53.500 --> 01:00.000
 Bloodson for macOS, Linux and Windows

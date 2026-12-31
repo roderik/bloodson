@@ -9,7 +9,7 @@ A small, native desktop controller for the Sonos speakers on your network. For m
 
 **[Website](https://vanderveer.be/bloodson/)** · **[▶ Watch the film (1:00)](https://vanderveer.be/bloodson/#film)** · **[Download](https://github.com/roderik/bloodson/releases/latest)**
 
-[![Play the 60-second Bloodson film. Now Playing with the demo album Soundings.](docs/bloodson-film.jpg)](https://vanderveer.be/bloodson/#film)
+[![Play the 60-second Bloodson film. Now Playing with the demo album Soundings.](docs/bloodson-watch.jpg)](https://vanderveer.be/bloodson/#film)
 
 [Download the film (1080p MP4)](film/renders/bloodson.mp4) · [Social editions and source](film/)
 
@@ -160,7 +160,7 @@ Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and 
 
 ## Compared with the official app
 
-Both apps ran on the same Mac with the same music playing.
+Both apps ran on the same Mac with the same music playing. [Watch the comparison at 0:46](https://vanderveer.be/bloodson/?t=46#film).
 
 | | Bloodson 0.1 | Sonos 17.2.5 |
 |---|---:|---:|

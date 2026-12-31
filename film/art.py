@@ -242,3 +242,22 @@ def prepare_tour(folder):
         im = Image.new("RGBA", (int(font.getlength(code)) + 12, 100))
         ImageDraw.Draw(im).text((4, 50), code, anchor="lm", fill=CREAM, font=font)
         im.save(folder / (name + ".png"))
+
+
+def readme_poster():
+    """Show a play affordance on GitHub, where the poster is a plain link."""
+    docs = ROOT / "docs"
+    im = Image.open(docs / "bloodson-film.jpg").convert("RGB")
+    badge = Image.new("RGBA", (820, 200))
+    draw = ImageDraw.Draw(badge)
+    draw.rounded_rectangle((4, 4, 816, 196), radius=96, fill="#a52221", outline=CREAM, width=7)
+    draw.polygon([(82, 62), (82, 138), (144, 100)], fill=CREAM)
+    font = ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", 71, 1)
+    draw.text((464, 98), "Watch film · 1:00", anchor="mm", fill=CREAM, font=font)
+    badge = badge.resize((410, 100), Image.Resampling.LANCZOS)
+    im.paste(badge, (im.width - badge.width - 66, im.height - 128), badge)
+    im.save(docs / "bloodson-watch.jpg", quality=94, optimize=True)
+
+
+if __name__ == "__main__":
+    readme_poster()

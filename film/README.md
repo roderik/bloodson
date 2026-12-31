@@ -26,8 +26,8 @@ through pictures and type, with no narration.
 
 ## Measurements on screen
 
-At 0:46 the full film compares CPU time, memory and size on disk. The short
-cuts show CPU and memory at 0:12. The measurements come from the
+At 0:46 the full film compares CPU time, memory, thread count and size on disk.
+The short cuts show CPU and memory at 0:12. The measurements come from the
 [README benchmark](../README.md#compared-with-the-official-app) on 31 December
 2026. Processor time is for 30 seconds of playback with the screen locked and the firewall on,
 converted to milliseconds. Memory shows physical footprint in this run.
@@ -53,7 +53,7 @@ python3 -m venv "$out/venv"
 film/master.sh "$out"
 film/encode.sh "$out" master
 film/encode.sh "$out" hd
-film/encode.sh "$out" web
+PYTHON="$out/venv/bin/python" film/encode.sh "$out" web
 film/encode.sh "$out" x
 film/encode.sh "$out" linkedin
 film/encode.sh "$out" tiktok
@@ -69,8 +69,9 @@ in compression while keeping the same frames, timing and mix.
 
 The master command writes a 1920 × 1080, 60 fps, 32 Mbps MP4 and PNG poster
 to the output folder. The other commands replace the checked-in deliveries.
-The web copy has a front-loaded MP4 index for streaming. Pages copies the
-whole `docs` directory into the site at deploy time.
+The web copy has a front-loaded MP4 index for streaming. GitHub gets a
+separate [linked poster](../docs/bloodson-watch.jpg) with a play button.
+Pages copies the whole `docs` directory into the site at deploy time.
 
 ## Edit the film
 
