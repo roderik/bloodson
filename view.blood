@@ -815,6 +815,18 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
     v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
         v.on_click(.Click(i))
         v.on_right_click(.Pick(i))
+        if queue || list {
+            // A drag handler owns even a stationary press. Restore ordinary clicks on release.
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { return .Some(.DragOff) }
+                let drop = ev.kind is .End
+                if s.drag.is_none() && ev.dy > -5.0 && ev.dy < 5.0 {
+                    if !drop { return .None }
+                    return if ev.dx > -5.0 && ev.dx < 5.0 { .Some(.Click(i)) } else { .Some(.DragOff) }
+                }
+                .Some(.Drag(i, std.f32.round(ev.dy / 48.0).to_i64(), drop))
+            }
+        }
         v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
         v.row("mark", ui.Box { w: .Fixed { pt: 28.0 }, justify: .End, align: .Center }) { mut v =>
             if playing { bloodson.symbols.draw(mut v, "now", "waveform", 20.0, 15.0, ui.FACE_SEMIBOLD, c.lead) }
@@ -838,10 +850,6 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
             if queue || list || star { icon(mut v, c, "drop", if queue { "Remove from the queue" } else if list { "Remove from the playlist" } else { "Remove from your favorites" }, "minus.circle", 30.0, false, .RemoveRow(i)) }
             if queue || list {
                 v.col("grip", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }) { mut v =>
-                    v.on_drag { ev =>
-                        let rows = std.f32.round(ev.dy / 48.0).to_i64()
-                        if ev.kind is .Cancel { .Some(.DragOff) } else { .Some(.Drag(i, rows, ev.kind is .End)) }
-                    }
                     v.describe_label("Drag to move. Option with an arrow key moves it too")
                     bloodson.symbols.draw(mut v, "lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, c.soft)
                 }

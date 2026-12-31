@@ -1035,6 +1035,7 @@ pub fn update(mut s: State, move msg: Msg) {
             if !s.sortable() || i >= s.items.len() { return }
             let to = std.num.clamp(i.to_i64() + rows, 0, s.items.len().to_i64() - 1).to_u64()
             s.picked = .Some(i)
+            s.click_left = 0
             s.drag = if drop { .None } else { .Some((i, to)) }
             if drop { edit(mut s, .MoveRow(i, to)) }
         }
