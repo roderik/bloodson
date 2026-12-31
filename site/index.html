@@ -146,14 +146,14 @@ label{font-size:14px;padding-right:5px}
 <div><p class="tag">On the same Mac</p><h2>Memory, disk and CPU</h2>
 <p>Both apps played the same music on an Apple M5 Max running macOS 27.3 on 31 December 2026.</p>
 <p><strong>Memory wasn’t measured on equal terms.</strong> The official app had been open for 14 days and 20 hours, Bloodson for five minutes. There was no fresh start measurement for the official app.</p>
-<p class="note">Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak is Metal’s transient driver heap while rendering. Processor time is with the 1 Hz clock active while playing (0.003 s when idle or occluded). Each pair of bars has its own scale.</p></div>
+<p class="note">Measured with the macOS firewall on (polling, no inbound port). Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak is Metal’s transient driver heap while rendering. Processor time was measured with the screen locked (pausing the 1 Hz seek-bar overlay, which adds ~0.023 s when visible). Each pair of bars has its own scale.</p></div>
 <div>
 <div class="key"><span>Bloodson 0.1</span><span>Sonos 17.2.5</span></div>
 <div class="metric">Memory<b style="--value:93/1840"><span class="sr">Bloodson </span>93 MB</b><b style="--value:1"><span class="sr">Sonos </span>1.8 GB</b></div>
 <div class="metric">Highest memory<b style="--value:293/2000"><span class="sr">Bloodson </span>293 MB</b><b style="--value:1"><span class="sr">Sonos </span>2.0 GB</b></div>
-<div class="metric">Size on disk<b style="--value:3.0/130"><span class="sr">Bloodson </span>3.0 MB</b><b style="--value:1"><span class="sr">Sonos </span>130 MB</b></div>
+<div class="metric">Size on disk<b style="--value:3.1/130"><span class="sr">Bloodson </span>3.1 MB</b><b style="--value:1"><span class="sr">Sonos </span>130 MB</b></div>
 <div class="metric">Threads<b style="--value:9/38"><span class="sr">Bloodson </span>9</b><b style="--value:1"><span class="sr">Sonos </span>38</b></div>
-<div class="metric">Processor time in 30 seconds<b style="--value:0.026/0.084"><span class="sr">Bloodson </span>0.026 s</b><b style="--value:1"><span class="sr">Sonos </span>0.084 s</b></div>
+<div class="metric">Processor time in 30 seconds<b style="--value:0.030/0.095"><span class="sr">Bloodson </span>0.030 s</b><b style="--value:1"><span class="sr">Sonos </span>0.095 s</b></div>
 </div>
 </section>
 <section id="install">
