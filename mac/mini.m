@@ -61,6 +61,26 @@ static NSImage *mark(void) {
     return image;
 }
 
+// The bars while this Mac's own sound plays on the speakers, or the mark again for nothing.
+void bloodson_menubar_levels(const float *five) {
+    if (!item) return;
+    if (!five) { item.button.image = mark(); return; }
+    struct { float at[5]; } v;
+    memcpy(&v, five, sizeof v);
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:YES drawingHandler:^BOOL(NSRect r) {
+        (void)r;
+        [NSColor.blackColor setFill];
+        for (int i = 0; i < 5; i++) {
+            double h = 2 + 12 * v.at[i];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2 + 3 * i, 16 - h, 2, h) xRadius:1 yRadius:1] fill];
+        }
+        return YES;
+    }];
+    image.template = YES;
+    image.accessibilityDescription = @"Bloodson";
+    item.button.image = image;
+}
+
 void bloodson_menubar(uint32_t on) {
     @autoreleasepool {
         if (!on) {

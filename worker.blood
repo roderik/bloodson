@@ -79,6 +79,8 @@ pub enum News {
     Levels { levels: Vec<Level> }
     Sound { member_host: str, sound: bloodson.model.Sound }
     Sleep { left: u64 }
+    /// The player that plays the sound of this computer, or none.
+    Casting { host: str }
     Favorites { list: Vec<bloodson.model.Item> }
     Playlists { list: Vec<bloodson.model.Item> }
     Alarms { list: Vec<bloodson.model.Alarm> }

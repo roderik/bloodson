@@ -1,5 +1,9 @@
 // What the window asks of Windows. The same functions as mac/look.m and mac/media.m.
+#define COBJMACROS
 #include <windows.h>
+#include <objbase.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <shellapi.h>
 #include <wincrypt.h>
 #include <stdint.h>
@@ -160,4 +164,87 @@ uint64_t bloodson_vault_read(const uint8_t *file, uint64_t fn, uint8_t *out, uin
     SecureZeroMemory(plain.pbData, plain.cbData);
     LocalFree(plain.pbData);
     return len;
+}
+
+// What this computer plays, recorded from the default output.
+static const GUID ID_ENUM = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+static const GUID ID_IENUM = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+static const GUID ID_CLIENT = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
+static const GUID ID_CAPTURE = {0xC8ADBD64, 0xE71E, 0x48A0, {0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}};
+static IAudioClient *sound_client;
+static IAudioCaptureClient *sound_capture;
+static uint32_t sound_rate, sound_channels;
+static double sound_tone = -1;
+
+void bloodson_sound_close(void) {
+    if (sound_client) IAudioClient_Stop(sound_client);
+    if (sound_capture) IAudioCaptureClient_Release(sound_capture);
+    if (sound_client) IAudioClient_Release(sound_client);
+    sound_capture = NULL;
+    sound_client = NULL;
+    sound_tone = -1;
+}
+
+uint32_t bloodson_sound_open(uint32_t test) {
+    bloodson_sound_close();
+    if (test) { sound_tone = 0; return sound_rate = 48000; }
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator *all = NULL;
+    IMMDevice *out = NULL;
+    WAVEFORMATEX *form = NULL;
+    BOOL ok = SUCCEEDED(CoCreateInstance(&ID_ENUM, NULL, CLSCTX_ALL, &ID_IENUM, (void **)&all))
+        && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eConsole, &out))
+        && SUCCEEDED(IMMDevice_Activate(out, &ID_CLIENT, CLSCTX_ALL, NULL, (void **)&sound_client))
+        && SUCCEEDED(IAudioClient_GetMixFormat(sound_client, &form)) && form->wBitsPerSample == 32 && form->nChannels > 0;
+    if (ok) {
+        // Shared outputs mix in 32-bit floats. Windows itself brings them to 48000 a second.
+        form->nSamplesPerSec = 48000;
+        form->nAvgBytesPerSec = 48000 * form->nBlockAlign;
+        sound_rate = 48000;
+        sound_channels = form->nChannels;
+        ok = SUCCEEDED(IAudioClient_Initialize(sound_client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, form, NULL))
+            && SUCCEEDED(IAudioClient_GetService(sound_client, &ID_CAPTURE, (void **)&sound_capture)) && SUCCEEDED(IAudioClient_Start(sound_client));
+    }
+    if (form) CoTaskMemFree(form);
+    if (out) IMMDevice_Release(out);
+    if (all) IMMDeviceEnumerator_Release(all);
+    if (!ok) { bloodson_sound_close(); return 0; }
+    return sound_rate;
+}
+
+static int16_t sound_step(float x) { return (int16_t)((x > 1 ? 1 : x < -1 ? -1 : x) * 32767); }
+
+uint64_t bloodson_sound_read(uint8_t *out, uint64_t room, uint64_t ms) {
+    uint64_t n = 0;
+    if (sound_tone >= 0) {
+        Sleep((DWORD)ms);
+        for (; n < 48 * ms && (n + 1) * 4 <= room; n++) {
+            double at = sound_tone - (long)sound_tone, v = (at < 0.5 ? 4 * at - 1 : 3 - 4 * at) * 2000;
+            int16_t both[2] = {(int16_t)v, (int16_t)v};
+            memcpy(out + n * 4, both, 4);
+            sound_tone += 220.0 / 48000;
+        }
+        return n * 4;
+    }
+    if (!sound_capture) return 0;
+    UINT32 next = 0;
+    // Nothing arrives while nothing plays.
+    for (uint64_t i = 0; i < ms / 5 + 1 && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(sound_capture, &next)) && next == 0; i++) Sleep(5);
+    while (next > 0 && (n + next) * 4 <= room) {
+        BYTE *data;
+        UINT32 frames;
+        DWORD flags;
+        if (IAudioCaptureClient_GetBuffer(sound_capture, &data, &frames, &flags, NULL, NULL) != S_OK) break;
+        const float *x = (const float *)data;
+        for (UINT32 i = 0; i < frames; i++) {
+            const float *f = x + i * sound_channels;
+            int16_t both[2] = {0, 0};
+            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) { both[0] = sound_step(f[0]); both[1] = sound_step(f[sound_channels > 1 ? 1 : 0]); }
+            memcpy(out + (n + i) * 4, both, 4);
+        }
+        n += frames;
+        IAudioCaptureClient_ReleaseBuffer(sound_capture, frames);
+        if (FAILED(IAudioCaptureClient_GetNextPacketSize(sound_capture, &next))) break;
+    }
+    return n * 4;
 }

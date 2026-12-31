@@ -9,6 +9,7 @@ struct Lines {
     asks: std.sync.Channel<bloodson.finder.Ask>
     clerks: std.sync.Channel<bloodson.clerk.Ask>
     says: std.sync.Channel<bloodson.herald.Ask>
+    casts: std.sync.Channel<bloodson.caster.Ask>
     news: std.sync.Channel<bloodson.worker.News>
 }
 
@@ -319,11 +320,13 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for k in s.keeps { let _ = l.asks.send(.Update { ask: k.clone() }) }
             for k in s.clerks { let _ = l.clerks.send(k.clone()) }
             for k in s.says { let _ = l.says.send(k.clone()) }
+            for k in s.casts { let _ = l.casts.send(k.clone()) }
         }
         if lines is .None {
             for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
             for k in s.clerks.clone() { bloodson.demo.serve(mut s, k); r.invalidate_all() }
             for k in s.says.clone() { if k is .Say { rooms, .. } { let _ = bloodson.app.hear(mut s, .Note { text: "Said in ${bloodson.herald.names(rooms)}" }); r.invalidate_all() } }
+            for k in s.casts.clone() { bloodson.app.hear(mut s, .Casting { host: if k is .Start { host, .. } { host.clone() } else { "" } }); r.invalidate_all() }
             bloodson.app.turn_cover(mut s)
             if s.art_url != s.now.track.art {
                 let url = s.now.track.art.clone()
@@ -337,6 +340,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         s.keeps.clear()
         s.clerks.clear()
         s.says.clear()
+        s.casts.clear()
         let .Some(l) = lines else { continue }
         let heard = false
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()

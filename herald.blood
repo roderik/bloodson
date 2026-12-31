@@ -69,7 +69,8 @@ pub fn say(text: str, rooms: Vec<bloodson.model.Member>, volume: Option<u64>, fo
     fail why("${names(late)} could not fetch the announcement from this computer. If your firewall asks, allow Bloodson, and say it again.")
 }
 
-priv fn mark_of(seed: str) -> str {
+/// A word that nobody can know before.
+pub fn mark_of(seed: str) -> str {
     let sum: Vec<u8> = []
     for b in std.crypto.sha256(std.bytes.of_str(seed)) { sum.push(b) }
     std.text.to_hex(sum)[0..24].clone()
@@ -168,15 +169,7 @@ priv fn readable(fd: std.os.Fd, ns: u64) -> bool needs { std.sys.Poll } {
 /// Answers one request. Returns the room that got the whole sound.
 priv fn hand(move conn: std.os.Fd, mark: str, sound: Vec<u8>, count: u64) -> Option<u64> needs { std.sys.Net, std.sys.Poll } {
     defer { std.sys.Net.close_quiet(move conn) }
-    std.sys.Net.set_nonblocking(conn, true) catch { _ => return .None }
-    let buf = std.bytes.Bytes.with_capacity(1024)
-    let head = ""
-    while !head.contains("\r\n\r\n") {
-        if buf.len() > 8192 || !readable(conn, 2_000_000_000) { return .None }
-        let got = std.sys.Net.recv_upto(conn, mut buf, 4096) catch { _ => return .None }
-        if got == 0 { return .None }
-        head = std.text.from_utf8_lossy(buf.view_of())
-    }
+    let head = request(conn)
     std.sys.Net.set_nonblocking(conn, false) catch { _ => return .None }
     let .Some((i, whole)) = wanted(head, mark, count) else {
         let _ = try std.sys.Net.send(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -186,6 +179,20 @@ priv fn hand(move conn: std.os.Fd, mark: str, sound: Vec<u8>, count: u64) -> Opt
     if !whole { return .None }
     std.sys.Net.send(conn, sound) catch { _ => return .None }
     .Some(i)
+}
+
+/// The head of a request, or nothing. The connection does not block afterwards.
+pub fn request(conn: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll } {
+    std.sys.Net.set_nonblocking(conn, true) catch { _ => return "" }
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    let head = ""
+    while !head.contains("\r\n\r\n") {
+        if buf.len() > 8192 || !readable(conn, 2_000_000_000) { return "" }
+        let got = std.sys.Net.recv_upto(conn, mut buf, 4096) catch { _ => return "" }
+        if got == 0 { return "" }
+        head = std.text.from_utf8_lossy(buf.view_of())
+    }
+    head
 }
 
 /// The room whose sound a request asks for, and whether it wants more than the head.

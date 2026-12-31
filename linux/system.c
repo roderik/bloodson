@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -207,4 +209,69 @@ uint64_t bloodson_vault_read(const uint8_t *file, uint64_t fn, uint8_t *out, uin
     while (n < room && ((r = read(fd, out + n, room - n)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) n += (uint64_t)r;
     close(fd);
     return r < 0 || n == room ? UINT64_MAX : n;
+}
+
+// What this computer plays, recorded with the tool of PulseAudio, which PipeWire has as well.
+static int sound_fd = -1;
+static pid_t sound_pid;
+static double sound_tone = -1;
+
+void bloodson_sound_close(void) {
+    if (sound_fd >= 0) close(sound_fd);
+    if (sound_pid > 0) { kill(sound_pid, SIGTERM); waitpid(sound_pid, NULL, 0); }
+    sound_fd = -1;
+    sound_pid = 0;
+    sound_tone = -1;
+}
+
+uint32_t bloodson_sound_open(uint32_t test) {
+    bloodson_sound_close();
+    if (test) { sound_tone = 0; return 44100; }
+    if (access("/usr/bin/parec", X_OK)) return 0;
+    int p[2];
+    if (pipe2(p, O_CLOEXEC)) return 0;
+    pid_t it = fork();
+    if (it == 0) {
+        int none = open("/dev/null", O_RDWR);
+        dup2(none, 0);
+        dup2(p[1], 1);
+        dup2(none, 2);
+        execl("/usr/bin/parec", "parec", "--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40", (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    if (it < 0) { close(p[0]); return 0; }
+    sound_fd = p[0];
+    sound_pid = it;
+    // Without a sound server it ends at once.
+    struct pollfd w = {sound_fd, POLLIN, 0};
+    if (poll(&w, 1, 400) > 0 && (w.revents & POLLHUP) && !(w.revents & POLLIN)) { bloodson_sound_close(); return 0; }
+    return 44100;
+}
+
+uint64_t bloodson_sound_read(uint8_t *out, uint64_t room, uint64_t ms) {
+    static size_t held;
+    static uint8_t odd[4];
+    if (sound_tone >= 0) {
+        usleep((useconds_t)(ms * 1000));
+        uint64_t n = 0;
+        for (; n < 44100 * ms / 1000 && (n + 1) * 4 <= room; n++) {
+            // A quiet triangle of 220 Hz.
+            double at = sound_tone - (long)sound_tone, v = (at < 0.5 ? 4 * at - 1 : 3 - 4 * at) * 2000;
+            int16_t both[2] = {(int16_t)v, (int16_t)v};
+            memcpy(out + n * 4, both, 4);
+            sound_tone += 220.0 / 44100;
+        }
+        return n * 4;
+    }
+    if (sound_fd < 0 || room < 8) return 0;
+    struct pollfd w = {sound_fd, POLLIN, 0};
+    if (poll(&w, 1, (int)ms) <= 0) return 0;
+    memcpy(out, odd, held);
+    ssize_t got = read(sound_fd, out + held, room - held);
+    if (got <= 0) { usleep((useconds_t)(ms * 1000)); return 0; }
+    size_t all = held + (size_t)got, whole = all / 4 * 4;
+    held = all - whole;
+    memcpy(odd, out + whole, held);
+    return whole;
 }

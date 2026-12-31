@@ -534,3 +534,16 @@ test "an announcement goes to the chosen rooms at its own volume" {
     update(mut s, .Say)
     if s.says[1] is .Say { rooms, .. } { assert rooms == s.rooms() && rooms.len() > s.members().len() }
 }
+
+test "the sound of this computer starts and stops with the same button" {
+    let s = bloodson.demo.state("")
+    let at = s.now.index
+    update(mut s, .Cast)
+    if s.casts[0] is .Start { host, track, trial, .. } { assert host == s.host && track == at && !trial } else { assert false }
+    hear(mut s, .Casting { host: s.host.clone() })
+    s.casts.clear()
+    update(mut s, .Cast)
+    assert s.casts.len() == 1 && s.casts[0] is .Stop
+    hear(mut s, .Casting { host: "" })
+    assert s.casting.is_empty()
+}

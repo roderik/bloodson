@@ -74,6 +74,8 @@ pub enum Msg {
     MuteRoom(u64)
     /// Opens the panel for an announcement.
     Announce
+    /// Plays the sound of this computer in the chosen group, or stops it.
+    Cast
     SayAll(bool)
     SayLevel(f32)
     Say
@@ -275,6 +277,9 @@ pub struct State {
     pub asking: bool = false
     pub clerks: Vec<bloodson.clerk.Ask> = []
     pub says: Vec<bloodson.herald.Ask> = []
+    pub casts: Vec<bloodson.caster.Ask> = []
+    /// The player that plays the sound of this computer, or none.
+    pub casting: str = ""
     /// Whether an announcement goes to every room, and how loud it is.
     pub say_all: bool = false
     pub say_level: u64 = 20
@@ -710,6 +715,15 @@ pub fn update(mut s: State, move msg: Msg) {
             // Loud enough to be heard over music, never louder than a normal voice in the room.
             s.say_level = std.num.clamp(s.now.volume, 15, 40)
             s.panel = .Announce
+        }
+        .Cast => {
+            s.trouble = ""
+            s.panel = .None
+            if !s.casting.is_empty() { s.casts.push(.Stop); return }
+            if !s.ready() { return }
+            let host = s.host.clone()
+            let coordinator = s.coordinator.clone()
+            s.casts.push(.Start { host, coordinator, track: s.now.index, trial: false })
         }
         .SayAll(all) => s.say_all = all
         .SayLevel(x) => s.say_level = (std.num.clamp(x, 0.0, 1.0) * 100.0).round().to_u64()
@@ -1382,6 +1396,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
         .Playlists { list } => { let changed = s.lists != list; s.lists = list.clone(); changed }
+        .Casting { host } => { let changed = s.casting != host; s.casting = host.clone(); changed }
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
         .Levels { levels } => if s.hold.levels == 0 && s.levels != levels { s.levels = levels.clone(); true } else { false }
         .Sound { member_host, sound } => if member_host == s.sound_room { let visible = !s.sound_known || s.sound != sound; s.sound = sound; s.sound_known = true; visible } else { false }

@@ -1,0 +1,178 @@
+/// Plays what this computer plays on the speakers. The leading speaker fetches an endless sound from
+/// this computer, which listens for it only until the sound stops.
+namespace bloodson.caster
+
+pub shareable extern service SoundSys {
+    /// Starts recording and returns samples a second, or 0 when it cannot. `trial` makes a quiet tone instead.
+    fn open(trial: u32) -> u32 = "bloodson_sound_open"
+    /// Waits up to `ms` and returns the bytes put in `out`: 16 bits, left and right.
+    fn read(mut out: [u8], ms: u64) -> u64 = "bloodson_sound_read"
+    fn close() = "bloodson_sound_close"
+}
+
+pub enum Ask {
+    /// `track` is the place in the queue to go back to, or 0 when something else played.
+    Start { host: str, coordinator: str, track: u64, trial: bool }
+    Stop
+    Quit
+}
+
+pub const TITLE: str = "This computer"
+/// How long the speaker may be gone before the sound stops.
+priv const GONE_NS: u64 = 8_000_000_000
+/// What may wait for the speaker, in bytes: a second and a half.
+priv const WAITING: u64 = 288_000
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { http.Client, SoundSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll } {
+    loop {
+        let ask = asks.recv() catch { _ => return }
+        match ask {
+            .Quit => return
+            .Stop => {}
+            .Start { host, coordinator, track, trial } => {
+                let (why, quit) = play(asks, out, host, coordinator, track, trial)
+                let _ = out.send(.Casting { host: "" })
+                if !why.is_empty() { let _ = out.send(.Trouble { text: why, order: .None }) }
+                bloodson.wake.WakeSys.ring()
+                if quit { return }
+            }
+        }
+    }
+}
+
+priv fn four(mut o: Vec<u8>, n: u64) { for k in 0..4u64 { o.push(((n >> (k * 8)) % 256).to_u8()) } }
+
+/// The start of a sound without an end. The length is the largest that players take.
+pub fn wav_head(rate: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str("RIFF") { out.push(b) }
+    four(mut out, 2_147_482_992)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    four(mut out, 16)
+    // Not compressed, two channels.
+    for b in [1u8, 0, 2, 0] { out.push(b) }
+    four(mut out, rate)
+    four(mut out, rate * 4)
+    // Four bytes for each pair of samples, 16 bits each.
+    for b in [4u8, 0, 16, 0] { out.push(b) }
+    for b in std.bytes.of_str("data") { out.push(b) }
+    four(mut out, 2_147_482_956)
+    out
+}
+
+/// Streams until told to stop, or until the speaker plays something else. Returns what went wrong and whether the app quits.
+priv fn play(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, host: str, coordinator: str, track: u64, trial: bool) -> (str, bool) needs { http.Client, SoundSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll } {
+    let closed = "The speaker cannot fetch the sound: this computer does not let Bloodson listen."
+    let .Some(own) = bloodson.events.local_ip_for(host) else { return ("This computer has no address that the speaker can reach.", false) }
+    let ip = std.sys.Ipv4Addr.parse(own) catch { _ => return ("This computer has no address that the speaker can reach.", false) }
+    let listener = std.sys.Net.listen(.V4 { ip, port: 0 }, std.sys.ListenOptions {}) catch { _ => return (closed.clone(), false) }
+    defer { std.sys.Net.close_quiet(move listener) }
+    let port = std.sys.Net.local_port(listener) catch { _ => return (closed.clone(), false) }
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => return (closed.clone(), false) }
+    let rate = SoundSys.open(if trial { 1 } else { 0 }).to_u64()
+    if rate == 0 { return (nothing(), false) }
+    defer { SoundSys.close() }
+
+    let path = "/${bloodson.herald.mark_of("${std.perf.now_ns()} $own")}/live.wav"
+    let item = bloodson.model.Item { title: TITLE.clone(), uri: "http://$own:$port$path" }
+    // The player asks for the sound while it still answers this, so the connection waits in the queue.
+    let started = try bloodson.control.play_live(host, item.uri, bloodson.catalog.describe(item, "-1", "object.item.audioItem.audioBroadcast", "RINCON_AssociatedZPUDN"))
+    if started is .Err(e) { return (e.text(), false) }
+    let _ = out.send(.Casting { host: host.clone() })
+    bloodson.wake.WakeSys.ring()
+
+    let (why, quit) = stream(asks, listener, path, rate)
+    // Only when the speaker still plays this: somebody may have chosen other music there.
+    if bloodson.player.source(host) == item.uri {
+        let back = if track > 0 { try bloodson.control.stand_at(host, coordinator, track) } else { try bloodson.control.stop(host) }
+        let _ = back
+    }
+    (why, quit)
+}
+
+priv fn nothing() -> str {
+    match std.os.target() {
+        .Linux => "The sound of this computer cannot be recorded. Install the package pulseaudio-utils."
+        _ => "The sound of this computer cannot be recorded."
+    }
+}
+
+priv fn stream(asks: std.sync.Channel<Ask>, listener: std.os.Fd, path: str, rate: u64) -> (str, bool) needs { SoundSys, std.sys.Net, std.sys.Poll } {
+    let room = Vec.filled(65_536, 0u8)
+    let conn: Option<std.os.Fd> = .None
+    let wait = std.bytes.Bytes.new()
+    let gone = std.perf.now_ns()
+    let ever = false
+    let (start, sent) = (std.perf.now_ns(), 0u64)
+    let result = ("", false)
+    loop {
+        match asks.try_recv() {
+            .Ok(.Quit) => { result = ("", true); break }
+            .Ok(.Stop) => break
+            .Ok(_) => {}
+            .Err(.Empty) => {}
+            .Err(_) => { result = ("", true); break }
+        }
+        // The speaker opens two connections and drops the first: the last one counts.
+        if (try std.sys.Net.accept_nonblocking(listener)) is .Ok(fresh) {
+            if greet(fresh, path) {
+                hang_up(move conn)
+                conn = .Some(move fresh)
+                wait = std.bytes.Bytes.new()
+                wait.push_str("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: 2147483000\r\nConnection: close\r\n\r\n")
+                wait.push_bytes(wav_head(rate))
+                ever = true
+            } else { std.sys.Net.close_quiet(move fresh) }
+        }
+        let got = SoundSys.read(mut room.items.slice_mut(0, 65_536), 20)
+        // Nothing arrives while the computer is silent, but the speaker needs sound without a gap.
+        let due = (std.perf.now_ns() - start) / 1_000_000 * rate / 1000 * 4
+        sent += got
+        let silence = if sent + rate / 2 < due { due - sent } else { 0 }
+        sent += silence
+        if conn is .None {
+            if std.perf.now_ns() - gone < GONE_NS { continue }
+            if !ever { result = ("The speaker could not fetch the sound from this computer. If your firewall asks, allow Bloodson, and try again.", false) }
+            break
+        }
+        if wait.len() + got + silence > WAITING { wait = std.bytes.Bytes.new() }
+        wait.push_bytes(room.items.slice(0, got))
+        for _ in 0..silence { wait.push_byte(0) }
+        let alive = false
+        if conn is .Some(c) { alive = pour(c, mut wait) }
+        if !alive {
+            hang_up(move conn)
+            conn = .None
+            gone = std.perf.now_ns()
+        }
+    }
+    hang_up(move conn)
+    result
+}
+
+priv fn hang_up(move conn: Option<std.os.Fd>) needs { std.sys.Net } {
+    match move conn { .Some(c) => std.sys.Net.close_quiet(move c), .None => {} }
+}
+
+/// Sends what the speaker takes now. False when it hung up.
+priv fn pour(c: std.os.Fd, mut wait: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let at: u64 = 0
+    while at < wait.len() {
+        match try std.sys.Net.send_from(c, wait, at) {
+            .Ok(n) => { if n == 0 { break }; at += n }
+            .Err(e) => { if e.kind is .WouldBlock { break }; return false }
+        }
+    }
+    if at > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(wait.view_of()[at..wait.len()])
+        wait = move rest
+    }
+    true
+}
+
+/// Reads one request, and whether it asks for this sound.
+priv fn greet(c: std.os.Fd, path: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let head = bloodson.herald.request(c)
+    head.starts_with("GET $path ")
+}

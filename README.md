@@ -93,6 +93,12 @@ The Homebrew and the Linux install put `bloodson` on your path. In a downloaded 
 
 The speakers fetch the sound from your computer. Bloodson listens for them only during those seconds, so a firewall may ask you to allow it the first time. Before it sends anything, each speaker has to prove with its maker's certificate that it is that speaker.
 
+### Play what your computer plays
+
+Pick **This computer's sound** in the room menu at the bottom left, and every sound of the computer comes out of the speakers: a video call, a game, a browser tab. It arrives about a second late, so it suits music better than films. On a Mac the computer itself is silent meanwhile, and the bars of the menu bar item show the real sound. Stop it, and the room goes back to its queue.
+
+macOS asks once for permission to record the sound. On Linux it needs `parec`, from the package `pulseaudio-utils`. Like announcements, it listens for the speaker only while it runs.
+
 ### Set the whole evening with one click
 
 A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.

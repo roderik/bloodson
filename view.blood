@@ -1079,6 +1079,9 @@ priv fn output_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c:
     v.text("note", "Choosing a room does not change its music.", v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), ..face(12.0, ui.FACE_REGULAR, c.soft) }))
     hairline(mut v, c, "rule")
     choice(mut v, c, "manage", "Group rooms…", false, .Show(.Rooms))
+    choice(mut v, c, "cast", "This computer's sound", !s.casting.is_empty(), .Cast)
+    let note = if std.os.target() is .MacOs { "Every sound, about a second late. The Mac itself is silent then." } else { "Every sound, about a second late. Turn this computer's own volume down." }
+    v.text("late", note, v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), ..face(12.0, ui.FACE_REGULAR, c.soft) }))
 }
 
 priv fn sleep_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
