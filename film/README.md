@@ -15,19 +15,27 @@ an MCP tool. The spectrum is drawn from the score in 24 frequency bands.
 | [X](renders/x.mp4) | 20s | 1920 × 1080, 60 fps | feed |
 | [LinkedIn](renders/linkedin.mp4) | 20s | 1080 × 1080, 60 fps | single |
 | [TikTok](renders/tiktok.mp4) | 20s | 1080 × 1920, 60 fps | portrait |
+| [TikTok with voiceover · prototype story](renders/tiktok-voiceover.mp4) | 20s | 1080 × 1920, 60 fps | portrait recut |
+| [TikTok with voiceover · CPU and memory](renders/tiktok-voiceover-benchmarks.mp4) | 20s | 1080 × 1920, 60 fps | portrait |
 
 [Poster](renders/poster.jpg) · [English sound captions](../docs/bloodson.vtt) · [Chapters](../docs/bloodson-chapters.vtt)
 
 X cuts from the close-up to the app at two seconds, then opens an album
 from its artist page. LinkedIn shows a week of listening history and TikTok
 jumps to a line in synced lyrics. The portrait layout keeps the UI
-away from the share controls and captions. All four editions carry the story
-through pictures and type, with no narration.
+away from the share controls and captions.
+
+The two narrated cuts share [English captions](renders/tiktok-voiceover.srt)
+and a voiceover generated with Roderik’s ElevenLabs voice. The prototype
+story follows his account of building Bloodson and ends on synced lyrics.
+The CPU and memory cut keeps the original TikTok visuals. All other editions
+use music and sound effects alone.
 
 ## Measurements on screen
 
 At 0:46 the full film compares CPU time, memory, thread count and size on disk.
-The short cuts show CPU and memory at 0:12. The measurements come from the
+The short cuts except the prototype story show CPU and memory at 0:12.
+The measurements come from the
 [README benchmark](../README.md#compared-with-the-official-app) on 31 December
 2026. Processor time is for 30 seconds of playback with the screen locked and the firewall on,
 converted to milliseconds. Memory shows physical footprint in this run.
@@ -62,6 +70,9 @@ for video in "$out/Bloodson.mp4" docs/bloodson.mp4 film/renders/*.mp4; do
     bloodshot qa --video "$video" --check-audio
 done
 ```
+
+The commands rebuild the instrumental editions. The narrated TikTok cuts
+are finished exports. The raw voice recording is private.
 
 The checked-in editions reuse unchanged footage from the previous cut.
 The commands above render every shot from source, so a rebuild can differ

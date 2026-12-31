@@ -1,0 +1,51 @@
+1
+00:00:00,280 --> 00:00:01,027
+I wanted to see
+
+2
+00:00:01,046 --> 00:00:03,117
+what the fuss about Blood was,
+
+3
+00:00:03,136 --> 00:00:04,475
+and I’m flabbergasted.
+
+4
+00:00:04,494 --> 00:00:05,172
+Twelve minutes
+
+5
+00:00:05,191 --> 00:00:06,298
+from one tiny prompt
+
+6
+00:00:06,317 --> 00:00:07,858
+to a working prototype.
+
+7
+00:00:08,261 --> 00:00:08,973
+Anyway,
+
+8
+00:00:08,992 --> 00:00:10,262
+here is Bloodson,
+
+9
+00:00:10,281 --> 00:00:11,342
+a Sonos desktop app
+
+10
+00:00:11,361 --> 00:00:12,588
+replacement I made.
+
+11
+00:00:12,900 --> 00:00:13,949
+It has more features
+
+12
+00:00:13,968 --> 00:00:15,087
+than the official app,
+
+13
+00:00:15,106 --> 00:00:16,950
+and shows lyrics too.

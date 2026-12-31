@@ -110,7 +110,8 @@ if __name__ == "__main__":
     check_video(renders / "bloodson.mp4", 1920, 1080, 60, 60)
     check_video(renders / "x.mp4", 1920, 1080, 60, 20)
     check_video(renders / "linkedin.mp4", 1080, 1080, 60, 20)
-    check_video(renders / "tiktok.mp4", 1080, 1920, 60, 20)
+    for name in ("tiktok", "tiktok-voiceover", "tiktok-voiceover-benchmarks"):
+        check_video(renders / f"{name}.mp4", 1080, 1920, 60, 20)
     web = ROOT / "docs/bloodson.mp4"
     check_video(web, 1280, 720, 30, 60)
     data = web.read_bytes()
