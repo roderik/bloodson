@@ -31,6 +31,7 @@ pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory, Speaker }
 
 pub enum Msg {
+    From(ui.Id, Msg)
     Tick
     /// Two ticks in one, while nothing on screen needs the finer step.
     CalmTick
@@ -262,6 +263,7 @@ pub struct State {
     pub keeps: Vec<bloodson.keeper.Ask> = []
     pub look: bloodson.look.Look = bloodson.look.Look {}
     pub panel: Panel = .None
+    pub opener: ui.Id = ui.Id.none()
     pub levels: Vec<bloodson.worker.Level> = []
     /// The picked search result.
     pub picked_found: Option<(Shelf, u64)> = .None
@@ -862,6 +864,11 @@ priv fn set_volume(mut s: State, level: u64) {
 
 pub fn update(mut s: State, move msg: Msg) {
     match msg {
+        .From(id, action) => {
+            let was = s.panel
+            update(mut s, action.clone())
+            if was == .None && s.panel != .None { s.opener = id }
+        }
         .Wake => {}
         .SecondTick => {
             if s.now.state == .Playing {

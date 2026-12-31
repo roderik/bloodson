@@ -329,14 +329,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             }
         },
         |id, s, mut v| if id == .Mini { bloodson.view.mini(s, mut v) } else { bloodson.view.draw(s, mut v) },
-        |mut s, move msg, mut cmds| {
-            let find = msg is .Show(.Search)
-            let was = s.panel
-            bloodson.app.update(mut s, move msg)
-            if find { cmds.focus(bloodson.view.find_id()) }
-            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename || s.panel == .Announce) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
-            if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
-        },
+        dispatch,
     ) {
         if r.has_open_error(.Main) { return 2 }
         if wake_fd >= 0i32 { bloodson.wake.WakeSys.drain() }
@@ -437,4 +430,17 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     }
     if lines is .Some(l) { part(mut s, l) }
     0
+}
+
+fn dispatch(mut s: bloodson.app.State, move msg: bloodson.app.Msg, mut cmds: ui.Cmds<bloodson.app.Msg>) {
+    let find = msg is .Show(.Search)
+    let was = s.panel
+    bloodson.app.update(mut s, move msg)
+    if find { cmds.focus(bloodson.view.find_id()) }
+    if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename || s.panel == .Announce) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+    if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
+    if was != .None && s.panel == .None {
+        if !find && !s.opener.is_none() { cmds.focus(s.opener) }
+        s.opener = ui.Id.none()
+    }
 }

@@ -263,3 +263,16 @@ test "volume buttons step by one and stop at the limits" {
         assert s.outbox.len() == 1 && s.outbox[0] is .Volume
     }
 }
+
+test "closing a panel focuses the button that opened it" {
+    let s = bloodson.demo.state("queue")
+    let scene = frame(s, 1080.0, 720.0)
+    let id = root().child("detail").child("body").index(1).child("bar").child("save")
+    scene.input_with(mut s, .Activate { id }, draw) { mut s, move msg, move cmds => bloodson.dispatch(mut s, move msg, mut cmds); move cmds }
+    assert s.panel == .Save && s.opener == id
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Escape }, draw) { mut s, move msg, move cmds => bloodson.dispatch(mut s, move msg, mut cmds); move cmds }
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.panel == .None && scene.focused() == id
+}

@@ -71,6 +71,15 @@ priv fn say(mut v: ui.View<bloodson.app.Msg>, key: str, text: str, width: f32, s
     v.text_box(key, text, .Fixed { pt: width }, .Fixed { pt: h }, st)
 }
 
+/// Keep the exact instance, including the row, when a control opens a panel.
+priv fn origin(id: ui.Id, move msg: bloodson.app.Msg) -> bloodson.app.Msg {
+    match msg {
+        .Toggle(_) | .OpenSound(_) | .Command | .KeepNow | .KeepFound(_, _) | .KeepRow(_) | .AskRename
+        | .EditGroup | .Announce | .NewAlarm | .EditAlarm(_) | .NewScene => .From(id, move msg)
+        _ => move msg
+    }
+}
+
 /// A round button with a symbol. A switched-on mode shows a dot as well as a colour.
 priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, symbol: str, side: f32, on: bool, move msg: bloodson.app.Msg) {
     let glyph = if side >= 36.0 { 20.0 } else { 15.0 }
@@ -78,7 +87,7 @@ priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, sym
         let st = v.style(ui.Style {
             corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16))
         })
-        v.button_box("action", "", .Fill, .Fill, st, move msg)
+        v.button_box("action", "", .Fill, .Fill, st, origin(v.scope_id().child("action"), move msg))
         v.describe_label(label)
         v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -117,7 +126,7 @@ priv fn push(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, str
         radius: 8.0, squircle: true, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, over, 0.08)), pressed_bg: .Some(ui.Color.over_srgb(base, over, 0.16))
         border_w: if strong { 0.0 } else { 1.0 }, border: .Some(c.hair), pad: ui.Insets.xy(12.0, 6.0), text_align: .Some(.Center), ..face(13.0, ui.FACE_MEDIUM, over)
     })
-    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, move msg)
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, origin(v.scope_id().child(key), move msg))
 }
 
 /// What a slider counts, for people who hear the screen.
@@ -277,7 +286,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     v.key(.Up, cmd, .VolumeBy(3))
     v.key(.Down, cmd, .VolumeBy(-3))
     if s.undo.can() && s.section != .Search { v.key(.Char { ch: 'z' }, cmd, .Undo) }
-    v.key(.Char { ch: 'k' }, cmd, .Command)
+    v.key(.Char { ch: 'k' }, cmd, .From(ui.key("window").child("root").child("detail").child("header").child("tools").child("command").child("action"), .Command))
     v.key(.Char { ch: 'f' }, cmd, .Show(.Search))
     v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
     let pages: [bloodson.app.Section; 9] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services]
@@ -371,7 +380,7 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
         hairline(mut v, c, "rule")
         let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(c.text.with_alpha(0.07)) })
         v.row("where", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
-            v.on_click(.Toggle(.Output))
+            v.on_click(.From(v.scope_id(), .Toggle(.Output)))
             v.describe_click_label("Playing in $place. Choose another room")
             bloodson.symbols.draw(mut v, "sym", if all.len() > 1 { "hifispeaker.2.fill" } else { "hifispeaker.fill" }, 22.0, 17.0, ui.FACE_MEDIUM, c.lead)
             v.col("names", ui.Box { w: .Fixed { pt: 116.0 }, gap: 1.0 }) { mut v =>
