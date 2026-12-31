@@ -6,8 +6,10 @@ namespace bloodson.update
 
 pub const REPO: str = "roderik/bloodson"
 pub const BUNDLE_ID: str = "app.bloodson"
-/// SHA-1 of the release signing certificate, the form a code requirement names it in.
+/// SHA-1 of the project's own certificate, which signed the versions before Apple notarized them.
 pub const SIGNER: str = "99961a5a9c854c205c7f76da1ad79878b0594c23"
+/// Apple's name for the team whose Developer ID signs the notarized versions.
+pub const TEAM: str = "ZWAKJD4NQ4"
 
 /// Public half of the key that `scripts/sign-archives.sh` signs the Linux and Windows archives with.
 pub const KEY: str = "d50d1824e5dc50d77a7ad72a9c73620a94bd1b7fa2813e121bd3cd984ff6cfc0"
@@ -73,7 +75,12 @@ pub fn bundle_of(path: str) -> Option<str> {
     if path.ends_with(".app$tail") { .Some(path[0..path.len() - tail.len()].clone()) } else { .None }
 }
 
-pub fn requirement() -> str { "identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGNER\"" }
+/// The code requirement an update has to meet. The two numbered fields are Apple's marks for a Developer ID certificate, so that no other kind of
+/// certificate of the team passes.
+pub fn requirement() -> str {
+    let apple = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM\""
+    "identifier \"$BUNDLE_ID\" and (certificate leaf = H\"$SIGNER\" or ($apple))"
+}
 
 /// Runs a program of the system and returns what it wrote.
 pub fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
