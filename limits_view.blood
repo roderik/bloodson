@@ -57,7 +57,7 @@ priv fn limit_line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
         if m.host != s.sound_room { continue }
         v.row("limit", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0 }) { mut v =>
             let own = bloodson.limits.find(s.limits, m.uuid)
-            say(mut v, "what", if own is .Some(x) { x.words() } else { "No highest volume" }, 236.0, 13.0, ui.FACE_REGULAR, c.text)
+            say(mut v, "what", if own is .Some(x) { x.words() } else { "No highest volume" }, 214.0, 13.0, ui.FACE_REGULAR, c.text)
             v.space()
             push(mut v, c, "set", if own.is_some() { "Change…" } else { "Set limit…" }, false, .Limit(.Open { room: m.uuid.clone() }))
         }
