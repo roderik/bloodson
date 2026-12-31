@@ -67,7 +67,7 @@ priv fn limit_line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
 priv fn limit_slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, value: str, ratio: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg) {
     v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         v.text_box("label", label, .Fixed { pt: 90.0 }, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
-        slider(mut v, c, "slide", "$label $value", ratio, 220.0, step, units) { r => change(r) }
+        slider(mut v, c, "slide", "$label $value", ratio, 200.0, step, units) { r => change(r) }
         v.text_box("num", value, .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
     }
 }
@@ -80,9 +80,9 @@ priv fn limit_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
             for m in all { choice(mut v, c, m.uuid, fit(mut v, m.name, 310.0, 13.0, ui.FACE_SEMIBOLD), m.uuid == x.room, .Limit(.Room { room: m.uuid.clone() })) }
         }
     }
-    limit_slider(mut v, c, "top", "No louder than", "${x.top}", x.top.to_f32() / 100.0, 0.01, Units {}) { r => .Limit(.Top { ratio: r }) }
+    limit_slider(mut v, c, "top", "At most", "${x.top}", x.top.to_f32() / 100.0, 0.01, Units {}) { r => .Limit(.Top { ratio: r }) }
     v.row("when", ui.Box { justify: .Center, gap: 6.0 }) { mut v =>
-        segment(mut v, c, "times", "At times", !x.always, .Limit(.Always { on: false }))
+        segment(mut v, c, "times", "Hours", !x.always, .Limit(.Always { on: false }))
         segment(mut v, c, "always", "Always", x.always, .Limit(.Always { on: true }))
     }
     if !x.always {

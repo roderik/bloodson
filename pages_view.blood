@@ -4,7 +4,7 @@ namespace bloodson.view
 /// Text that opens a page.
 priv fn link(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, text: str, label: str, width: f32, size: f32, move msg: bloodson.app.Msg) {
     let st = v.style(ui.Style {
-        radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16)), hover_color: .Some(c.lead)
+        radius: 5.0, pad: ui.Insets.xy(0.0, 2.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16)), hover_color: .Some(c.lead)
         text_align: .Some(.Left), ..face(size, ui.FACE_REGULAR, c.soft)
     })
     v.button_box(key, fit(mut v, text, width, size, ui.FACE_REGULAR), .Fixed { pt: width }, .Fixed { pt: std.f32.ceil(size * 1.6) }, st, move msg)

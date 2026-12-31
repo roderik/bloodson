@@ -37,8 +37,8 @@ pub fn glyph(name: str) -> str {
         "backward.fill" => "\u{e15f}"
         "forward.fill" => "\u{e160}"
         "shuffle" => "\u{e15e}"
-        // The font has no clock with an arrow; its two arrows stand for playing again.
-        "repeat" | "clock.arrow.circlepath" => "\u{e146}"
+        "repeat" => "\u{e146}"
+        "clock.arrow.circlepath" => "\u{e1f5}"
         "repeat.1" => "\u{e1fd}"
         "minus.circle" => "\u{e07e}"
         "line.3.horizontal" => "\u{e115}"
