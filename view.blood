@@ -244,6 +244,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Command => command_panel(s, mut v, c)
             .Keep => sheet(mut v, c, "Keep “${short_title(s.keeping.title)}”", 400.0) { mut v => keep_panel(s, mut v, c) }
             .Rename => sheet(mut v, c, "Rename the playlist", 380.0) { mut v => rename_panel(s, mut v, c) }
+            .Announce => sheet(mut v, c, "Announce", 400.0) { mut v => announce_panel(s, mut v, c) }
             .DropList => sheet(mut v, c, "Delete this playlist?", 380.0) { mut v => drop_list_panel(s, mut v, c) }
             .Clear => sheet(mut v, c, "Clear the queue?", 380.0) { mut v => clear_panel(s, mut v, c) }
             .DropAlarm => sheet(mut v, c, "Delete this alarm?", 380.0) { mut v => drop_panel(s, mut v, c) }
@@ -759,9 +760,10 @@ priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
                     v.describe_heading()
                     if here { v.text("here", "Controlled by this window", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
                     v.space()
-                    if !here {
-                        push(mut v, c, "pick", "Control this", false, .PickRoom(g))
-                        } else if s.rooms().len() > 1 { push(mut v, c, "group", "Group rooms…", false, .EditGroup) }
+                    if here {
+                        push(mut v, c, "say", "Announce…", false, .Announce)
+                        if s.rooms().len() > 1 { push(mut v, c, "group", "Group rooms…", false, .EditGroup) }
+                    } else { push(mut v, c, "pick", "Control this", false, .PickRoom(g)) }
                 }
                 if !here { return }
                 for m in 0..s.groups[g].members.len() { room_row(s, mut v, c, g, m, w - 36.0) }
@@ -1275,6 +1277,29 @@ priv fn rename_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c:
     v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
         push(mut v, c, "no", "Cancel", false, .ClosePanel)
         push(mut v, c, "yes", "Rename", true, .RenameList)
+    }
+}
+
+priv fn announce_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    v.text("what", "The voice of this computer says it, and the music goes on.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    let id = v.scope_id().child("name")
+    let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+    v.text_field("name", "Dinner is ready", s.name, .{ style: st }, |move change| .Naming(move change))
+    v.key(.Enter, ui.Mods {}, .Say)
+    if s.groups.len() > 1 {
+        v.col("where", ui.Box { style: v.style(ui.Style { radius: 10.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.all(4.0) }) }) { mut v =>
+            choice(mut v, c, "here", fit(mut v, current_name(s), 320.0, 13.0, ui.FACE_SEMIBOLD), !s.say_all, .SayAll(false))
+            choice(mut v, c, "all", "Every room", s.say_all, .SayAll(true))
+        }
+    }
+    v.row("loud", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.text("head", "Volume", v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+        slider(mut v, c, "level", "Volume of the announcement", s.say_level.to_f32() / 100.0, 250.0, 0.01, Units {}) { x => .SayLevel(x) }
+        v.text_box("num", "${s.say_level}", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+    }
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Say it", true, .Say)
     }
 }
 

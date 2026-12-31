@@ -15,6 +15,10 @@ pub shareable extern service NetSys {
     ) -> u64 = "bloodson_net_send"
 
     fn take(handle: u64, mut dst: [u8]) = "bloodson_net_take"
+
+    /// Sends JSON to a speaker that must prove to be `name` with a certificate signed by `maker` (macOS only).
+    /// Returns the HTTP status, 0 without an answer, or 3 when the proof fails.
+    fn tell(url: [u8], name: [u8], maker: [u8], key: [u8], body: [u8]) -> u32 = "bloodson_net_tell"
 }
 
 priv struct Slot {

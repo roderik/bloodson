@@ -75,16 +75,23 @@ The same program works without a window:
 bloodson play jazz in the kitchen at 20
 bloodson search miles davis
 bloodson now
+bloodson say dinner is ready in all rooms at 25%
 bloodson help
 ```
 
-`bloodson mcp` serves an agent over the Model Context Protocol. It can see what plays, search, play, add to the queue, and set the volume and the sleep timer. For Claude Code:
+`bloodson mcp` serves an agent over the Model Context Protocol. It can see what plays, search, play, add to the queue, announce something, and set the volume and the sleep timer. For Claude Code:
 
 ```sh
 claude mcp add bloodson -- bloodson mcp
 ```
 
 The Homebrew and the Linux install put `bloodson` on your path. In a downloaded Mac app it is `Bloodson.app/Contents/MacOS/Bloodson`. On Windows only `mcp` and output to a file or a pipe are shown.
+
+### Call everybody to dinner
+
+**Announce…** on the Rooms page says a sentence in one room, a group or the whole house, at its own volume. The music goes on. The voice is the one of your computer, so the words go to no service. On Linux it needs the package `espeak-ng`.
+
+The speakers fetch the sound from your computer. Bloodson listens for them only during those seconds, so a firewall may ask you to allow it the first time. Before it sends anything, each speaker has to prove with its maker's certificate that it is that speaker.
 
 ### Set the whole evening with one click
 

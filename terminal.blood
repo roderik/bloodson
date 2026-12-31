@@ -8,7 +8,7 @@ pub struct Request { pub verb: str = "", pub what: str = "", pub room: str = "",
 
 pub enum Error { Why { text: str } }
 
-priv const VERBS: [str; 18] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "mcp", "help"]
+priv const VERBS: [str; 19] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "say", "mcp", "help"]
 
 /// Whether the first word after the program's name asks for this instead of the window.
 pub fn knows(word: str) -> bool {
@@ -28,11 +28,14 @@ pub const HELP: str = "Controls the Sonos speakers on your network.
   bloodson pause | next | previous | mute | unmute
   bloodson volume 20
   bloodson sleep 30                  stop after 30 minutes, 0 keeps playing
+  bloodson say WORDS                 announce it while the music goes on
   bloodson favorites | playlists | queue
   bloodson mcp                       serve an agent over standard input and output
 
 End with `in ROOM` for one room and its group, and `play` also with `at 20` for the volume:
   bloodson play jazz in the kitchen at 20
+`say` takes the whole name of a room, or `in all rooms`, and a volume only with a percent sign:
+  bloodson say dinner is ready in all rooms at 25%
 Scripts better use `--room NAME` at the end: it fails when there is no such room.
 "
 
@@ -48,14 +51,16 @@ pub fn read(words: Vec<str>, rooms: Vec<str>) -> Request {
     for i in 1..end { for w in words[i].split(" ") { if !w.is_empty() { rest.push(w.clone()) } } }
     let n = rest.len()
     if n >= 2 && rest[n - 2] == "at" {
-        let number: Option<u64> = try std.num.parse_u64(rest[n - 1].replace("%", ""))
+        // A sentence may well end in “at 8”.
+        let number: Option<u64> = if out.verb == "say" && !rest[n - 1].ends_with("%") { .None } else { try std.num.parse_u64(rest[n - 1].replace("%", "")) }
         if number is .Some(level) { if level <= 100 { out.level = .Some(level); rest.truncate(n - 2) } }
     }
     for i in 0..rest.len() {
         if !out.room.is_empty() || rest[i] != "in" || i + 1 >= rest.len() { continue }
         let place = joined(rest, i + 1)
         if place.starts_with("the ") { place = place[4..place.len()].clone() }
-        if place_in(rooms, place).is_some() { out.room = place; rest.truncate(i); break }
+        let known = if out.verb == "say" { named(rooms, place) } else { place_in(rooms, place).is_some() }
+        if known { out.room = place; rest.truncate(i); break }
     }
     out.what = joined(rest, 0)
     out
@@ -65,6 +70,15 @@ priv fn joined(words: Vec<str>, from: u64) -> str {
     let out = ""
     for i in from..words.len() { if !out.is_empty() { out.push(" ") }; out.push(words[i]) }
     out
+}
+
+pub const EVERYWHERE: str = "all rooms"
+
+priv fn named(rooms: Vec<str>, place: str) -> bool {
+    let p = place.lower()
+    if p == EVERYWHERE { return true }
+    for r in rooms { if r.lower() == p { return true } }
+    false
 }
 
 /// The room that `place` names: by its whole name, then by the start, then by any part.
@@ -78,7 +92,7 @@ pub fn place_in(rooms: Vec<str>, place: str) -> Option<u64> {
 }
 
 /// What is needed to reach the speakers, kept between the requests of an agent.
-struct Link { seed: str = "", file: str = "", coordinator: str = "", country: str = "US" }
+struct Link { seed: str = "", file: str = "", cache: str = "", coordinator: str = "", country: str = "US" }
 
 priv fn why(text: str) -> Error { Error.Why { text: text.clone() } }
 
@@ -127,7 +141,7 @@ priv fn block(items: Vec<bloodson.model.Item>, none: str) -> str {
 }
 
 /// Carries out one request and says what happened.
-priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { Error } {
+priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } fails { Error } {
     let gs = homes(mut l)?
     if r.verb == "rooms" {
         let out = ""
@@ -138,6 +152,19 @@ priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, s
             out.push(listed(own))
         }
         return out
+    }
+    if r.verb == "say" {
+        let rooms: Vec<bloodson.model.Member> = []
+        if r.room.lower() == EVERYWHERE {
+            for g in gs { for m in g.members { rooms.push(m.clone()) } }
+        } else {
+            // A named room alone hears it, not the rooms that play along.
+            let g = group_of(l, gs, r.room)?
+            let at = place_in(names(gs), r.room)
+            for m in g.members { if at.is_none() || names(gs)[at ?? 0] == m.name { rooms.push(m.clone()) } }
+        }
+        bloodson.herald.say(r.what, rooms, r.level, l.cache) catch { bloodson.herald.Error.Why { text } => fail why(text) }
+        return "Said in ${bloodson.herald.names(rooms)}"
     }
     let g = group_of(l, gs, r.room)?
     act(l, g, r) catch {
@@ -252,12 +279,12 @@ priv fn take(mut out: Vec<(str, bloodson.model.Item)>, kind: str, items: Vec<blo
 }
 
 priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
-    let l = Link { seed: bloodson.memory.load(file), file: file.clone(), country: country.clone() }
+    let l = Link { seed: bloodson.memory.load(file), file: file.clone(), cache: cache.clone(), country: country.clone() }
     if bloodson.cache.recall(cache) is .Some(last) { l.coordinator = last.coordinator.clone() }
     l
 }
 
-pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
     let l = link(file, cache, country)
     if args[0] == "mcp" { serve(mut l); return 0 }
@@ -284,7 +311,8 @@ priv const TOOLS: str = r#"[
 {"name":"add","description":"Puts the best match for some words at the end of the queue.","inputSchema":{"type":"object","properties":{"what":{"type":"string"},"room":{"type":"string"}},"required":["what"]}},
 {"name":"control","description":"Pauses or resumes the music, changes the track, or mutes.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["pause","resume","next","previous","mute","unmute"]},"room":{"type":"string"}},"required":["action"]}},
 {"name":"volume","description":"Sets the volume of a room and the rooms that play along. 15 to 30 is usual; ask before you go higher.","inputSchema":{"type":"object","properties":{"level":{"type":"integer","minimum":0,"maximum":100},"room":{"type":"string"}},"required":["level"]}},
-{"name":"sleep","description":"Stops the music after some minutes. 0 takes the timer away.","inputSchema":{"type":"object","properties":{"minutes":{"type":"integer","minimum":0,"maximum":720},"room":{"type":"string"}},"required":["minutes"]}}
+{"name":"sleep","description":"Stops the music after some minutes. 0 takes the timer away.","inputSchema":{"type":"object","properties":{"minutes":{"type":"integer","minimum":0,"maximum":720},"room":{"type":"string"}},"required":["minutes"]}},
+{"name":"announce","description":"Says a sentence aloud in a room with a computer voice, over the music, which goes on. People there hear it at once.","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":600},"room":{"type":"string","description":"Name of a room, or 'all rooms'. Leave out for the group used last."},"volume":{"type":"integer","minimum":0,"maximum":100,"description":"Leave out for the volume the room has. 20 to 30 is heard over music."}},"required":["text"]}}
 ]"#
 
 priv fn word(v: std.json.Value, key: str) -> str {
@@ -304,6 +332,7 @@ pub fn request_of(tool: str, args: std.json.Value) -> Option<Request> {
             r.verb = word(args, "action")
             match r.verb { "pause" | "resume" | "next" | "previous" | "mute" | "unmute" => {}, _ => return .None }
         }
+        "announce" => { r.verb = "say"; r.what = word(args, "text"); r.level = try std.num.parse_u64(word(args, "volume")); if r.level is .Some(n) { if n > 100 { return .None } } }
         "volume" => r.what = word(args, "level")
         "sleep" => r.what = word(args, "minutes")
         _ => return .None
@@ -318,7 +347,7 @@ priv fn failed(id: str, code: i64, text: str) -> str { "{\"jsonrpc\":\"2.0\",\"i
 priv fn said(text: str, bad: bool) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}" }
 
 /// The answer to one line. Nothing for a notification.
-priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
     let v = std.json.decode_value_bytes(std.bytes.of_str(text), 32) catch { _ => return failed("null", -32700, "This is not JSON.") }
     let .Some(given) = v.get_view("id") else { return "" }
     let id = given.encode()
@@ -344,7 +373,7 @@ priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, 
 /// The longest line taken from an agent.
 priv const LINE_MAX: u64 = 1_048_576
 
-priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
     let held: Vec<u8> = []
     loop {
         let more = std.bytes.Bytes.new()

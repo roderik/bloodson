@@ -1,0 +1,28 @@
+namespace bloodson.herald
+
+test "only the sentence of this moment is handed out" {
+    assert wanted("GET /abc/1.wav HTTP/1.1\r\nHost: x\r\n\r\n", "abc", 2) == .Some((1, true))
+    assert wanted("HEAD /abc/0.wav HTTP/1.1\r\n\r\n", "abc", 2) == .Some((0, false))
+    for r in ["GET /abc/2.wav HTTP/1.1", "GET /old/0.wav HTTP/1.1", "GET / HTTP/1.1", "POST /abc/0.wav HTTP/1.1", "GET"] { assert wanted(r, "abc", 2).is_none() }
+}
+
+test "the order for a player is JSON" {
+    let v = std.json.decode_value_bytes(std.bytes.of_str(order(12, "http://10.0.0.9:5000/abc/0.wav")), 8)?
+    assert v.get("volume")?.as_u64() == .Some(12) && v.get("streamUrl")?.as_str() == .Some("http://10.0.0.9:5000/abc/0.wav")
+}
+
+test "a quote in a folder name stays inside the script" {
+    let s = windows_script("C:/Users/O'Hara/a.txt", "C:/b.wav")
+    assert s.contains("ReadAllText('C:/Users/O''Hara/a.txt')") && s.contains("$$v.Speak(")
+}
+
+test "rooms read as a sentence" {
+    let rooms: Vec<bloodson.model.Member> = []
+    for n in ["Kitchen", "Office", "Bath"] { rooms.push(bloodson.model.Member { uuid: n.clone(), name: n.clone(), host: "10.0.0.1" }) }
+    assert names(rooms) == "Kitchen, Office and Bath"
+}
+
+test "a player is known by its serial number" {
+    assert bloodson.trust.name_of("RINCON_00112233445501400") == .Some("sonos-001122334455.local")
+    for u in ["", "RINCON_0011", "RINCON_0011223344/501400", "UUID_00112233445501400xx"] { assert bloodson.trust.name_of(u).is_none() }
+}
