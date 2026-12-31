@@ -264,6 +264,20 @@ pub fn room_volume(member_host: str) -> u64 needs { http.Client } fails { Error 
     number(call(member_host, .Rendering, "GetVolume", [instance(), bloodson.soap.arg("Channel", "Master")])?, "CurrentVolume")
 }
 
+pub fn room_muted(member_host: str) -> bool needs { http.Client } fails { Error } {
+    number(call(member_host, .Rendering, "GetMute", [instance(), bloodson.soap.arg("Channel", "Master")])?, "CurrentMute") == 1
+}
+
+/// Songs and albums of the shared music folders that match `term`. Nothing when there are no folders.
+pub fn in_library(host: str, term: str) -> Vec<bloodson.model.Item> needs { http.Client } {
+    let out: Vec<bloodson.model.Item> = []
+    for shelf in ["A:ALBUM", "A:TRACKS"] {
+        let p = browse(host, "$shelf:${bloodson.services.encoded(term)}", 0, 8) catch { _ => continue }
+        for it in p.items { out.push(it.clone()) }
+    }
+    out
+}
+
 priv fn level(doc: str, tag: str) -> i64 {
     std.num.parse_i64((bloodson.soap.field(doc, tag) ?? "0").trim()) catch { _ => 0 }
 }

@@ -39,6 +39,11 @@ pub enum Order {
     Star { item: bloodson.model.Item }
     ListPlaylists
     RoomVolume { member_host: str, level: u64 }
+    /// Like `RoomVolume`, but a rise takes its time.
+    Glide { member_host: str, level: u64 }
+    MuteRoom { member_host: str, on: bool }
+    /// Searches the shared music folders.
+    FindOwn { term: str }
     /// Asks for the sound settings of one room.
     Inspect { member_host: str, sub: bool }
     Extra { member_host: str, extra: bloodson.model.Extra, value: i64 }
@@ -60,7 +65,7 @@ pub enum Order {
 
 /// Volume of one room.
 @derive(Eq, Show)
-pub struct Level { pub uuid: str, pub volume: u64 }
+pub struct Level { pub uuid: str, pub volume: u64, pub muted: bool = false }
 
 pub enum News {
     Searching
@@ -343,6 +348,8 @@ priv fn work_loop(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Ch
                     d.brisk = BRISK
                     d.resync_at_ns = 0
                     d.levels_at_ns = 0
+                    // Sent even when unchanged: the window already shows what was asked for, also if that failed.
+                    d.last_levels.clear()
                     d.follow_at_ns = 0
                     d.rooms_at_ns = 0
                     d.sleep_at_ns = 0
@@ -507,6 +514,12 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         }
         .ListPlaylists => lists(d, out)?
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
+        .Glide { member_host, level } => bloodson.control.glide(member_host, level)?
+        .MuteRoom { member_host, on } => bloodson.control.mute_room(member_host, on)?
+        .FindOwn { term } => {
+            let items = bloodson.player.in_library(h, term)
+            if !items.is_empty() { tell(out, .Hits { term: term.clone(), hits: bloodson.services.Hits { name: "Your library", items: move items } }) }
+        }
         .Inspect { member_host, sub } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host, sub)? })
         .Extra { member_host, extra, value } => bloodson.control.set_extra(member_host, extra, value)?
         .ListFavorites => favorites(d, out)?
@@ -592,15 +605,18 @@ priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str)
 
 priv fn levels(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     let all: Vec<Level> = []
-    if d.members.len() == 1 && d.pulse_at_ns > 0 {
-        all.push(Level { uuid: d.members[0].uuid.clone(), volume: d.pulse.volume })
-    } else {
-        for m in d.members {
-            let volume = bloodson.player.room_volume(m.host) catch { _ => continue }
-            all.push(Level { uuid: m.uuid.clone(), volume })
-        }
+    // One room alone has the volume of its group, which was just read. With events on it is not read in between.
+    let alone = d.members.len() == 1 && d.pulse_at_ns > 0 && !d.sub_confirmed
+    for m in d.members {
+        let volume = if alone { d.pulse.volume } else { bloodson.player.room_volume(m.host) catch { _ => continue } }
+        all.push(Level { uuid: m.uuid.clone(), volume, muted: bloodson.player.room_muted(m.host) catch { _ => false } })
     }
-    if all.len() > 0 && all != d.last_levels {
+    if all.len() == 0 { return }
+    // Somebody muted or unmuted the group elsewhere: the rest is read again on the next turn.
+    let silent = true
+    for l in all { if !l.muted { silent = false } }
+    if d.last_now is .Some(n) { if n.muted != silent { d.resync_at_ns = 0 } }
+    if all != d.last_levels {
         d.last_levels = all.clone()
         tell(out, .Levels { levels: move all })
     }

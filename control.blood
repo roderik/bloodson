@@ -203,6 +203,20 @@ pub fn set_room_volume(member_host: str, level: u64) needs { http.Client } fails
     run(member_host, .Rendering, "SetVolume", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredVolume", "$v")])?
 }
 
+pub fn mute_room(member_host: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    run(member_host, .Rendering, "SetMute", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredMute", flag(on))])?
+}
+
+/// Brings a room to `level`: at once when that is lower, and rising about one step a second when it is higher.
+pub fn glide(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.min(level, 100)
+    if bloodson.player.room_volume(member_host)? >= v { set_room_volume(member_host, v)?; return }
+    run(member_host, .Rendering, "RampToVolume", [
+        bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("RampType", "SLEEP_TIMER_RAMP_TYPE"), bloodson.soap.arg("DesiredVolume", "$v")
+        bloodson.soap.arg("ResetVolumeAfter", "0"), bloodson.soap.arg("ProgramURI", ""),
+    ])?
+}
+
 pub fn set_bass(member_host: str, level: i64) needs { http.Client } fails { bloodson.player.Error } {
     let v = std.num.clamp(level, -10, 10)
     run(member_host, .Rendering, "SetBass", [bloodson.soap.arg("DesiredBass", "$v")])?

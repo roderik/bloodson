@@ -71,6 +71,7 @@ pub enum Msg {
     ClosePanel
     Look(bloodson.look.Look)
     RoomVolume(u64, f32)
+    MuteRoom(u64)
     /// A click on a list row or a result: the first one selects it, a second one soon after plays it.
     Click(u64)
     ClickFound(Shelf, u64)
@@ -392,6 +393,12 @@ pub fn State.level_of(s: State, uuid: str) -> Option<u64> {
     .None
 }
 
+/// Whether the room is muted.
+pub fn State.quiet(s: State, uuid: str) -> bool {
+    for l in s.levels { if l.uuid == uuid { return l.muted } }
+    false
+}
+
 pub fn State.on_queue(s: State) -> bool { (s.section == .Queue || s.section == .Now) && s.path.is_empty() }
 
 /// The small cover for an entry, when it has arrived.
@@ -616,6 +623,7 @@ priv fn ask(mut s: State) {
         for a in s.accounts { accounts.push((a.0, a.1.clone())) }
         s.clerks.push(.Search { term: term.clone(), accounts })
     }
+    if s.finding && s.ready() { s.outbox.push(.FindOwn { term: term.clone() }) }
     if s.finding { s.asks.push(.Search { term, country, account }) }
 }
 
@@ -826,7 +834,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Command | .Wish(_) | .WishBy(_) | .Do(_) | .DoPicked | .Find(_) => wish(mut s, move msg)
         .PlayFavorite(i) => if i < s.favorites.len() && s.ready() { let item = s.favorites[i].clone(); if playable(mut s, item) { send(mut s, .PlayItem { item }) } }
         .Night | .Speech | .Surround | .Sub | .SubLevel(_) => if s.ready() && s.sound_known { cinema(mut s, msg) }
-        .RoomVolume(_, _) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
+        .RoomVolume(_, _) | .MuteRoom(_) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
         _ => if s.ready() { transport(mut s, msg) }
     }
 }
@@ -974,6 +982,14 @@ priv fn tune(mut s: State, msg: Msg) {
             for k in 0..s.levels.len() { if s.levels[k].uuid == all[i].uuid { s.levels[k].volume = volume } }
             s.hold.levels = HOLD
             send(mut s, .RoomVolume { member_host: all[i].host.clone(), level: volume })
+        }
+        .MuteRoom(i) => {
+            let all = s.members()
+            if i >= all.len() { return }
+            let on = !s.quiet(all[i].uuid)
+            for k in 0..s.levels.len() { if s.levels[k].uuid == all[i].uuid { s.levels[k].muted = on } }
+            s.hold.levels = HOLD
+            send(mut s, .MuteRoom { member_host: all[i].host.clone(), on })
         }
         .OpenSound(i) => {
             let all = s.members()

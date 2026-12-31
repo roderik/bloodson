@@ -423,6 +423,8 @@ test "a search asks the chosen services and shows only answers to the newest wor
     s.accounts = [(9005, "4")]
     update(mut s, .Find("moon"))
     assert s.more.is_empty() && s.asking && s.clerks[0] is .Search { term: "moon", .. }
+    assert s.outbox.len() == 1 && s.outbox[0] is .FindOwn { .. }
+    s.outbox.clear()
     hear(mut s, .Hits { term: "sun", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music" } })
     assert s.more.is_empty()
     hear(mut s, .Hits { term: "moon", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music", items: [bloodson.model.Item { id: "artist/3", title: "Moon", container: true }] } })
@@ -504,4 +506,13 @@ test "a song goes into a playlist or the favorites, radio only into the favorite
     s.outbox.clear()
     update(mut s, .Star)
     assert s.outbox[0] is .Drop { .. } && s.undo.can()
+}
+
+test "one room is muted and the others play on" {
+    let s = home()
+    hear(mut s, .Levels { levels: [bloodson.worker.Level { uuid: "RINCON_1", volume: 5 }, bloodson.worker.Level { uuid: "RINCON_2", volume: 5 }] })
+    update(mut s, .MuteRoom(1))
+    assert s.outbox[0] is .MuteRoom { member_host: "10.0.0.2", on: true } && s.quiet("RINCON_2") && !s.quiet("RINCON_1")
+    update(mut s, .MuteRoom(1))
+    assert s.outbox[1] is .MuteRoom { on: false, .. }
 }

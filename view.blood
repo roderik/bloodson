@@ -783,8 +783,10 @@ priv fn room_row(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
         v.row("row", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 10.0 }) { mut v =>
             bloodson.symbols.draw(mut v, "sym", "hifispeaker", 20.0, 16.0, ui.FACE_MEDIUM, c.lead)
             say(mut v, "name", r.name, 140.0, 13.0, ui.FACE_MEDIUM, c.text)
-            let slide = width - 140.0 - 20.0 - 36.0 - 34.0 - 50.0
+            let slide = width - 140.0 - 20.0 - 36.0 - 34.0 - 50.0 - 42.0
             if s.level_of(r.uuid) is .Some(level) {
+                let off = s.quiet(r.uuid)
+                icon(mut v, c, "mute", if off { "Unmute ${r.name}" } else { "Mute ${r.name}" }, if off { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 32.0, false, .MuteRoom(m))
                 slider(mut v, c, "level", "Volume in ${r.name}", level.to_f32() / 100.0, slide, 0.01, Units {}) { x => .RoomVolume(m, x) }
                 v.text_box("num", "$level", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
             } else { v.text("wait", "Reading the volume…", v.style(face(12.0, ui.FACE_REGULAR, c.soft))); v.space() }

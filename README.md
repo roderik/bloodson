@@ -33,7 +33,7 @@ Open a playlist to move, remove, rename or delete. Press **+** on any song, albu
 
 ### Search Apple Music, radio and the services you add
 
-Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers.
+Songs, albums and TuneIn stations in one search, with your own music folders when your speakers have any. Apple Music plays through the account that is already on your speakers.
 
 The Services page lists what your speakers support, in three kinds:
 
@@ -52,7 +52,7 @@ Which services you added is kept on the speakers, so every computer with Bloodso
 
 ### Control every room
 
-A volume for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
+A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">
@@ -70,7 +70,7 @@ Press ⌘K, or Ctrl K, and write it: `jazz in the kitchen at 20`, `bedroom 12`, 
 
 ### Set the whole evening with one click
 
-A scene keeps which rooms play together, how loud each one is, and what should play. Scenes stay on this computer.
+A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/scenes-dark.png">

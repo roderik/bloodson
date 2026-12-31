@@ -198,7 +198,7 @@ pub fn state(page: str) -> bloodson.app.State {
             bloodson.scenes.Scene { name: "Good morning", rooms: ["DEMO_2", "DEMO_3"], levels: [.Some(15), .Some(10)], item: track(3, "Workshop", "Halden", "", 0) }
             bloodson.scenes.Scene { name: "Whole house", rooms: ["DEMO_1", "DEMO_2", "DEMO_3", "DEMO_4"], levels: [.Some(30), .Some(28), .Some(12), .Some(34)] }
         ]
-        levels: [bloodson.worker.Level { uuid: "DEMO_1", volume: 38 }, bloodson.worker.Level { uuid: "DEMO_2", volume: 26 }]
+        levels: [bloodson.worker.Level { uuid: "DEMO_1", volume: 38 }, bloodson.worker.Level { uuid: "DEMO_2", volume: 26, muted: true }]
         groups: [
             bloodson.model.Group { id: "1", coordinator: "DEMO_1", host: "demo1", members: [room(1, "Living room"), room(2, "Kitchen")] }
             bloodson.model.Group { id: "3", coordinator: "DEMO_3", host: "demo3", members: [room(3, "Bedroom")] }
