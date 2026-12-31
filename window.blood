@@ -88,7 +88,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 
                 theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 4096
             }
             sh.window_with(.Main, "Bloodson", spec)
-            sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick)
+            if s.calm() { sh.every("calm", std.time.millis(bloodson.app.TICK_MS * 2), .CalmTick) } else { sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick) }
         },
         |_id, s, mut v| bloodson.view.draw(s, mut v),
         |mut s, move msg, mut _cmds| bloodson.app.update(mut s, move msg),

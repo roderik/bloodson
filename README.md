@@ -11,7 +11,7 @@ Bloodson is an independent project. It is not made, endorsed or supported by Son
 ```sh
 blood run                                # control your speakers
 blood run -- --demo                      # a made-up household; contacts nothing
-blood build bloodson.main -o bloodson    # one executable
+blood build bloodson.main -o Bloodson    # one executable
 blood test
 blood run bloodson.tools.probe.main      # print what the app can read; changes nothing
 ```

@@ -32,7 +32,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `view.blood`, `window.blood`, `look.blood` | Drawing, the main loop, following the system appearance |
 | `update.blood`, `keeper.blood` | Updates |
 
-`./bloodson --demo` opens the window with an invented household. Use it for all interface work.
+`./Bloodson --demo` opens the window with an invented household. Use it for all interface work.
 
 ## 3. Rules while you work
 

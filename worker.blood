@@ -84,12 +84,18 @@ struct Desk {
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
 
-/// Runs until `Quit` or until the window closes the channel. Waits for an order for up to a second,
+/// Runs until `Quit` or until the window closes the channel. Waits for an order for up to two seconds,
 /// then refreshes, so an order never waits for a poll interval. `memory` is the file that keeps the
 /// last speaker found, so that the next start does not have to search; empty means no file.
 pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
     let turn: u64 = 0
+    if bloodson.cache.recall(cache) is .Some(last) {
+        // The large cover of the last view, only when it is on disk.
+        let url = bloodson.model.art_url(last.host, last.now.track.art)
+        let rgba = scaled(bloodson.cache.get(bloodson.cache.path(cache, "pictures", url)), ART_SIDE)
+        if !rgba.is_empty() { d.art = url.clone(); tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba }) }
+    }
     let known = bloodson.memory.load(memory)
     if !known.is_empty() && (try bloodson.player.groups(known)).is_ok() { d.seed = known.clone() }
     loop {
@@ -102,18 +108,18 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
             }
         }
         if !d.seed.is_empty() {
-            if turn % 5 == 0 { rooms(mut d, out) }
+            if turn % 3 == 0 { rooms(mut d, out) }
             if !d.host.is_empty() {
                 refresh(mut d, out)
-                if turn % 3 == 0 { levels(d, out) }
-                if turn % 10 == 0 {
+                if turn % 2 == 0 { levels(d, out) }
+                if turn % 6 == 0 {
                     if d.list == "Q:0" { list(d, out) }
                     if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
                 }
             }
         }
         turn += 1
-        match orders.recv_timeout(1_000_000_000) {
+        match orders.recv_timeout(2_000_000_000) {
             .Ok(first) => {
                 if !obey_all(mut d, orders, out, first.clone()) { return }
                 turn = 0
@@ -146,7 +152,13 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
 priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Client } fails { bloodson.player.Error } {
     let h = d.host.clone()
     match o {
-        .Select { host, coordinator } => { d.host = host.clone(); d.coordinator = coordinator.clone(); d.art = ""; list(d, out) }
+        .Select { host, coordinator } => {
+            // The window drops the cover only when the room changes.
+            if !d.host.is_empty() { d.art = "" }
+            d.host = host.clone()
+            d.coordinator = coordinator.clone()
+            list(d, out)
+        }
         .Play => bloodson.control.play(h)?
         .Pause => bloodson.control.pause(h)?
         .Next => bloodson.control.next(h)?

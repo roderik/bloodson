@@ -26,6 +26,8 @@ pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm }
 
 pub enum Msg {
     Tick
+    /// Two ticks in one, while nothing on screen needs the finer step.
+    CalmTick
     PickRoom(u64)
     Show(Section)
     Back
@@ -240,6 +242,9 @@ pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
     match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone() }
 }
 
+/// Whether half a second between redraws is enough.
+pub fn State.calm(s: State) -> bool { s.click_left == 0 && s.search_wait == 0 && s.hold == 0 && s.drag.is_none() }
+
 pub fn State.ready(s: State) -> bool { !s.host.is_empty() }
 
 /// 1-based queue position of the playing row, when the queue is on screen.
@@ -366,6 +371,7 @@ priv fn set_volume(mut s: State, level: u64) {
 
 pub fn update(mut s: State, move msg: Msg) {
     match msg {
+        .CalmTick => { update(mut s, .Tick); update(mut s, .Tick) }
         .Tick => {
             if s.now.state == .Playing {
                 s.elapsed_ms += TICK_MS.to_u64()
@@ -709,12 +715,13 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
         .List { host, id, items, total } => {
             if host != s.host || id != s.list_id() { return }
             for it in items { learn(mut s, it.uri) }
+            let changed = s.items != items
             s.items = items.clone()
             s.total = total
             if id == "Q:0" { s.queued = total }
             s.loading = false
             want(mut s, items)
-            keep(mut s)
+            if changed { keep(mut s) }
             if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
         }
         .Trouble { text } => { s.installing = false; complain(mut s, text) }

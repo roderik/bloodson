@@ -7,5 +7,6 @@
 *.o
 *.obj
 /bloodson
+/Bloodson
 /dist/
 .DS_Store
