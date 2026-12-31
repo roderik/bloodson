@@ -7,7 +7,7 @@
 
 A small, native desktop controller for the Sonos speakers on your network. For macOS, Linux and Windows, written in [Blood](https://github.com/anomalyco/blood).
 
-**[Website](https://vanderveer.be/bloodson/)** · **[▶ Watch the film (1:00)](https://vanderveer.be/bloodson/#film)** · **[Download](https://github.com/roderik/bloodson/releases/latest)**
+**[Website](https://vanderveer.be/bloodson/)** · **[▶ Watch the film (1:00)](https://vanderveer.be/bloodson/#film)** · **[Download](https://github.com/roderik/bloodson/releases/latest)** · **[Source](https://source.tanstack.com/@roderik/bloodson)**
 
 [![Play the 60-second Bloodson film. Now Playing with the demo album Soundings.](docs/bloodson-watch.jpg)](https://vanderveer.be/bloodson/#film)
 

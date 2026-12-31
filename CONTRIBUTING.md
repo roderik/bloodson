@@ -15,7 +15,7 @@ You need one of these:
 - Windows 11 with LLVM and Git Bash; set `BLOOD_CC` to `clang.exe`
 
 ```sh
-git clone https://github.com/roderik/bloodson && cd bloodson
+git clone https://source.tanstack.com/@roderik/bloodson.git && cd bloodson
 scripts/install-blood.sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test
@@ -107,6 +107,6 @@ numbers, room names, tokens, and paths that hold a user name.
 If you cannot fix it, open the issue anyway with parts 1, 2, 4, 5 and 6, and start the title with
 `unsolved:`. A proven cause without a patch is still useful.
 
-A security problem goes through a private advisory on the repository's Security tab, not an issue.
+A security problem goes through a [private advisory on GitHub](https://github.com/roderik/bloodson/security/advisories/new), not an issue.
 
 By opening an issue with a patch you license that patch under the project's [MIT license](LICENSE).

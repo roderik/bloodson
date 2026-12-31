@@ -8,7 +8,7 @@ cask "bloodson" do
   url "https://github.com/roderik/bloodson/releases/download/v#{version}/Bloodson-#{version}-macos-arm64.zip"
   name "Bloodson"
   desc "Desktop controller for Sonos speakers"
-  homepage "https://github.com/roderik/bloodson"
+  homepage "https://source.tanstack.com/@roderik/bloodson"
 
   livecheck do
     url :url
