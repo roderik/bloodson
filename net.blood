@@ -1,0 +1,220 @@
+/// Native macOS `http.Client` layer backed by `NSURLSession` (`mac/net.m`).
+/// Preserves full system TLS certificate verification while keeping AWS-LC out of the macOS binary.
+namespace bloodson.net
+
+pub shareable extern service NetSys {
+    fn send(
+        method: [u8],
+        url: [u8],
+        headers: [u8],
+        body: [u8],
+        timeout_ms: u64,
+        max_bytes: u64,
+        mut status: u32,
+        mut body_len: u64,
+    ) -> u64 = "bloodson_net_send"
+
+    fn take(handle: u64, mut dst: [u8]) = "bloodson_net_take"
+}
+
+priv struct Slot {
+    live: bool = false
+    gen: u32 = 1u32
+    method: http.Method = .Get
+    url: str = ""
+    body: Vec<u8> = []
+    cursor: u64 = 0u64
+}
+
+priv struct Store {
+    cap: http.BodyMintCap
+    slots: Vec<Slot> = []
+    free: Vec<u32> = []
+}
+
+priv fn method_str(m: http.Method) -> str {
+    match m {
+        .Get => "GET"
+        .Post => "POST"
+        .Put => "PUT"
+        .Delete => "DELETE"
+        .Head => "HEAD"
+        .Patch => "PATCH"
+        .Options => "OPTIONS"
+        .Trace => "TRACE"
+        .Query => "QUERY"
+        .Connect => "CONNECT"
+    }
+}
+
+priv fn encode_headers(req: http.ClientRequest) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let has_ct = false
+    for h in req.headers.entries() {
+        if std.text.eq_ignore_ascii_case(h.name, "content-type") { has_ct = true }
+        out.push_str(h.name)
+        out.push_byte('\t')
+        out.push_bytes(h.value)
+        out.push_byte('\n')
+    }
+    if !has_ct {
+        if req.body.default_content_type() is .Some(ct) {
+            out.push_str("Content-Type\t")
+            out.push_str(ct)
+            out.push_byte('\n')
+        }
+    }
+    out
+}
+
+priv fn body_bytes(b: http.ClientBody) -> Vec<u8> {
+    match b {
+        .Empty => []
+        .Bytes { data } => data.clone()
+        .Text { data } => std.bytes.of_str(data)
+        .Json { data } => std.bytes.of_str(data)
+    }
+}
+
+priv fn send_one(req: http.ClientRequest) -> (u16, Vec<u8>) needs { NetSys } fails { http.ClientError } {
+    if !(std.os.target() is .MacOs) {
+        fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: .Transport { detail: "MacClient is macOS-only" } }
+    }
+    let m = method_str(req.method)
+    let hdrs = encode_headers(req)
+    let body = body_bytes(req.body)
+    let timeout_ms = if req.timeout.total_ms > 0 { req.timeout.total_ms } else { 10_000u64 }
+    let max_bytes = if req.max_response_bytes > 0 { req.max_response_bytes } else { 16_777_216u64 }
+    let status: u32 = 0u32
+    let body_len: u64 = 0u64
+    let handle = NetSys.send(m, req.url, hdrs.view_of(), body.view_of(), timeout_ms, max_bytes, mut status, mut body_len)
+    if status == 1u32 {
+        fail http.ClientError.Response {
+            method: req.method, url: req.url.clone(), status: 200u16, headers: http.ClientHeaders.new(), body: []
+            kind: .BodyTooLarge { seen: body_len, max: max_bytes }
+        }
+    }
+    if status == 2u32 {
+        fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: .Timeout { phase: .Total } }
+    }
+    if status == 3u32 {
+        fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: .Tls { kind: .BadCert, detail: "TLS verification failed" } }
+    }
+    if status < 100u32 {
+        fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: .Transport { detail: "request failed" } }
+    }
+    let out: Vec<u8> = []
+    if handle != 0u64 && body_len > 0u64 {
+        out = Vec.filled(body_len, 0u8)
+        NetSys.take(handle, mut out.items.slice_mut(0, body_len))
+    }
+    (status.to_u16(), move out)
+}
+
+priv fn store_open(store: std.sync.Shared<std.sync.Mutex<Store>>, req: http.ClientRequest) -> http.OpenedResponse needs { NetSys } fails { http.ClientError } {
+    let (status, body) = send_one(req)?
+    let cap = http.next_client_issuer()
+    let slot_id: u32 = 0u32
+    let gen: u32 = 1u32
+    std.sync.Shared.with_mutex<Store, ()>(store, |mut st: Store| {
+        cap = st.cap
+        if !st.free.is_empty() {
+            let idx = st.free.pop() catch { _ => 0u32 }
+            slot_id = idx
+            gen = st.slots[idx.to_u64()].gen
+            st.slots[idx.to_u64()] = Slot { live: true, gen, method: req.method, url: req.url.clone(), body: move body, cursor: 0u64 }
+        } else {
+            slot_id = st.slots.len().to_u32()
+            gen = 1u32
+            st.slots.push(Slot { live: true, gen, method: req.method, url: req.url.clone(), body: move body, cursor: 0u64 })
+        }
+    })
+    http.OpenedResponse.new(status, http.ClientHeaders.new(), http.BodyHandle.mint(cap, slot_id, gen))
+}
+
+priv fn store_cap(store: std.sync.Shared<std.sync.Mutex<Store>>) -> http.BodyMintCap {
+    let out = http.next_client_issuer()
+    std.sync.Shared.with_mutex<Store, ()>(store, |mut st: Store| { out = st.cap })
+    out
+}
+
+priv fn store_read(store: std.sync.Shared<std.sync.Mutex<Store>>, slot: u32, gen: u32, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+    let outcome: Result<http.ClientBodyChunk, http.ClientError> = .Ok { value: http.ClientBodyChunk { data: [], done: true } }
+    std.sync.Shared.with_mutex<Store, ()>(store, |mut st: Store| {
+        let idx = slot.to_u64()
+        if idx >= st.slots.len() || !st.slots[idx].live || st.slots[idx].gen != gen {
+            outcome = .Err { error: http.invalid_body_handle_error(.Get, "", "stale body handle") }
+            return
+        }
+        let rem = st.slots[idx].body.len() - st.slots[idx].cursor
+        if rem == 0u64 {
+            outcome = .Ok { value: http.ClientBodyChunk { data: [], done: true } }
+            return
+        }
+        let take = if max_bytes == 0u64 || rem <= max_bytes { rem } else { max_bytes }
+        let at = st.slots[idx].cursor
+        if at == 0u64 && take == st.slots[idx].body.len() {
+            let whole = std.mem.take(mut st.slots[idx].body)
+            st.slots[idx].cursor = 0u64
+            outcome = .Ok { value: http.ClientBodyChunk { data: move whole, done: true } }
+        } else {
+            let chunk = st.slots[idx].body.slice(at, at + take)
+            st.slots[idx].cursor = at + take
+            let done = st.slots[idx].cursor >= st.slots[idx].body.len()
+            if done { st.slots[idx].body.clear(); st.slots[idx].cursor = 0u64 }
+            outcome = .Ok { value: http.ClientBodyChunk { data: move chunk, done } }
+        }
+    })
+    match outcome {
+        .Ok(v) => v
+        .Err(e) => fail e
+    }
+}
+
+priv fn store_close(store: std.sync.Shared<std.sync.Mutex<Store>>, cap: http.BodyMintCap, move handle: http.BodyHandle) fails { http.ClientError } {
+    let .Some((slot, gen)) = http.BodyHandle.unpack(cap, move handle) else {
+        fail http.invalid_body_handle_error(.Get, "", "body handle belongs to another http.Client")
+    }
+    std.sync.Shared.with_mutex<Store, ()>(store, |mut st: Store| {
+        let idx = slot.to_u64()
+        if idx < st.slots.len() && st.slots[idx].live && st.slots[idx].gen == gen {
+            let next_gen = if gen == std.u32.MAX { 1u32 } else { gen + 1u32 }
+            st.slots[idx] = Slot { live: false, gen: next_gen }
+            st.free.push(slot)
+        }
+    })
+}
+
+/// Native macOS `http.Client` layer backed by `NSURLSession`.
+pub layer MacClient: http.Client needs { NetSys } {
+    let store: std.sync.Shared<std.sync.Mutex<Store>> = std.sync.Shared.new(std.sync.Mutex.new(Store { cap: http.next_client_issuer() }))
+
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        store_open(store, req)?
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let cap = store_cap(store)
+        let .Some((slot, gen)) = http.BodyHandle.parts(cap, handle) else {
+            fail http.invalid_body_handle_error(.Get, "", "body handle belongs to another http.Client")
+        }
+        store_read(store, slot, gen, max_bytes)?
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let cap = store_cap(store)
+        store_close(store, cap, move handle)?
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], _max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
+        for req in reqs {
+            let r = try {
+                let (status, body) = send_one(req)?
+                http.ClientResponse { status, headers: http.ClientHeaders.new(), body: move body, method: req.method, url: req.url.clone() }
+            }
+            out.push(move r)
+        }
+        out
+    }
+}

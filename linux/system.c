@@ -61,6 +61,12 @@ void bloodson_mini(void) {}
 uint32_t bloodson_pic_decode(const uint8_t *src, uint64_t src_n, uint32_t side, uint8_t *dst, uint64_t dst_cap) {
     (void)src; (void)src_n; (void)side; (void)dst; (void)dst_cap; return 0;
 }
+uint64_t bloodson_net_send(const uint8_t *m, uint64_t mn, const uint8_t *u, uint64_t un, const uint8_t *h, uint64_t hn,
+    const uint8_t *b, uint64_t bn, uint64_t t, uint64_t mx, uint32_t *st, uint64_t *len) {
+    (void)m; (void)mn; (void)u; (void)un; (void)h; (void)hn; (void)b; (void)bn; (void)t; (void)mx;
+    if (st) *st = 0; if (len) *len = 0; return 0;
+}
+void bloodson_net_take(uint64_t h, uint8_t *dst, uint64_t n) { (void)h; (void)dst; (void)n; }
 
 int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) { (void)line; (void)n; (void)out; (void)out_n; (void)ms; return -1; }
 
