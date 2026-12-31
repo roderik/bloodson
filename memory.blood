@@ -7,6 +7,12 @@ pub fn folder() -> Option<str> needs { std.sys.Env } {
     .Some("$home/Library/Application Support/Bloodson")
 }
 
+/// The folder for what can be fetched again, or no path.
+pub fn cache_folder() -> str needs { std.sys.Env } {
+    let .Some(home) = std.sys.home_dir() else { return "" }
+    "$home/Library/Caches/Bloodson"
+}
+
 /// The remembered address, or nothing. Only an IPv4 address is accepted from the file.
 pub fn load(file: str) -> str needs { std.sys.Fs } {
     if file.is_empty() { return "" }

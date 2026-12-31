@@ -134,7 +134,7 @@ pub fn groups(host: str) -> Vec<bloodson.model.Group> needs { http.Client } fail
 }
 
 /// What a group is doing now.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Now {
     pub state: bloodson.model.Playback = .Stopped
     pub mode: bloodson.model.PlayMode = bloodson.model.PlayMode {}

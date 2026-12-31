@@ -32,6 +32,17 @@ test "covers are asked for from the playing track on" {
     assert list.len() == 3 && list[0].song == "2" && list[2].song == "1"
 }
 
+test "a resumed view sends nothing until the speakers answer" {
+    let d = bloodson.demo.state("")
+    let s = State {}
+    resume(mut s, bloodson.cache.Last { groups: d.groups.clone(), host: d.host.clone(), coordinator: d.coordinator.clone(), now: d.now.clone(), items: d.items.clone(), total: d.total })
+    assert s.items.len() == 10 && s.now.state == .Paused && !s.searching
+    update(mut s, .Next)
+    assert s.outbox.is_empty()
+    hear(mut s, .Rooms { groups: d.groups.clone() })
+    assert s.outbox.len() == 1 && s.outbox[0] is .Select { .. } && s.items.len() == 10
+}
+
 test "leaving nightly drops a nightly that waits" {
     let s = home()
     s.nightly = true

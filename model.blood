@@ -1,15 +1,15 @@
 /// What the app knows about a household, and the parsers that turn player XML into it. No I/O.
 namespace bloodson.model
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Member { pub uuid: str, pub name: str, pub host: str }
 
 /// Rooms that play together. Playback and group volume calls go to `host`, the coordinator.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Group { pub id: str, pub coordinator: str, pub host: str, pub members: Vec<Member> }
 
 /// One entry of a DIDL-Lite list: a queue track, a favorite, a playlist or a library folder.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Item {
     pub id: str = ""
     pub title: str = ""
@@ -23,7 +23,7 @@ pub struct Item {
     pub container: bool = false
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Playback { Stopped, Playing, Paused, Busy }
 
 pub fn playback_of(state: str) -> Playback {
@@ -35,10 +35,10 @@ pub fn playback_of(state: str) -> Playback {
     }
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Repeat { Off, All, One }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct PlayMode { pub shuffle: bool = false, pub repeat: Repeat = .Off }
 
 /// A player reports shuffle and repeat as one word, and `SHUFFLE` alone means shuffle with repeat.

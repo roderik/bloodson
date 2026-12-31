@@ -1,0 +1,13 @@
+namespace bloodson.cache
+
+test "the last view survives a round trip" {
+    let d = bloodson.demo.state("")
+    let last = Last { groups: d.groups.clone(), host: d.host.clone(), coordinator: d.coordinator.clone(), now: d.now.clone(), items: d.items.clone(), total: d.total }
+    assert std.json.decode<Last>(std.json.encode(last))? == last
+}
+
+test "keys become plain file names" {
+    let p = path("/c", "covers", "http://10.0.0.1:1400/getaa?u=a/../b")
+    assert p.starts_with("/c/covers/") && p.len() == 10 + 64
+    assert path("", "covers", "x") == "" && path("/c", "covers", "") == ""
+}

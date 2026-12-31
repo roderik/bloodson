@@ -78,6 +78,8 @@ struct Desk {
     /// Rooms of the selected group.
     members: Vec<bloodson.model.Member> = []
     memory: str = ""
+    /// Folder of kept pictures; empty keeps none.
+    cache: str = ""
 }
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
@@ -85,8 +87,8 @@ priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move 
 /// Runs until `Quit` or until the window closes the channel. Waits for an order for up to a second,
 /// then refreshes, so an order never waits for a poll interval. `memory` is the file that keeps the
 /// last speaker found, so that the next start does not have to search; empty means no file.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
-    let d = Desk { memory: memory.clone() }
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+    let d = Desk { memory: memory.clone(), cache: cache.clone() }
     let turn: u64 = 0
     let known = bloodson.memory.load(memory)
     if !known.is_empty() && (try bloodson.player.groups(known)).is_ok() { d.seed = known.clone() }
@@ -198,20 +200,35 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     tell(out, .Rooms { groups: move gs })
 }
 
-priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, std.sys.Fs } {
     let n = bloodson.player.now(d.host) catch { _ => return }
     let url = bloodson.model.art_url(d.host, n.track.art)
     tell(out, .Now { host: d.host.clone(), now: move n })
     if url == d.art { return }
     d.art = url.clone()
-    let art = picture(url, ART_SIDE)
+    let art = large(url, d.cache)
     tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba: move art })
+}
+
+/// The large cover, from disk when it was shown before.
+pub fn large(url: str, cache: str) -> Vec<u8> needs { http.Client, std.sys.Fs } {
+    if url.is_empty() { return [] }
+    let file = bloodson.cache.path(cache, "pictures", url)
+    let bytes = bloodson.cache.get(file)
+    let kept = !bytes.is_empty()
+    if !kept { bytes = bloodson.player.art_bytes(url) }
+    let rgba = scaled(bytes, ART_SIDE)
+    if !kept && !rgba.is_empty() { bloodson.cache.put(file, bytes) }
+    rgba
 }
 
 /// Artwork scaled to a square of `side`, or no bytes when there is none.
 pub fn picture(url: str, side: u32) -> Vec<u8> needs { http.Client } {
     if url.is_empty() { return [] }
-    let bytes = bloodson.player.art_bytes(url)
+    scaled(bloodson.player.art_bytes(url), side)
+}
+
+priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> {
     if bytes.is_empty() { return [] }
     let full = image.decode(bytes, image.Caps.default()) catch { _ => return [] }
     let small = image.resize(full, side, side) catch { _ => return [] }

@@ -166,6 +166,8 @@ pub struct State {
     pub installing: bool = false
     pub nightly: bool = false
     pub quit: bool = false
+    /// The view comes from the last run; nothing is sent until the speakers answer.
+    pub stale: bool = false
     /// Ticks left during which player reports do not move the controls.
     pub hold: u64 = 0
     /// Ticks left before `trouble` disappears.
@@ -245,7 +247,32 @@ pub fn State.playing_row(s: State) -> u64 {
     if s.on_queue() { s.now.index } else { 0 }
 }
 
-priv fn send(mut s: State, move o: bloodson.worker.Order) { s.outbox.push(move o) }
+priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.outbox.push(move o) } }
+
+/// Starts from what the last run showed, so that the window is not empty while the speakers answer.
+pub fn resume(mut s: State, last: bloodson.cache.Last) {
+    s.stale = true
+    s.searching = false
+    s.loading = false
+    s.groups = last.groups.clone()
+    s.host = last.host.clone()
+    s.coordinator = last.coordinator.clone()
+    s.now = last.now.clone()
+    // Whether it still plays is not known yet.
+    s.now.state = .Paused
+    s.elapsed_ms = last.now.elapsed * 1000
+    s.items = last.items.clone()
+    s.total = last.total
+    s.queued = last.total
+    for it in last.items { learn(mut s, it.uri) }
+    want(mut s, last.items)
+}
+
+priv fn keep(mut s: State) {
+    if !s.on_queue() || s.stale || s.items.is_empty() { return }
+    let last = bloodson.cache.Last { groups: s.groups.clone(), host: s.host.clone(), coordinator: s.coordinator.clone(), now: s.now.clone(), items: s.items.clone(), total: s.total }
+    s.asks.push(.Keep { last })
+}
 
 priv fn select(mut s: State, i: u64) {
     let host = s.groups[i].host.clone()
@@ -641,12 +668,23 @@ priv fn drop_room(mut s: State, i: u64) {
 /// Applies everything but artwork, which needs the window.
 pub fn hear(mut s: State, n: bloodson.worker.News) {
     match n {
-        .Searching => { s.searching = true; s.groups = [] }
+        .Searching => { s.searching = true; s.groups = []; if s.stale { s.stale = false; s.host = "" } }
         .Rooms { groups } => {
             s.searching = false
             s.groups = groups.clone()
+            let first = s.stale
+            s.stale = false
             for i in 0..s.groups.len() {
-                if s.groups[i].coordinator == s.coordinator { s.host = s.groups[i].host.clone(); return }
+                if s.groups[i].coordinator != s.coordinator { continue }
+                s.host = s.groups[i].host.clone()
+                if first {
+                    let host = s.host.clone()
+                    let coordinator = s.coordinator.clone()
+                    send(mut s, .Select { host, coordinator })
+                    // The page may have changed since the start.
+                    if !s.on_queue() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
+                }
+                return
             }
             // The selected group is gone, or none was selected yet.
             if s.groups.len() > 0 { select(mut s, 0) } else { s.host = ""; s.coordinator = "" }
@@ -664,7 +702,9 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             }
             learn(mut s, fresh.track.uri)
             if fresh.track.uri != s.now.track.uri { s.elapsed_ms = fresh.elapsed * 1000 }
+            let changed = fresh.track.uri != s.now.track.uri
             s.now = move fresh
+            if changed { keep(mut s) }
         }
         .List { host, id, items, total } => {
             if host != s.host || id != s.list_id() { return }
@@ -674,6 +714,7 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             if id == "Q:0" { s.queued = total }
             s.loading = false
             want(mut s, items)
+            keep(mut s)
             if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
         }
         .Trouble { text } => { s.installing = false; complain(mut s, text) }

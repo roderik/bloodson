@@ -1,0 +1,70 @@
+/// Keeps pictures and the last view on disk, so that the next start shows them at once. All of it can
+/// be fetched again; losing the folder costs only time.
+namespace bloodson.cache
+
+/// How many files each folder keeps; the oldest go first.
+pub const COVERS: u64 = 1500
+pub const PICTURES: u64 = 60
+
+/// What the window showed last.
+@derive(Eq, Show, std.Json)
+pub struct Last {
+    pub groups: Vec<bloodson.model.Group>
+    pub host: str
+    pub coordinator: str
+    pub now: bloodson.player.Now
+    pub items: Vec<bloodson.model.Item>
+    pub total: u64
+}
+
+/// The file for `key` in `folder` below `root`, or no path when nothing is kept.
+pub fn path(root: str, folder: str, key: str) -> str {
+    if root.is_empty() || key.is_empty() { return "" }
+    let sum: Vec<u8> = []
+    for b in std.crypto.sha256(std.bytes.of_str(key)) { sum.push(b) }
+    "$root/$folder/${std.text.to_hex(sum)}"
+}
+
+pub fn get(file: str) -> Vec<u8> needs { std.sys.Fs } {
+    if file.is_empty() { return [] }
+    std.sys.Fs.read(file) catch { _ => [] }
+}
+
+/// A failed write is only a picture that is fetched again next time.
+pub fn put(file: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    if file.is_empty() || bytes.is_empty() { return }
+    let dir = std.path.parent(file) catch { _ => return }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let _ = try std.sys.Fs.write_atomic(file, bytes)
+}
+
+/// Removes the oldest files of `folder` beyond `keep`. Touches only files named like its own.
+pub fn trim(root: str, folder: str, keep: u64) needs { std.sys.Fs } {
+    if root.is_empty() { return }
+    let dir = "$root/$folder"
+    let all: Vec<(i64, str)> = []
+    let names = std.sys.Fs.list(dir) catch { _ => return }
+    if names.len() <= keep { return }
+    for e in names {
+        if e.kind != .File || e.name.len() != 64 { continue }
+        let st = std.sys.Fs.stat("$dir/${e.name}") catch { _ => continue }
+        all.push((st.modified.ns, e.name.clone()))
+    }
+    if all.len() <= keep { return }
+    all.sort_by_key { x => x.0 }
+    for i in 0..all.len() - keep { let _ = try std.sys.Fs.remove("$dir/${all[i].1}") }
+}
+
+pub fn recall(root: str) -> Option<Last> needs { std.sys.Fs } {
+    if root.is_empty() { return .None }
+    let text = std.sys.Fs.read_text("$root/last.json") catch { _ => return .None }
+    let last = std.json.decode<Last>(text) catch { _ => return .None }
+    if last.groups.is_empty() || last.host.is_empty() { .None } else { .Some(last) }
+}
+
+pub fn remember(root: str, last: Last) needs { std.sys.Fs } {
+    if root.is_empty() { return }
+    let bytes: Vec<u8> = []
+    for b in std.bytes.of_str(std.json.encode(last)) { bytes.push(b) }
+    put("$root/last.json", bytes)
+}
