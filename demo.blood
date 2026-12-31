@@ -1,36 +1,113 @@
-/// A made-up household for `--demo`, so the window can be tried and pictured without speakers.
+/// A made-up household for `--demo`, so the window can be tried and pictured without speakers. All
+/// names are invented and all covers are drawn here.
 namespace bloodson.demo
 
-priv fn track(title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
-    bloodson.model.Item { title: title.clone(), artist: artist.clone(), album: album.clone(), seconds, uri: "demo:$title" }
+pub const COVERS: u64 = 10
+
+priv fn track(n: u64, title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
+    bloodson.model.Item { title: title.clone(), artist: artist.clone(), album: album.clone(), seconds, uri: "demo:$title", art: "demo/$n" }
 }
 
 priv fn room(n: u64, name: str) -> bloodson.model.Member {
     bloodson.model.Member { uuid: "DEMO_$n", name: name.clone(), host: "demo$n" }
 }
 
-pub fn state() -> bloodson.app.State {
+@derive(Copy) struct Rgb { r: f32, g: f32, b: f32 }
+
+priv fn rgb(hex: u32) -> Rgb { Rgb { r: (hex / 65536).to_f32(), g: (hex / 256 % 256).to_f32(), b: (hex % 256).to_f32() } }
+
+priv const PALETTES: [[u32; 4]; 5] = [
+    [0xF6C685, 0xF2542D, 0x12343B, 0xFFF1CF], [0x2B2D42, 0xEF8354, 0x8D99AE, 0xEDF2F4], [0xF7D6BF, 0xC1121F, 0x4A0D16, 0xFFF3E6]
+    [0x3D405B, 0xF2CC8F, 0xE07A5F, 0x81B29A], [0x14213D, 0xFCA311, 0x5E60CE, 0xE5E5E5],
+]
+
+/// One of ten covers as `side` by `side` pixels: waves, rings, stripes, hills or tiles.
+pub fn paint(n: u64, side: u64) -> Vec<u8> {
+    let p = PALETTES[n % 5]
+    let kind = (n * 7 / 3) % 5
+    let out: Vec<u8> = Vec.with_capacity(side * side * 4)
+    let size = side.to_f32()
+    for py in 0..side {
+        for px in 0..side {
+            let x = px.to_f32() / size
+            let y = py.to_f32() / size
+            let dx = x - 0.6
+            let dy = y - 0.36
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            let pick: u64 = match kind {
+                0 => {
+                    let swell = y - 0.52 - 0.07 * std.f32.sin(x * 7.0)
+                    if swell > 0.0 { if (swell * 11.0 - 0.6 * std.f32.sin(x * 5.0 + 1.0)).to_i64() % 2 == 0 { 2 } else { 3 } } else if far < 0.24 { 1 } else { 0 }
+                }
+                1 => (far * 14.0).to_u64() % 4
+                2 => if far < 0.17 { 3 } else { ((x * 1.4 + y) * 7.0).to_u64() % 3 }
+                3 => {
+                    if y > 0.74 - 0.12 * std.f32.sin(x * 3.0) { 2 } else if y > 0.55 + 0.1 * std.f32.sin(x * 5.0 + 1.6) { 3 } else if far < 0.15 { 1 } else { 0 }
+                }
+                _ => {
+                    let cx = (x * 4.0).to_u64()
+                    let cy = (y * 4.0).to_u64()
+                    let ix = x * 4.0 - cx.to_f32()
+                    let iy = y * 4.0 - cy.to_f32()
+                    if ix * ix + iy * iy < 0.9 { (cx + cy * 3) % 3 + 1 } else { 0 }
+                }
+            }
+            let c = rgb(p[pick])
+            out.push(c.r.to_u8())
+            out.push(c.g.to_u8())
+            out.push(c.b.to_u8())
+            out.push(255)
+        }
+    }
+    out
+}
+
+pub fn state(page: str) -> bloodson.app.State {
     let items: Vec<bloodson.model.Item> = [
-        track("Paper Lanterns", "North & Pine", "Slow Harbor", 214)
-        track("Glasshouse", "Ines Varo", "Night Garden", 187)
-        track("Low Tide Radio", "The Quiet Mile", "Low Tide Radio", 251)
-        track("Copper Wire", "Halden", "Workshop", 176)
-        track("Eleven Bridges", "North & Pine", "Slow Harbor", 303)
-        track("A Longer Way Around the Same Old Reservoir", "Marguerite Oake and the Lamplighters", "Field Notes", 268)
-        track("Saffron", "Ines Varo", "Night Garden", 199)
-        track("Second Window", "Tomas Reel", "Interiors", 222)
-        track("Kettle Song", "The Quiet Mile", "Low Tide Radio", 158)
-        track("Overcast", "Halden", "Workshop", 241)
+        track(0, "Paper Lanterns", "North & Pine", "Slow Harbor", 214)
+        track(1, "Glasshouse", "Ines Varo", "Night Garden", 187)
+        track(2, "Low Tide Radio", "The Quiet Mile", "Soundings", 251)
+        track(3, "Copper Wire", "Halden", "Workshop", 176)
+        track(4, "Eleven Bridges", "North & Pine", "Slow Harbor", 303)
+        track(5, "A Longer Way Around the Same Old Reservoir", "Marguerite Oake and the Lamplighters", "Field Notes", 268)
+        track(6, "Saffron", "Ines Varo", "Night Garden", 199)
+        track(7, "Second Window", "Tomas Reel", "Interiors", 222)
+        track(8, "Kettle Song", "The Quiet Mile", "Soundings", 158)
+        track(9, "Overcast", "Halden", "Workshop", 241)
     ]
     let now = bloodson.player.Now {
         state: .Playing, mode: bloodson.model.PlayMode { repeat: .All }, track: items[2].clone(), index: 3, elapsed: 97, volume: 32
     }
-    bloodson.app.State {
-        searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), items
+    let s = bloodson.app.State {
+        searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), queued: items.len(), items
+        apple: "1", alarms_known: true, sound_known: true, sound_name: "Living room"
+        sound: bloodson.model.Sound { bass: 3, treble: -1, loudness: true }
+        levels: [bloodson.worker.Level { uuid: "DEMO_1", volume: 38 }, bloodson.worker.Level { uuid: "DEMO_2", volume: 26 }]
         groups: [
             bloodson.model.Group { id: "1", coordinator: "DEMO_1", host: "demo1", members: [room(1, "Living room"), room(2, "Kitchen")] }
             bloodson.model.Group { id: "3", coordinator: "DEMO_3", host: "demo3", members: [room(3, "Bedroom")] }
             bloodson.model.Group { id: "4", coordinator: "DEMO_4", host: "demo4", members: [room(4, "Workshop")] }
         ]
+        alarms: [
+            bloodson.model.Alarm { id: "1", start: "06:45:00", days: "WEEKDAYS", room: "DEMO_3", volume: 18 }
+            bloodson.model.Alarm { id: "2", start: "09:00:00", days: "WEEKENDS", room: "DEMO_1", volume: 24, enabled: false, linked: true }
+        ]
+        found: bloodson.catalog.Found {
+            songs: [track(4, "Harbor Lights", "North & Pine", "Slow Harbor", 231), track(6, "Harbor in June", "The Quiet Mile", "Soundings", 204), track(1, "Harbor Glass", "Ines Varo", "Night Garden", 188), track(9, "Across the Harbor", "Halden", "Workshop", 262)]
+            albums: [track(0, "Slow Harbor", "North & Pine", "Slow Harbor", 0), track(3, "The Outer Harbor", "Leni Sava", "The Outer Harbor", 0)]
+            stations: [track(7, "Harbor FM", "Slow music by the water", "", 0), track(8, "Night Harbor", "Electronic", "", 0), track(5, "Harbor Jazz", "Jazz", "", 0)]
+        }
     }
+    match page {
+        "queue" => { s.section = .Queue; s.picked = .Some(4) }
+        "rooms" => s.section = .Rooms
+        "search" => { s.section = .Search; s.query.set("harbor"); s.searched = "harbor"; s.picked_found = .Some((.Songs, 0)) }
+        "alarms" => s.section = .Alarms
+        "alarm" => { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.panel = .Alarm }
+        "sound" => { s.section = .Rooms; s.panel = .Sound }
+        "services" => s.section = .Services
+        "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
+        _ => {}
+    }
+    s
 }

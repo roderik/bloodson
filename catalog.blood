@@ -29,6 +29,40 @@ pub fn account_in(uri: str, sid: u64) -> Option<str> {
     if ours && !sn.is_empty() { .Some(sn) } else { .None }
 }
 
+/// The Apple catalog number in a track's address, or nothing for other services and uploads.
+pub fn song_in(uri: str) -> str {
+    if !uri.contains("sid=$APPLE&") { return "" }
+    for mark in ["song%3a", "librarytrack%3aa."] {
+        let at = uri.find(mark) catch { _ => continue }
+        let out = ""
+        for ch in uri[at + mark.len()..uri.len()].chars() { if ch >= '0' && ch <= '9' { out.push_char(ch) } else { break } }
+        return out
+    }
+    ""
+}
+
+/// Small cover addresses in an Apple lookup reply, by song number.
+pub fn parse_covers(doc: str, side: u32) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(list) = v.get_view("results") else { return out }
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        let art = text(r, "artworkUrl100")
+        // `cc` crops to a square, where `bb` keeps the shape of the picture.
+        if number(r, "trackId") > 0 && art.contains("100x100bb") { out.push(("${number(r, "trackId")}", art.replace("100x100bb", "${side}x${side}cc"))) }
+    }
+    out
+}
+
+/// Looks up to 100 songs' covers up in one go. The players hand out one cover every two seconds.
+pub fn covers(songs: Vec<str>, country: str, side: u32) -> Vec<(str, str)> needs { http.Client } {
+    if songs.is_empty() { return [] }
+    let ids = ""
+    for n in songs { if !ids.is_empty() { ids.push(",") }; ids.push(n) }
+    if fetch("https://itunes.apple.com/lookup?country=$country&id=$ids") is .Some(doc) { parse_covers(doc, side) } else { [] }
+}
+
 /// The type number a player uses in the account line of an entry's description.
 priv fn type_of(sid: u64) -> u64 { sid * 256 + 7 }
 

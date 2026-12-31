@@ -21,20 +21,39 @@ pub enum Error {
 
 pub fn Error.text(e: Error) -> str { match e { .Off { why } => why.clone(), .Failed { why } => why.clone() } }
 
-priv fn numbers(v: str) -> Option<[u64; 3]> {
+/// `X.Y.Z` or `X.Y.Z-nightly.N` as four numbers. A release counts as later than its nightlies.
+priv fn numbers(v: str) -> Option<[u64; 4]> {
     let bare = if v.starts_with("v") { v[1..v.len()].clone() } else { v.clone() }
-    let parts = bare.split(".")
+    let halves = bare.split("-nightly.")
+    if halves.len() > 2 { return .None }
+    let parts = halves[0].split(".")
     if parts.len() != 3 { return .None }
-    let out: [u64; 3] = [0, 0, 0]
+    let out: [u64; 4] = [0, 0, 0, 18446744073709551615]
     for i in 0..3u64 { out[i] = std.num.parse_u64(parts[i]) catch { _ => return .None } }
+    if halves.len() == 2 { out[3] = std.num.parse_u64(halves[1]) catch { _ => return .None } }
     .Some(out)
 }
 
-/// Whether release `candidate` is later than `current`. False when either is not `X.Y.Z`.
+/// Whether version `candidate` is later than `current`. False when either cannot be read.
 pub fn newer(candidate: str, current: str) -> bool {
     let (.Some(a), .Some(b)) = (numbers(candidate), numbers(current)) else { return false }
-    for i in 0..3u64 { if a[i] != b[i] { return a[i] > b[i] } }
+    for i in 0..4u64 { if a[i] != b[i] { return a[i] > b[i] } }
     false
+}
+
+pub fn is_nightly(version: str) -> bool { version.contains("-nightly.") }
+
+/// The version to move to from `current`, out of the published `tags`, or `None` to stay.
+/// On the stable channel a nightly goes back to the latest release, even though that is older.
+pub fn choose(tags: Vec<str>, current: str, nightly: bool) -> Option<str> {
+    let best = ""
+    for t in tags {
+        if numbers(t).is_none() || !nightly && is_nightly(t) { continue }
+        if best.is_empty() || newer(t, best) { best = t.clone() }
+    }
+    if best.is_empty() { return .None }
+    let back = !nightly && is_nightly(current)
+    if back || newer(best, current) { .Some(best) } else { .None }
 }
 
 /// The `.app` folder that holds the program at `path`, or `None` for a bare binary.
@@ -66,14 +85,14 @@ priv fn staging(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.i
 
 priv fn previous(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.app.previous") }
 
-/// Downloads and verifies a later release beside the running app. Returns its version, or `None`
-/// when this is the latest one.
-pub fn prepare() -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Error } {
+/// Downloads and verifies the next version on the channel beside the running app. Returns its version,
+/// or `None` when this is the one to have.
+pub fn prepare(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Error } {
     let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
     let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
     let gh = cli()?
-    let tag = run(gh, ["api", "repos/$REPO/releases/latest", "--jq", ".tag_name"], 30)?
-    if !newer(tag, bloodson.version.VERSION) { return .None }
+    let list = run(gh, ["api", "repos/$REPO/releases?per_page=50", "--jq", ".[] | select(.draft | not) | .tag_name"], 30)?
+    let .Some(tag) = choose(list.split("\n"), bloodson.version.current(), nightly) else { return .None }
     let version = tag[1..tag.len()].clone()
     let dir = staging(bundle)
     let _ = try std.sys.Fs.remove_tree(dir)

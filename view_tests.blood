@@ -1,31 +1,54 @@
 namespace bloodson.view
 
 priv fn frame(s: bloodson.app.State, w: f32, h: f32) -> ui.Scene<bloodson.app.Msg> {
-    let scene = ui.Scene.open<bloodson.app.Msg>(2048, w, h)
+    let scene = ui.Scene.open<bloodson.app.Msg>(4096, w, h)
     let sh = ui.FakeShell {}
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
     scene
 }
 
-test "playback controls stay inside the smallest window" {
-    let scene = frame(bloodson.demo.state(), 860.0, 480.0)
-    let deck = ui.key("root").child("deck")
-    for id in [deck.child("vol").child("num"), deck.child("mid").child("time").child("of"), deck.child("mid").child("buttons").child("repeat")] {
+priv fn root() -> ui.Id { ui.key("window").child("root") }
+
+test "volume and playback stay inside the smallest window" {
+    let scene = frame(bloodson.demo.state(""), 860.0, 560.0)
+    let buttons = root().child("detail").child("now").child("player").child("buttons")
+    for id in [root().child("rail").child("output").child("level").child("num"), buttons.child("shuffle"), buttons.child("play"), buttons.child("repeat")] {
         let .Some(r) = scene.rect_of(id) else { assert false; return }
-        assert r.x >= 0.0 && r.x + r.w <= 860.0 && r.y + r.h <= 480.0
+        assert r.x >= 0.0 && r.x + r.w <= 860.0 && r.y >= 0.0 && r.y + r.h <= 560.0
+    }
+}
+
+test "the compact player stays inside the smallest window" {
+    let scene = frame(bloodson.demo.state("queue"), 860.0, 560.0)
+    let strip = root().child("detail").child("strip")
+    for id in [strip.child("buttons").child("play"), strip.child("time").child("of")] {
+        let .Some(r) = scene.rect_of(id) else { assert false; return }
+        assert r.x >= 0.0 && r.x + r.w <= 860.0 && r.y + r.h <= 560.0
     }
 }
 
 test "the play button pauses a playing room" {
-    let s = bloodson.demo.state()
-    let scene = frame(s, 1080.0, 720.0)
-    let play = ui.key("root").child("deck").child("mid").child("buttons").child("play").child("action")
+    let s = bloodson.demo.state("")
+    let scene = frame(s, 1180.0, 760.0)
+    let play = root().child("detail").child("now").child("player").child("buttons").child("play").child("action")
     scene.input_with(mut s, .Activate { id: play }, draw) { mut s, move msg, move cmds => bloodson.app.update(mut s, msg); move cmds }
     assert s.now.state == .Paused
     assert s.outbox.len() == 1 && s.outbox[0] is .Pause
 }
 
+test "every page and panel draws in both appearances" {
+    for dark in [true, false] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings"] {
+            let s = bloodson.demo.state(page)
+            s.look.dark = dark
+            let scene = frame(s, 860.0, 560.0)
+            assert scene.rect_of(root().child("detail").child("header")).is_some()
+        }
+    }
+}
+
 test "a window without speakers still draws" {
-    let scene = frame(bloodson.app.State {}, 1080.0, 720.0)
-    assert scene.rect_of(ui.key("root").child("deck")).is_some()
+    let scene = frame(bloodson.app.State {}, 1180.0, 760.0)
+    assert scene.rect_of(root().child("detail").child("blank")).is_some()
+    assert scene.rect_of(root().child("rail").child("output")).is_none()
 }

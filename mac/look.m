@@ -27,3 +27,8 @@ uint32_t bloodson_region(void) {
         return ((uint32_t)a << 8) | b;
     }
 }
+
+// Draws this process light (1) or dark (2) whatever the system says. For demo pictures only.
+void bloodson_pose(uint32_t how) {
+    [NSApplication sharedApplication].appearance = [NSAppearance appearanceNamed:how == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}

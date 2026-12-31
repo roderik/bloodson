@@ -1,19 +1,103 @@
-/// The background task that searches, apart from the worker so that a slow lookup never delays a
-/// play or volume order.
+/// The background task that searches and fetches small covers, apart from the worker so that a slow
+/// lookup never delays a play or volume order.
 namespace bloodson.finder
 
-pub enum Ask { Search { term: str, country: str, account: str }, Quit }
+/// A cover for the window. `song` is its Apple catalog number, when it has one.
+pub struct Want { pub url: str, pub song: str = "" }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { http.Client } {
+pub enum Ask { Search { term: str, country: str, account: str }, Covers { list: Vec<Want>, country: str }, Quit }
+
+/// `quick` is a public address for the same picture.
+struct Job { url: str, quick: str }
+
+/// Fetched together from the public addresses, between two looks at new requests.
+priv const TOGETHER: u64 = 12
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { http.Client, std.tasks.Tasks } {
+    let quick: Vec<Job> = []
+    // Left to the players, which serve one cover at a time.
+    let slow: Vec<Job> = []
     loop {
-        let first = asks.recv() catch { _ => return }
-        // While typing, only the newest search matters.
-        let batch: Vec<Ask> = [first.clone()]
+        let batch: Vec<Ask> = []
+        if quick.is_empty() && slow.is_empty() {
+            let first = asks.recv() catch { _ => return }
+            batch.push(first.clone())
+        }
         let _ = asks.drain(mut batch)
-        for a in batch { if a is .Quit { return } }
-        if batch[batch.len() - 1] is .Search { term, country, account } {
-            let found = bloodson.catalog.search(term, country, account)
-            let _ = out.send(.Found { term: term.clone(), found })
+        // While typing, only the newest search matters.
+        let search: Option<u64> = .None
+        for i in 0..batch.len() { if batch[i] is .Quit { return }; if batch[i] is .Search { .. } { search = .Some(i) } }
+        if search is .Some(i) {
+            if batch[i] is .Search { term, country, account } {
+                let found = bloodson.catalog.search(term, country, account)
+                let _ = out.send(.Found { term: term.clone(), found })
+            }
+        }
+        for a in batch { if a is .Covers { list, country } { sort(list, country, mut quick, mut slow) } }
+        if !quick.is_empty() {
+            let now: Vec<Job> = []
+            while now.len() < TOGETHER && !quick.is_empty() { now.push(quick.remove(0) catch { _ => break }) }
+            let missed = together(now, out)
+            for j in missed { slow.push(Job { url: j.url.clone(), quick: "" }) }
+        } else if !slow.is_empty() {
+            let j = slow.remove(0) catch { _ => continue }
+            let _ = one(j.url, j.url, out)
         }
     }
+}
+
+/// Splits wanted covers by where they come from. The newest list goes first.
+priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<Job>) needs { http.Client } {
+    let known: Vec<(str, str)> = []
+    let at: u64 = 0
+    while at < list.len() {
+        let songs: Vec<str> = []
+        for i in at..std.num.min(at + 100, list.len()) { if !list[i].song.is_empty() { songs.push(list[i].song.clone()) } }
+        for k in bloodson.catalog.covers(songs, country, bloodson.worker.COVER_SIDE) { known.push((k.0.clone(), k.1.clone())) }
+        at += 100
+    }
+    let fast: Vec<Job> = []
+    let rest: Vec<Job> = []
+    for w in list {
+        let found = if w.url.starts_with("https://") { w.url.clone() } else { "" }
+        if !w.song.is_empty() { for k in known { if k.0 == w.song { found = k.1.clone(); break } } }
+        if found.is_empty() { rest.push(Job { url: w.url.clone(), quick: "" }) } else { fast.push(Job { url: w.url.clone(), quick: found }) }
+    }
+    for j in quick { fast.push(Job { url: j.url.clone(), quick: j.quick.clone() }) }
+    for j in slow { rest.push(Job { url: j.url.clone(), quick: "" }) }
+    quick = move fast
+    slow = move rest
+}
+
+/// Fetches in four lanes; returns the jobs that failed twice.
+priv fn together(jobs: Vec<Job>, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, std.tasks.Tasks } {
+    let missed: Vec<Job> = []
+    scope {
+        let a = fork { lane(jobs, 0, out) }
+        let b = fork { lane(jobs, 1, out) }
+        let c = fork { lane(jobs, 2, out) }
+        let d = fork { lane(jobs, 3, out) }
+        for list in [std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c), std.tasks.Task.join_ok(move d)] {
+            for i in list { missed.push(jobs[i].clone()) }
+        }
+    }
+    missed
+}
+
+priv fn lane(jobs: Vec<Job>, first: u64, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client } {
+    let missed: Vec<u64> = []
+    let i = first
+    while i < jobs.len() {
+        // The picture host drops a connection now and then.
+        if !one(jobs[i].url, jobs[i].quick, out) && !one(jobs[i].url, jobs[i].quick, out) { missed.push(i) }
+        i += 4
+    }
+    missed
+}
+
+priv fn one(url: str, from: str, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { http.Client } {
+    let rgba = bloodson.worker.picture(from, bloodson.worker.COVER_SIDE)
+    if rgba.is_empty() { return false }
+    let _ = out.send(.Cover { url: url.clone(), side: bloodson.worker.COVER_SIDE.to_u64(), rgba })
+    true
 }

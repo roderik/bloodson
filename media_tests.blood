@@ -1,0 +1,22 @@
+namespace bloodson.media
+
+priv fn playing(on: bool) -> bloodson.player.Now {
+    let n = bloodson.demo.state("").now.clone()
+    n.state = if on { .Playing } else { .Paused }
+    n
+}
+
+test "a pause request pauses music and never starts it" {
+    assert message(2, 0, playing(true)) is .Some(.PlayPause)
+    assert message(2, 0, playing(false)) is .None
+    assert message(1, 0, playing(false)) is .Some(.PlayPause)
+    assert message(1, 0, playing(true)) is .None
+    assert message(0, 0, playing(true)) is .None
+}
+
+test "nothing is shown without a track" {
+    assert card(bloodson.player.Now {}).state == 0
+    assert card(playing(true)).state == 1 && card(playing(false)).state == 2
+}
+
+test "only a jump in time is reported" { assert !jumped(1000, 1250) && jumped(5000, 1000) && jumped(1000, 9000) }

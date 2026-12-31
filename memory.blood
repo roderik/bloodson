@@ -16,10 +16,13 @@ pub fn load(file: str) -> str needs { std.sys.Fs } {
     host
 }
 
-pub fn save(file: str, host: str) needs { std.sys.Fs } {
+pub fn save(file: str, host: str) needs { std.sys.Fs } { keep(file, host) }
+
+/// Writes a small file in the app's own folder; a failure only means that it is forgotten.
+pub fn keep(file: str, text: str) needs { std.sys.Fs } {
     if file.is_empty() { return }
     let dir = std.path.parent(file) catch { _ => return }
     // The folder usually exists already; the write below decides.
     let _ = try std.sys.Fs.create_dir(dir)
-    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(host))
+    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(text))
 }

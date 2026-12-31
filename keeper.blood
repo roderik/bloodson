@@ -1,9 +1,18 @@
 /// The background task that looks for updates and installs one when the window asks.
 namespace bloodson.keeper
 
-pub enum Ask { Check, Install { version: str }, Quit }
+/// `Follow` changes the channel for good and checks it at once.
+pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Quit }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { std.sys.Process, std.sys.Fs } {
+/// The remembered channel. Without one, a nightly build follows nightlies and a release does not.
+pub fn follows_nightly(file: str) -> bool needs { std.sys.Fs } {
+    let text = if file.is_empty() { "" } else { std.sys.Fs.read_text(file) catch { _ => "" } }
+    match text.trim() { "nightly" => true, "stable" => false, _ => bloodson.version.BUILD > 0 }
+}
+
+/// Looks for updates until told to quit. `file` keeps the channel.
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str) needs { std.sys.Process, std.sys.Fs } {
+    let nightly = follows_nightly(file)
     let wait = bloodson.update.FIRST_CHECK_S
     loop {
         match asks.recv_timeout(wait * 1_000_000_000) {
@@ -15,16 +24,23 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     .Err(e) => { let _ = out.send(.Trouble { text: e.text() }) }
                 }
             }
-            .Ok(.Check) | .Err(.Timeout) => {
-                let r = try bloodson.update.prepare()
-                match r {
-                    .Ok(.Some(version)) => { let _ = out.send(.Update { version: version.clone() }) }
-                    .Ok(.None) => { let _ = out.send(.UpdateNote { text: "Bloodson is up to date." }) }
-                    .Err(e) => { let _ = out.send(.UpdateNote { text: e.text() }) }
-                }
+            .Ok(.Follow { nightly: on }) => {
+                nightly = on
+                bloodson.memory.keep(file, if on { "nightly" } else { "stable" })
+                check(nightly, out)
             }
+            .Ok(.Check) | .Err(.Timeout) => check(nightly, out)
             .Err(_) => return
         }
         wait = bloodson.update.CHECK_EVERY_S
+    }
+}
+
+priv fn check(nightly: bool, out: std.sync.Channel<bloodson.worker.News>) needs { std.sys.Process, std.sys.Fs } {
+    let r = try bloodson.update.prepare(nightly)
+    match r {
+        .Ok(.Some(version)) => { let _ = out.send(.Update { version: version.clone() }) }
+        .Ok(.None) => { let _ = out.send(.UpdateNote { text: "Bloodson is up to date." }) }
+        .Err(e) => { let _ = out.send(.UpdateNote { text: e.text() }) }
     }
 }

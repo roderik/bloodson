@@ -21,17 +21,70 @@ priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.ap
     s.art = fresh
 }
 
+/// Covers kept in the window; the oldest go first.
+priv const KEPT: u64 = 300
+
+priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, url: str, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
+    let fresh = ui.ImageId.none()
+    let old = ui.ImageId.none()
+    if s.thumbs.len() >= KEPT {
+        let gone = s.thumbs.remove(0) catch { _ => return }
+        old = gone.image
+        s.asked.retain { u => u != gone.url }
+    }
+    let _ = r.with_window(.Main) { mut w =>
+        if !old.is_none() { w.release_image(old) }
+        fresh = w.upload_image(rgba.view_of(), side, side)
+    }
+    if !fresh.is_none() { s.thumbs.push(bloodson.app.Thumb { url: url.clone(), image: fresh }) }
+}
+
+/// Native glass behind the sidebar, unless the system asks for solid surfaces.
+priv fn set_glass(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { ui.WindowHost } {
+    let wanted = !s.look.solid && !s.look.contrast
+    let knobs = if wanted { ui.GlassKnobs.glass(.Regular, 0.0) } else { ui.GlassKnobs.off() }
+    knobs.appearance = if s.look.dark { .Dark } else { .Light }
+    let done = false
+    let _ = r.with_window(.Main) { mut w => done = w.set_glass(knobs) }
+    s.glass = wanted && done
+}
+
+/// Uploads the drawn covers of the demo household.
+priv fn dress(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { ui.WindowHost } {
+    show_art(mut r, mut s, 640, bloodson.demo.paint(2, 640))
+    for i in 0..bloodson.demo.COVERS {
+        let side = bloodson.worker.COVER_SIDE.to_u64()
+        show_cover(mut r, mut s, "demo/$i", side, bloodson.demo.paint(i, side))
+    }
+}
+
+/// Keeps the system's own player controls in step with the window. `at` is the position last seen.
+priv fn announce(s: bloodson.app.State, mut shown: bloodson.media.Card, mut at: u64) needs { bloodson.media.MediaSys } {
+    let card = bloodson.media.card(s.now)
+    let moved = bloodson.media.jumped(at, s.elapsed_ms)
+    at = s.elapsed_ms
+    if card == shown && !(moved && card.state != 0) { return }
+    bloodson.media.MediaSys.show(std.bytes.of_str(card.title), std.bytes.of_str(card.artist), std.bytes.of_str(card.album), card.length, s.elapsed_ms / 1000, card.state)
+    shown = card
+}
+
 /// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
-priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 needs { ui.WindowHost, bloodson.look.LookSys } {
+priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys } {
     let s = move start
     let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
     defer { r.close() }
     s.look = bloodson.look.read()
+    let first = true
+    let shown = bloodson.media.Card {}
+    let at: u64 = 0
     while r.next(
         mut s,
         |s, mut sh| {
             let spec = ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 520.0 }) }
+                kind: .Standard {
+                    initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 560.0 })
+                    toolbar: .Unified { sidebar_w: bloodson.view.RAIL_W }
+                }
                 theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 4096
             }
             sh.window_with(.Main, "Bloodson", spec)
@@ -43,9 +96,20 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 
         if r.has_open_error(.Main) { return 2 }
         // The system may change its appearance at any time, for example at sunset.
         let look = bloodson.look.read()
-        if look != s.look { s.look = look; r.invalidate(.Main) }
+        if look != s.look { s.look = look; set_glass(mut r, mut s); r.invalidate(.Main) }
+        if first {
+            first = false
+            set_glass(mut r, mut s)
+            if lines is .None { dress(mut r, mut s) }
+            r.invalidate(.Main)
+        }
         if s.quit { return 0 }
         if lines is .Some(l) {
+            loop {
+                let what = bloodson.media.MediaSys.take()
+                if what == 0 { break }
+                if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate(.Main) }
+            }
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.keeps.send(k.clone()) }
@@ -56,10 +120,19 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 
         let .Some(l) = lines else { continue }
         let heard = false
         while (l.news.try_recv()) is .Ok(n) {
-            if n is .Art { side, rgba, .. } { show_art(mut r, mut s, side, rgba) } else { bloodson.app.hear(mut s, n) }
+            match n {
+                .Art { side, rgba, .. } => {
+                    show_art(mut r, mut s, side, rgba)
+                    bloodson.media.MediaSys.cover(rgba, side)
+                    shown = bloodson.media.Card {}
+                }
+                .Cover { url, side, rgba } => show_cover(mut r, mut s, url, side, rgba)
+                _ => bloodson.app.hear(mut s, n)
+            }
             heard = true
         }
         if heard { r.invalidate(.Main) }
+        announce(s, mut shown, mut at)
     }
     0
 }

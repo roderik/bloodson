@@ -3,14 +3,14 @@
 namespace bloodson.app
 
 @derive(Copy, Eq, Show)
-pub enum Section { Queue, Favorites, Playlists, Library, Search, Alarms, Services }
+pub enum Section { Now, Rooms, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings }
 
 pub fn section_id(s: Section) -> str {
-    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services => "" }
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms => "", .Now => "Q:0" }
 }
 
 pub fn section_title(s: Section) -> str {
-    match s { .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services" }
+    match s { .Now => "Now Playing", .Rooms => "Rooms", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings" }
 }
 
 @derive(Eq, Show)
@@ -22,7 +22,7 @@ pub enum Shelf { Songs, Albums, Stations }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Rooms, Sleep, Sound, Save, Clear, Alarm }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm }
 
 pub enum Msg {
     Tick
@@ -49,6 +49,12 @@ pub enum Msg {
     ClosePanel
     Look(bloodson.look.Look)
     RoomVolume(u64, f32)
+    /// A click on a list row or a result: the first one selects it, a second one soon after plays it.
+    Click(u64)
+    ClickFound(Shelf, u64)
+    /// Drags queue row `i` by a number of rows; `true` drops it.
+    Drag(u64, i64, bool)
+    DragOff
     /// Selects a row without playing it.
     Pick(u64)
     PickBy(i64)
@@ -83,6 +89,8 @@ pub enum Msg {
     SaveAlarm
     DeleteAlarm
     CheckUpdate
+    /// Follows nightly builds, or stable releases only.
+    Nightly(bool)
     InstallUpdate
 }
 
@@ -92,6 +100,11 @@ priv const HOLD: u64 = 8
 
 pub const TICK_MS: i64 = 250
 
+pub struct Thumb { pub url: str, pub image: ui.ImageId }
+
+/// Covers asked of the players per list; each takes one about two seconds.
+priv const SLOW_COVERS: u64 = 40
+
 pub struct State {
     pub searching: bool = true
     pub groups: Vec<bloodson.model.Group> = []
@@ -99,10 +112,12 @@ pub struct State {
     pub coordinator: str = ""
     pub now: bloodson.player.Now = bloodson.player.Now {}
     pub elapsed_ms: u64 = 0
-    pub section: Section = .Queue
+    pub section: Section = .Now
     pub path: Vec<Crumb> = []
     pub items: Vec<bloodson.model.Item> = []
     pub total: u64 = 0
+    /// Tracks in the queue, whatever list is on screen.
+    pub queued: u64 = 0
     pub loading: bool = true
     pub art: ui.ImageId = ui.ImageId.none()
     pub trouble: str = ""
@@ -113,6 +128,17 @@ pub struct State {
     pub look: bloodson.look.Look = bloodson.look.Look {}
     pub panel: Panel = .None
     pub levels: Vec<bloodson.worker.Level> = []
+    /// The picked search result.
+    pub picked_found: Option<(Shelf, u64)> = .None
+    /// Ticks left in which a second click counts as a double click.
+    pub click_left: u64 = 0
+    /// The queue row being dragged and where it would land.
+    pub drag: Option<(u64, u64)> = .None
+    /// Small covers by address, and the addresses asked for.
+    pub thumbs: Vec<Thumb> = []
+    pub asked: Vec<str> = []
+    /// Whether the window has native glass behind it.
+    pub glass: bool = false
     /// The picked list row, 0-based.
     pub picked: Option<u64> = .None
     pub name: ui.TextField = ui.TextField {}
@@ -138,6 +164,7 @@ pub struct State {
     pub update: str = ""
     pub update_note: str = ""
     pub installing: bool = false
+    pub nightly: bool = false
     pub quit: bool = false
     /// Ticks left during which player reports do not move the controls.
     pub hold: u64 = 0
@@ -174,7 +201,38 @@ pub fn State.level_of(s: State, uuid: str) -> Option<u64> {
     .None
 }
 
-pub fn State.on_queue(s: State) -> bool { s.section == .Queue && s.path.is_empty() }
+pub fn State.on_queue(s: State) -> bool { (s.section == .Queue || s.section == .Now) && s.path.is_empty() }
+
+/// The small cover for an entry, when it has arrived.
+pub fn State.cover(s: State, art: str) -> ui.ImageId {
+    if art.is_empty() { return ui.ImageId.none() }
+    let url = bloodson.model.art_url(s.host, art)
+    for t in s.thumbs { if t.url == url { return t.image } }
+    ui.ImageId.none()
+}
+
+/// Asks for the covers of `items`, starting at the playing track.
+priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
+    let list: Vec<bloodson.finder.Want> = []
+    let slow: u64 = 0
+    let n = items.len()
+    let from = if s.on_queue() && s.now.index > 0 { s.now.index - 1 } else { 0 }
+    for k in 0..n {
+        let it = items[(from + k) % n]
+        if it.art.is_empty() { continue }
+        let url = bloodson.model.art_url(s.host, it.art)
+        if s.asked.contains(url) { continue }
+        let song = bloodson.catalog.song_in(it.uri)
+        if song.is_empty() && !url.starts_with("https://") {
+            if slow == SLOW_COVERS { continue }
+            slow += 1
+        }
+        s.asked.push(url.clone())
+        list.push(bloodson.finder.Want { url, song })
+    }
+    let country = s.country.clone()
+    if !list.is_empty() { s.asks.push(.Covers { list, country }) }
+}
 
 pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
     match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone() }
@@ -184,7 +242,7 @@ pub fn State.ready(s: State) -> bool { !s.host.is_empty() }
 
 /// 1-based queue position of the playing row, when the queue is on screen.
 pub fn State.playing_row(s: State) -> u64 {
-    if s.section == .Queue && s.path.is_empty() { s.now.index } else { 0 }
+    if s.on_queue() { s.now.index } else { 0 }
 }
 
 priv fn send(mut s: State, move o: bloodson.worker.Order) { s.outbox.push(move o) }
@@ -199,6 +257,7 @@ priv fn select(mut s: State, i: u64) {
     s.sound_known = false
     if s.panel == .Sound { s.panel = .None }
     s.now = bloodson.player.Now {}
+    s.queued = 0
     s.elapsed_ms = 0
     s.hold = 0
     s.items = []
@@ -218,7 +277,7 @@ priv fn open(mut s: State) {
 
 priv fn play_row(mut s: State, i: u64) {
     if i >= s.items.len() { return }
-    if s.section == .Queue && s.path.is_empty() {
+    if s.on_queue() {
         send(mut s, .PlayQueue { position: i + 1 })
         return
     }
@@ -260,6 +319,7 @@ priv fn ask(mut s: State) {
     let term = s.query.value.trim().clone()
     s.searched = term.clone()
     s.found = bloodson.catalog.Found {}
+    s.picked_found = .None
     s.finding = !term.is_empty()
     let country = s.country.clone()
     let account = s.apple.clone()
@@ -287,6 +347,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             let step = TICK_MS.to_u64()
             s.sleep_ms = if s.sleep_ms > step { s.sleep_ms - step } else { 0 }
+            if s.click_left > 0 { s.click_left -= 1 }
             if s.search_wait > 0 {
                 s.search_wait -= 1
                 if s.search_wait == 0 { ask(mut s) }
@@ -306,7 +367,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = .None
             if !s.ready() { return }
             match sec {
-                .Search | .Services => {}
+                .Search | .Services | .Settings | .Rooms => {}
                 .Alarms => send(mut s, .ListAlarms)
                 _ => open(mut s)
             }
@@ -317,7 +378,29 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = if s.panel == p { .None } else { p }
             if p == .Save { s.name = ui.TextField {} }
         }
+        .Click(i) => {
+            if i >= s.items.len() { return }
+            let again = s.click_left > 0 && s.picked == .Some(i)
+            s.picked = .Some(i)
+            s.click_left = if again { 0 } else { 2 }
+            if again || s.items[i].container && s.section == .Library { update(mut s, .Row(i)) }
+        }
+        .ClickFound(k, i) => {
+            let again = s.click_left > 0 && s.picked_found == .Some((k, i))
+            s.picked_found = .Some((k, i))
+            s.click_left = if again { 0 } else { 2 }
+            if again { update(mut s, .PlayFound(k, i)) }
+        }
+        .Drag(i, rows, drop) => {
+            if !s.on_queue() || i >= s.items.len() { return }
+            let to = std.num.clamp(i.to_i64() + rows, 0, s.items.len().to_i64() - 1).to_u64()
+            s.picked = .Some(i)
+            s.drag = if drop { .None } else { .Some((i, to)) }
+            if drop { edit(mut s, .MoveRow(i, to)) }
+        }
+        .DragOff => s.drag = .None
         .Typing(change) => {
+            if s.section != .Search { s.section = .Search; s.path = []; s.panel = .None }
             let _ = s.query.apply_change(change)
             if s.query.value.trim() != s.searched { s.search_wait = 2 }
         }
@@ -331,6 +414,13 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .PlayPicked => if s.picked is .Some(i) { update(mut s, .Row(i)) }
         .CheckUpdate => { s.update_note = "Checking for updates…"; s.keeps.push(.Check) }
+        .Nightly(on) => {
+            if on == s.nightly || s.installing { return }
+            s.nightly = on
+            s.update = ""
+            s.update_note = "Checking for updates…"
+            s.keeps.push(.Follow { nightly: on })
+        }
         .InstallUpdate => {
             if s.update.is_empty() || s.installing { return }
             s.installing = true
@@ -581,7 +671,9 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             for it in items { learn(mut s, it.uri) }
             s.items = items.clone()
             s.total = total
+            if id == "Q:0" { s.queued = total }
             s.loading = false
+            want(mut s, items)
             if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
         }
         .Trouble { text } => { s.installing = false; complain(mut s, text) }
@@ -589,10 +681,17 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
         .Sound { member_host, sound } => if member_host == s.sound_room { s.sound = sound; s.sound_known = true }
         .Sleep { left } => s.sleep_ms = left * 1000
         .Alarms { list } => { s.alarms = list.clone(); s.alarms_known = true }
-        .Found { term, found } => if term == s.searched { s.found = found.clone(); s.finding = false }
-        .Update { version } => { s.update = version.clone(); s.update_note = "Version $version is ready to install." }
+        .Found { term, found } => if term == s.searched {
+            s.found = found.clone()
+            s.finding = false
+            want(mut s, found.songs)
+            want(mut s, found.albums)
+            want(mut s, found.stations)
+        }
+        // A nightly found just before the switch to stable no longer counts.
+        .Update { version } => if s.nightly || !bloodson.update.is_nightly(version) { s.update = version.clone(); s.update_note = "Version $version is ready to install." }
         .UpdateNote { text } => s.update_note = text.clone()
         .Replaced => s.quit = true
-        .Art { .. } => {}
+        .Art { .. } | .Cover { .. } => {}
     }
 }

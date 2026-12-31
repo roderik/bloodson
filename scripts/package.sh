@@ -6,6 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
 version="$(sed -n 's/.*VERSION: str = "\(.*\)"/\1/p' version.blood)"
+base="$version"
+build="$(sed -n 's/.*BUILD: u64 = \([0-9]*\)$/\1/p' version.blood)"
+# The same name that version.blood gives a nightly.
+[ "$build" = 0 ] || version="${base%.*}.$((${base##*.} + 1))-nightly.$build"
 app=dist/Bloodson.app
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -22,7 +26,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$base</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>

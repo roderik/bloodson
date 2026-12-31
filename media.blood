@@ -1,0 +1,45 @@
+/// Tells the system what plays, and takes the requests it passes on: from Control Center, media keys,
+/// headsets and other apps. Bloodson never decides by itself to pause for a call; the app that starts
+/// the call or the dictation does.
+namespace bloodson.media
+
+pub extern service MediaSys {
+    @target(os = "macos")
+    fn show(title: [u8], artist: [u8], album: [u8], length: u64, at: u64, state: u32) = "bloodson_media_show"
+    @target(os = "macos")
+    fn cover(rgba: [u8], side: u64) = "bloodson_media_cover"
+    @target(os = "macos")
+    fn take() -> u32 = "bloodson_media_take"
+    @target(os = "macos")
+    fn position() -> u64 = "bloodson_media_position"
+}
+
+/// What was last shown, to tell the system only about changes.
+@derive(Eq, Show)
+pub struct Card { pub title: str = "", pub artist: str = "", pub album: str = "", pub length: u64 = 0, pub state: u32 = 0 }
+
+pub fn card(n: bloodson.player.Now) -> Card {
+    let t = n.track
+    if t.title.is_empty() { return Card {} }
+    Card {
+        title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), length: t.seconds
+        state: if n.state == .Playing || n.state == .Busy { 1 } else { 2 }
+    }
+}
+
+/// Whether the position moved by more than playing on explains, for example after a seek.
+pub fn jumped(before_ms: u64, now_ms: u64) -> bool { now_ms < before_ms || now_ms - before_ms > 2_500 }
+
+/// The message for a request, or `None` when there is nothing to do.
+pub fn message(what: u32, position: u64, n: bloodson.player.Now) -> Option<bloodson.app.Msg> {
+    let on = n.state == .Playing || n.state == .Busy
+    match what {
+        1 => if on { .None } else { .Some(.PlayPause) }
+        2 => if on { .Some(.PlayPause) } else { .None }
+        3 => .Some(.PlayPause)
+        4 => .Some(.Next)
+        5 => .Some(.Previous)
+        6 => if n.track.seconds > 0 { .Some(.Seek(position.to_f32() / n.track.seconds.to_f32())) } else { .None }
+        _ => .None
+    }
+}

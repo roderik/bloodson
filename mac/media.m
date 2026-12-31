@@ -1,0 +1,93 @@
+// Registers the app as the Mac's music player: Control Center, media keys and other apps see what
+// plays and can ask it to pause. Everything here runs on the main thread.
+#import <AppKit/AppKit.h>
+#import <MediaPlayer/MediaPlayer.h>
+#include <stdint.h>
+
+enum { WAITING = 16 };
+static uint32_t waiting[WAITING];
+static uint32_t waiting_n;
+static double seek_to;
+static MPMediaItemArtwork *cover;
+
+static MPRemoteCommandHandlerStatus ask(uint32_t what) {
+    if (waiting_n == WAITING) return MPRemoteCommandHandlerStatusCommandFailed;
+    waiting[waiting_n++] = what;
+    return MPRemoteCommandHandlerStatusSuccess;
+}
+
+static void hook_up(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
+        [c.playCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(1); }];
+        [c.pauseCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(2); }];
+        [c.stopCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(2); }];
+        [c.togglePlayPauseCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(3); }];
+        [c.nextTrackCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(4); }];
+        [c.previousTrackCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) { (void)e; return ask(5); }];
+        [c.changePlaybackPositionCommand addTargetWithHandler:^(MPRemoteCommandEvent *e) {
+            seek_to = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
+            return ask(6);
+        }];
+    });
+}
+
+static NSString *words(const uint8_t *p, uint64_t n) {
+    return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+// state: 0 nothing to show, 1 playing, 2 paused. Times are in seconds; a length of 0 means live.
+void bloodson_media_show(const uint8_t *title, uint64_t title_n, const uint8_t *artist, uint64_t artist_n,
+                         const uint8_t *album, uint64_t album_n, uint64_t length, uint64_t at, uint32_t state) {
+    @autoreleasepool {
+        MPNowPlayingInfoCenter *c = [MPNowPlayingInfoCenter defaultCenter];
+        if (state == 0) {
+            c.nowPlayingInfo = nil;
+            c.playbackState = MPNowPlayingPlaybackStateStopped;
+            return;
+        }
+        hook_up();
+        NSMutableDictionary *info = [@{
+            MPMediaItemPropertyTitle: words(title, title_n),
+            MPMediaItemPropertyArtist: words(artist, artist_n),
+            MPMediaItemPropertyAlbumTitle: words(album, album_n),
+            MPNowPlayingInfoPropertyMediaType: @(MPNowPlayingInfoMediaTypeAudio),
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: @((double)at),
+            MPNowPlayingInfoPropertyPlaybackRate: @(state == 1 ? 1.0 : 0.0),
+        } mutableCopy];
+        if (length > 0) info[MPMediaItemPropertyPlaybackDuration] = @((double)length);
+        else info[MPNowPlayingInfoPropertyIsLiveStream] = @YES;
+        if (cover) info[MPMediaItemPropertyArtwork] = cover;
+        c.nowPlayingInfo = info;
+        c.playbackState = state == 1 ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;
+    }
+}
+
+// The cover as RGBA rows, `side` pixels square; no bytes clears it. Shown with the next update.
+void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) {
+    @autoreleasepool {
+        cover = nil;
+        if (n == 0 || n != side * side * 4) return;
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)side pixelsHigh:(NSInteger)side
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:(NSInteger)side * 4 bitsPerPixel:32];
+        if (!rep) return;
+        memcpy(rep.bitmapData, rgba, n);
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(side, side)];
+        [image addRepresentation:rep];
+        // The system calls this block on a thread of its own.
+        cover = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^NSImage *(CGSize size) { (void)size; return image; }];
+    }
+}
+
+// The oldest request, or 0: 1 play, 2 pause, 3 switch, 4 next, 5 previous, 6 go to a position.
+uint32_t bloodson_media_take(void) {
+    if (waiting_n == 0) return 0;
+    uint32_t first = waiting[0];
+    waiting_n--;
+    memmove(waiting, waiting + 1, waiting_n * sizeof waiting[0]);
+    return first;
+}
+
+// The position that request 6 names, in seconds.
+uint64_t bloodson_media_position(void) { return seek_to > 0 ? (uint64_t)seek_to : 0; }

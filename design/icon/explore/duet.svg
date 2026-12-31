@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Continuous corners, centered on the 824 px macOS tile. -->
+    <path id="tile" d="M388 100H636C736 100 786 100 835 126C862 141 883 162 898 189C924 238 924 288 924 388V636C924 736 924 786 898 835C883 862 862 883 835 898C786 924 736 924 636 924H388C288 924 238 924 189 898C162 883 141 862 126 835C100 786 100 736 100 636V388C100 288 100 238 126 189C141 162 162 141 189 126C238 100 288 100 388 100Z"/>
+    <linearGradient id="crimson" x1=".3" y1="0" x2=".66" y2="1">
+      <stop stop-color="#f4273e"/>
+      <stop offset=".48" stop-color="#c90b26"/>
+      <stop offset="1" stop-color="#780016"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".1" cy="0" r=".84">
+      <stop stop-color="#ff9475" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#ff4931" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bounce" cx=".96" cy="1.1" r=".6">
+      <stop stop-color="#fc1756" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#d50034" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".25" y2="1">
+      <stop stop-color="#fff" stop-opacity=".7"/>
+      <stop offset=".46" stop-color="#ffc9bc" stop-opacity=".1"/>
+      <stop offset=".9" stop-color="#540010" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#ff8d90" stop-opacity=".42"/>
+    </linearGradient>
+    <filter id="ambient" x="-12%" y="-12%" width="124%" height="124%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <use href="#tile" y="14" fill="#270008" opacity=".24" filter="url(#ambient)"/>
+  <use href="#tile" fill="url(#crimson)"/>
+  <use href="#tile" fill="url(#light)"/>
+  <use href="#tile" fill="url(#bounce)"/>
+  <use href="#tile" transform="translate(3.7 3.7) scale(.9928)" fill="none" stroke="url(#rim)" stroke-width="6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="upper" fill-rule="evenodd" d="M296 326Q296 232 390 232H522C628 232 706 288 706 378C706 457 638 480 555 504L394 550Q296 578 296 648ZM417 374A75 75 0 1 0 567 374A75 75 0 1 0 417 374Z"/>
+    <linearGradient id="seaGlass" x1=".28" x2=".72" y2="1">
+      <stop stop-color="#fff5f3"/>
+      <stop offset=".35" stop-color="#ffd8d0"/>
+      <stop offset=".92" stop-color="#ff8980"/>
+      <stop offset="1" stop-color="#ffdacf"/>
+    </linearGradient>
+    <linearGradient id="upperEdge" x2="0" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".5" stop-color="#fff8f7" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ffd6c5"/>
+    </linearGradient>
+    <filter id="upperShadow" x="-30%" y="-35%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="17"/>
+    </filter>
+  </defs>
+  <use href="#upper" y="17" fill="#580013" opacity=".35" filter="url(#upperShadow)"/>
+  <use href="#upper" y="5" fill="#dc6574"/>
+  <use href="#upper" fill="url(#seaGlass)" stroke="url(#upperEdge)" stroke-width="4"/>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="lower" fill-rule="evenodd" d="M296 627C296 562 325 537 394 517L539 475C651 443 752 510 752 624C752 728 676 792 556 792H390Q296 792 296 698ZM420 632A93 93 0 1 0 606 632A93 93 0 1 0 420 632Z"/>
+    <linearGradient id="porcelain" x1=".35" y1="0" x2=".64" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".54" stop-color="#fffafb"/>
+      <stop offset="1" stop-color="#ffdfda"/>
+    </linearGradient>
+    <linearGradient id="lowerEdge" x2=".18" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".55" stop-color="#ffedee"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".6"/>
+    </linearGradient>
+    <filter id="lowerShadow" x="-35%" y="-35%" width="170%" height="180%">
+      <feGaussianBlur stdDeviation="19"/>
+    </filter>
+  </defs>
+  <use href="#lower" y="21" fill="#51000e" opacity=".42" filter="url(#lowerShadow)"/>
+  <use href="#lower" y="6" fill="#e7959e"/>
+  <use href="#lower" fill="url(#porcelain)" stroke="url(#lowerEdge)" stroke-width="4"/>
+</svg>
+</svg>

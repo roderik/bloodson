@@ -21,6 +21,30 @@ test "the first room is selected when rooms arrive" {
     assert s.outbox.len() == 1 && s.outbox[0] is .Select { .. }
 }
 
+priv fn song(n: str) -> bloodson.model.Item { bloodson.model.Item { title: n.clone(), art: "/getaa?u=$n", uri: "x-sonos-http:song%3a$n?sid=204&sn=1" } }
+
+test "covers are asked for from the playing track on" {
+    let s = home()
+    s.section = .Now
+    s.now.index = 2
+    hear(mut s, .List { host: s.host.clone(), id: "Q:0", items: [song("1"), song("2"), song("3")], total: 3 })
+    let .Covers { list, .. } = s.asks[0] else { assert false; return }
+    assert list.len() == 3 && list[0].song == "2" && list[2].song == "1"
+}
+
+test "leaving nightly drops a nightly that waits" {
+    let s = home()
+    s.nightly = true
+    hear(mut s, .Update { version: "0.1.1-nightly.5" })
+    assert s.update == "0.1.1-nightly.5"
+    update(mut s, .Nightly(false))
+    assert s.update == "" && s.keeps.len() == 1 && s.keeps[0] is .Follow { nightly: false }
+    hear(mut s, .Update { version: "0.1.1-nightly.5" })
+    assert s.update == ""
+    hear(mut s, .Update { version: "0.1.0" })
+    assert s.update == "0.1.0"
+}
+
 test "a late report does not undo a volume change" {
     let s = home()
     update(mut s, .Volume(0.4))

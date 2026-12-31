@@ -19,6 +19,6 @@ Package {
     ]
     ffi: .Some { value: Ffi {
         symbols: ["bloodson_*"]
-        macos: Link { c_sources: ["mac/look.m"], c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit"] }
+        macos: Link { c_sources: ["mac/look.m", "mac/media.m"], c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit", "MediaPlayer"] }
     } }
 }

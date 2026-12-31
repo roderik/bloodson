@@ -1,15 +1,19 @@
 /// Bloodson, a native desktop controller for the Sonos speakers on your network.
 namespace bloodson
 
-priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contains(name) }
-
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
+        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
-        if has_flag("--demo") { return window(bloodson.demo.state(), .None) }
-        let file = if bloodson.memory.folder() is .Some(dir) { "$dir/speaker" } else { "" }
+        // `--demo` alone, or `--demo queue dark` and the like for a picture of one page.
+        let args = std.os.args()
+        for i in 0..args.len() {
+            if args[i] != "--demo" { continue }
+            if i + 2 < args.len() { bloodson.look.LookSys.pose(if args[i + 2] == "dark" { 2 } else { 1 }) }
+            return window(bloodson.demo.state(if i + 1 < args.len() { args[i + 1].clone() } else { "" }), .None)
+        }
+        let (file, channel) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel") } else { ("", "") }
         let lines = Lines {
             orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
             keeps: std.sync.Channel.unbounded<bloodson.keeper.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)
@@ -18,8 +22,8 @@ pub fn main() -> u8 {
         scope {
             let worker = fork { bloodson.worker.run(lines.orders, lines.news, file) }
             let finder = fork { bloodson.finder.run(lines.asks, lines.news) }
-            let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news) }
-            code = window(bloodson.app.State { country: bloodson.look.country() }, .Some(lines))
+            let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news, channel) }
+            code = window(bloodson.app.State { country: bloodson.look.country(), nightly: bloodson.keeper.follows_nightly(channel) }, .Some(lines))
             let _ = lines.orders.send(.Quit)
             std.sync.Channel.close(lines.news)
             std.tasks.Task.join_ok(move worker)

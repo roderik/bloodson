@@ -26,6 +26,17 @@ test "radio keeps stations and drops everything else" {
     assert list[0].uri == "x-sonosapi-stream:s100?sid=254&flags=8224&sn=0" && bloodson.control.is_stream(list[0].uri)
 }
 
+test "a track's address names its catalog number" {
+    assert song_in("x-sonosapi-hls-static:song%3a11?sid=204&flags=8232&sn=3") == "11"
+    assert song_in("x-sonos-http:librarytrack%3aa.42.mp4?sid=204&flags=8232&sn=2") == "42"
+    assert song_in("x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&sn=2") == "" && song_in("x-sonos-http:song%3a5?sid=9&sn=1") == ""
+}
+
+test "covers are found by song number and cropped square" {
+    let list = parse_covers("{\"results\":[{\"trackId\":11,\"artworkUrl100\":\"https://art.test/100x100bb.jpg\"},{\"collectionId\":5}]}", 88)
+    assert list.len() == 1 && list[0].0 == "11" && list[0].1 == "https://art.test/88x88cc.jpg"
+}
+
 test "broken replies give no results" {
     assert parse_apple("<html>", "1").is_empty() && parse_radio("{}").is_empty()
 }

@@ -1,338 +1,936 @@
-/// Draws the window: rooms and lists on the left, the open list in the middle, playback below.
+/// Draws the window: navigation and output on native glass at the left, solid content at the right.
+/// Colours follow the system appearance; `design/SPEC.md` holds the measurements.
 namespace bloodson.view
 
 @derive(Copy)
-struct Ink { bg: ui.Color, rail: ui.Color, deck: ui.Color, line: ui.Color, text: ui.Color, soft: ui.Color, dim: ui.Color, leaf: ui.Color, on_leaf: ui.Color, warn: ui.Color }
+struct Ink {
+    paper: ui.Color, group: ui.Color, rail: ui.Color, raised: ui.Color, pick: ui.Color, text: ui.Color, soft: ui.Color
+    lead: ui.Color, on_lead: ui.Color, warn: ui.Color, track: ui.Color, hair: ui.Color, edge: ui.Color
+}
 
-priv fn ink() -> Ink {
-    Ink {
-        bg: ui.Color.srgb(14, 20, 18, 1.0), rail: ui.Color.srgb(10, 15, 13, 1.0), deck: ui.Color.srgb(20, 29, 26, 1.0)
-        line: ui.Color.srgb(36, 49, 44, 1.0), text: ui.Color.srgb(236, 243, 239, 1.0), soft: ui.Color.srgb(164, 181, 173, 1.0)
-        dim: ui.Color.srgb(125, 143, 135, 1.0), leaf: ui.Color.srgb(52, 211, 153, 1.0), on_leaf: ui.Color.srgb(4, 34, 24, 1.0)
-        warn: ui.Color.srgb(251, 191, 119, 1.0)
+priv fn hex(v: u32) -> ui.Color { ui.Color.srgb((v / 65536).to_u8(), (v / 256 % 256).to_u8(), (v % 256).to_u8(), 1.0) }
+
+pub fn ink(l: bloodson.look.Look) -> Ink {
+    let c = if l.dark {
+        Ink {
+            paper: hex(0x1C1B1D), group: hex(0x29272A), rail: hex(0x272427), raised: hex(0x343135), pick: hex(0x4A2026), text: hex(0xF7F5F6)
+            soft: hex(0xC4BCC0), lead: hex(0xFF7A78), on_lead: hex(0x33070B), warn: hex(0xFFD18B), track: hex(0x968D91), hair: hex(0x3D393D), edge: hex(0x534A4E)
+        }
+    } else {
+        Ink {
+            paper: hex(0xFDFCFC), group: hex(0xF4F1F2), rail: hex(0xEFEAEB), raised: hex(0xFFFFFF), pick: hex(0xF8DDDD), text: hex(0x1E191B)
+            soft: hex(0x62565A), lead: hex(0xA80F1E), on_lead: hex(0xFFFFFF), warn: hex(0x7C4800), track: hex(0x7A6E72), hair: hex(0xE6DFE1), edge: hex(0x534A4E)
+        }
     }
+    if l.contrast { c.soft = c.text; c.hair = c.track }
+    c
 }
 
-priv const RAIL_W: f32 = 232.0
-priv const DECK_H: f32 = 112.0
+pub const RAIL_W: f32 = 212.0
+priv const HEAD_H: f32 = 60.0
+priv const STRIP_H: f32 = 76.0
 
-priv fn type_style(size: f32, face: u8, color: ui.Color) -> ui.Style {
-    ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
-}
+priv fn face(size: f32, weight: u8, color: ui.Color) -> ui.Style { ui.Style { font: ui.Font.sized(size, weight), color: .Some(color) } }
+
+priv fn digits(size: f32, color: ui.Color) -> ui.Style { ui.Style { font: ui.Font { size_pt: size, tabular_digits: true }, color: .Some(color) } }
 
 /// Text cut with an ellipsis so that it fits `width` points.
-priv fn fit(mut v: ui.View<bloodson.app.Msg>, text: str, width: f32, size: f32, face: u8) -> str {
-    let font = ui.Font.sized(size, face)
+priv fn fit(mut v: ui.View<bloodson.app.Msg>, text: str, width: f32, size: f32, weight: u8) -> str {
+    let font = ui.Font.sized(size, weight)
     if v.measure_text(text, font) <= width { return text.clone() }
     let lo: u64 = 0
     let hi = text.len()
     while lo < hi {
         let mid = (lo + hi + 1) / 2
-        let cut = text.floor_char_boundary(mid)
-        let part = text[0..cut]
+        let part = text[0..text.floor_char_boundary(mid)]
         part.push("…")
         if v.measure_text(part, font) <= width { lo = mid } else { hi = mid - 1 }
     }
     let kept = text[0..text.floor_char_boundary(lo)]
-    "$kept…"
+    "${kept.trim()}…"
 }
 
-/// A round button with a symbol. `on` marks a switched-on mode.
-priv fn icon(mut v: ui.View<bloodson.app.Msg>, key: str, label: str, symbol: str, side: f32, on: bool, filled: bool, move msg: bloodson.app.Msg) {
-    let c = ink()
-    let fg = if filled { c.on_leaf } else if on { c.leaf } else { c.soft }
-    let base = if filled { c.leaf } else { ui.Color.clear() }
-    let under = if filled { c.leaf } else { c.deck }
-    let glyph = side * 0.46
+/// One line of text in a fixed width.
+priv fn say(mut v: ui.View<bloodson.app.Msg>, key: str, text: str, width: f32, size: f32, weight: u8, color: ui.Color) {
+    let cut = fit(mut v, text, width, size, weight)
+    v.text_box(key, cut, .Fixed { pt: width }, .Hug, v.style(face(size, weight, color)))
+    if cut != text { v.describe_label(text) }
+}
+
+/// A round button with a symbol. A switched-on mode shows a dot as well as a colour.
+priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, symbol: str, side: f32, on: bool, move msg: bloodson.app.Msg) {
+    let glyph = if side >= 36.0 { 20.0 } else { 15.0 }
     v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
         let st = v.style(ui.Style {
-            corners: .Circle, bg: .Some(base), pad: ui.Insets.zero()
-            hover_bg: .Some(ui.Color.over_srgb(under, c.text, 0.12)), pressed_bg: .Some(ui.Color.over_srgb(under, c.text, 0.22))
+            corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16))
         })
         v.button_box("action", "", .Fill, .Fill, st, move msg)
         v.describe_label(label)
-        let over = v.style(ui.Style { pad: ui.Insets.all((side - glyph - 4.0) * 0.5) })
-        v.col("over", ui.Box { style: over, h: .Fill }) { mut v =>
+        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("glyph", symbol, glyph + 4.0, glyph, ui.FACE_SEMIBOLD, .Color { color: fg })
+            v.system_symbol("glyph", symbol, glyph + 6.0, glyph, ui.FACE_MEDIUM, .Color { color: if on { c.lead } else { c.text } })
+        }
+        if on {
+            v.col("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                v.decorative()
+                v.rect("dot", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(c.lead) }) })
+            }
         }
     }
 }
 
-/// A flat bar that follows the pointer. Arrow keys move it by a twentieth.
-priv fn bar(mut v: ui.View<bloodson.app.Msg>, key: str, label: str, ratio: f32, width: f32, enabled: bool, change: f32 -> bloodson.app.Msg) {
-    let c = ink()
-    let r = std.num.clamp(ratio, 0.0, 1.0)
-    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 22.0 } }) { mut v =>
-        if enabled {
-            let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), radius: 6.0 })
-            v.button_box("action", "", .Fill, .Fill, hit, change(r))
-            v.describe_label(label)
-            v.describe_range(r * 100.0, 0.0, 100.0, true, true)
-            v.on_drag { ev =>
-                if ev.kind is .Cancel || ev.rect.w <= 0.0 { return .None }
-                .Some(change((ev.x - ev.rect.x) / ev.rect.w))
-            }
-            v.on_key(.Left, ui.Mods {}, change(r - 0.05))
-            v.on_key(.Right, ui.Mods {}, change(r + 0.05))
-        }
-        v.row("look", ui.Box { h: .Fill, align: .Center }) { mut v =>
+/// The filled play button.
+priv fn play_button(mut v: ui.View<bloodson.app.Msg>, c: Ink, on: bool, side: f32) {
+    v.stack("play", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+        let st = v.style(ui.Style {
+            corners: .Circle, bg: .Some(c.lead), hover_bg: .Some(ui.Color.over_srgb(c.lead, c.on_lead, 0.12)), pressed_bg: .Some(ui.Color.over_srgb(c.lead, c.on_lead, 0.22))
+        })
+        v.button_box("action", "", .Fill, .Fill, st, .PlayPause)
+        v.describe_label(if on { "Pause" } else { "Play" })
+        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            let track = v.style(ui.Style { corners: .Capsule, bg: .Some(c.line), clip_children: true })
-            v.row("track", ui.Box { h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
-                let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(if enabled { c.leaf } else { c.line }) })
-                v.rect("fill", ui.Box { w: .Fixed { pt: width * r }, h: .Fill, style: fill })
-            }
+            v.system_symbol("glyph", if on { "pause.fill" } else { "play.fill" }, side * 0.5, side * 0.42, ui.FACE_SEMIBOLD, .Color { color: c.on_lead })
         }
     }
+}
+
+/// A labelled push button. `strong` is the main action of its panel.
+priv fn push(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, strong: bool, move msg: bloodson.app.Msg) {
+    let base = if strong { c.lead } else { c.raised }
+    let over = if strong { c.on_lead } else { c.text }
+    let w = v.measure_text(label, ui.Font.sized(13.0, ui.FACE_MEDIUM)) + 28.0
+    let st = v.style(ui.Style {
+        radius: 8.0, squircle: true, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, over, 0.08)), pressed_bg: .Some(ui.Color.over_srgb(base, over, 0.16))
+        border_w: if strong { 0.0 } else { 1.0 }, border: .Some(c.hair), pad: ui.Insets.xy(12.0, 6.0), text_align: .Some(.Center), ..face(13.0, ui.FACE_MEDIUM, over)
+    })
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, move msg)
+}
+
+/// A slider with a thumb. `step` is what an arrow key changes, as a part of the whole.
+priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, ratio: f32, width: f32, step: f32, change: f32 -> bloodson.app.Msg) {
+    let r = std.num.clamp(ratio, 0.0, 1.0)
+    let thumb: f32 = 14.0
+    let run = width - thumb
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 } }) { mut v =>
+        v.button_box("action", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0 }), change(r))
+        v.describe_label(label)
+        v.describe_range(r * 100.0, 0.0, 100.0, true, true)
+        v.on_drag { ev =>
+            if ev.kind is .Cancel || ev.rect.w <= 14.0 { return .None }
+            .Some(change((ev.x - ev.rect.x - 7.0) / (ev.rect.w - 14.0)))
+        }
+        v.on_key(.Left, ui.Mods {}, change(r - step))
+        v.on_key(.Right, ui.Mods {}, change(r + step))
+        v.row("track", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.rect("done", ui.Box { w: .Fixed { pt: run * r }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.lead) }) })
+            v.rect("rest", ui.Box { w: .Fixed { pt: run * (1.0 - r) }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(c.track.with_alpha(0.45)) }) })
+        }
+        v.row("grip", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: run * r, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            v.rect("thumb", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: thumb }, style: v.style(ui.Style {
+                corners: .Circle, bg: .Some(hex(0xFFFFFF)), border_w: 1.0, border: .Some(c.edge.with_alpha(0.5)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.2
+            }) })
+        }
+    }
+}
+
+/// An on/off switch with its label at the left.
+priv fn toggle(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, on: bool, move msg: bloodson.app.Msg) {
+    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        v.describe_switch(on)
+        if !label.is_empty() { v.text("label", label, v.style(face(13.0, ui.FACE_REGULAR, c.text))); v.space() }
+        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c.lead } else { c.track.with_alpha(0.55) }), pad: ui.Insets.all(2.0) })
+        v.row("body", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 21.0 }, align: .Center, justify: if on { .End } else { .Start }, style: st }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(hex(0xFFFFFF)) }) })
+        }
+    }
+}
+
+priv fn cover(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, art: str, side: f32, container: bool) {
+    let img = s.cover(art)
+    if !img.is_none() {
+        v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v => v.image("picture", ui.Size { w: side, h: side }, img) }
+        v.decorative()
+        return
+    }
+    v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, squircle: true, bg: .Some(c.group) }) }) { mut v =>
+        v.decorative()
+        v.system_symbol("note", if container { "folder" } else { "music.note" }, 20.0, 15.0, ui.FACE_REGULAR, .Color { color: c.track })
+    }
+}
+
+priv fn hairline(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str) {
+    v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c.hair) }) })
 }
 
 pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
-    let c = ink()
+    let c = ink(s.look)
     let size = v.vp()
-    let root = v.style(ui.Style { bg: .Some(c.bg), color: .Some(c.text) })
-    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.key(.Char { ch: ' ' }, ui.Mods {}, .PlayPause)
-        v.key(.Right, ui.Mods { cmd: true }, .Next)
-        v.key(.Left, ui.Mods { cmd: true }, .Previous)
-        v.key(.Up, ui.Mods { cmd: true }, .VolumeBy(3))
-        v.key(.Down, ui.Mods { cmd: true }, .VolumeBy(-3))
-        v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, .Show(.Queue))
-        v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, .Show(.Favorites))
-        v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, .Show(.Playlists))
-        v.key(.Char { ch: '4' }, ui.Mods { cmd: true }, .Show(.Library))
-        v.key(.Escape, ui.Mods {}, .Back)
-        v.row("body", ui.Box { h: .Fill }) { mut v =>
-            rail(s, mut v)
-            main_pane(s, mut v, size.w - RAIL_W)
+    let wide = size.w - RAIL_W
+    let free = s.panel == .None
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.row("root", ui.Box { h: .Fill, style: v.style(ui.Style { color: .Some(c.text) }) }) { mut v =>
+            if free { keys(s, mut v) }
+            rail(s, mut v, c)
+            v.col("detail", ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: v.style(ui.Style { bg: .Some(c.paper) }) }) { mut v =>
+                header(s, mut v, c, wide)
+                if !s.update.is_empty() { update_bar(s, mut v, c) }
+                if !s.trouble.is_empty() { notice(s, mut v, c) }
+                if !s.ready() { lost(s, mut v, c) } else {
+                    match s.section {
+                        .Now => now_page(s, mut v, c, wide, size.h)
+                        .Rooms => rooms_page(s, mut v, c, wide)
+                        .Search => search_page(s, mut v, c, wide)
+                        .Alarms => alarms_page(s, mut v, c, wide)
+                        .Services => services_page(s, mut v, c, wide)
+                        .Settings => settings_page(s, mut v, c, wide)
+                        _ => list_page(s, mut v, c, wide)
+                    }
+                    if s.section != .Now && !s.now.track.title.is_empty() { strip(s, mut v, c, wide) }
+                }
+            }
         }
-        if !s.trouble.is_empty() { notice(s, mut v) }
-        deck(s, mut v, size.w)
+        match s.panel {
+            .None => {}
+            .Output => floating(mut v, c, ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 112.0 }, 280.0, false) { mut v => output_panel(s, mut v, c) }
+            .Sleep => floating(mut v, c, ui.Insets { left: 0.0, top: 54.0, right: 262.0, bottom: 0.0 }, 220.0, true) { mut v => sleep_panel(s, mut v, c) }
+            .Sound => sheet(mut v, c, "Sound in ${s.sound_name}", 380.0) { mut v => sound_panel(s, mut v, c) }
+            .Save => sheet(mut v, c, "Save as playlist", 380.0) { mut v => save_panel(s, mut v, c) }
+            .Clear => sheet(mut v, c, "Clear the queue?", 380.0) { mut v => clear_panel(s, mut v, c) }
+            .Alarm => sheet(mut v, c, if s.draft.id.is_empty() { "New alarm" } else { "Edit alarm" }, 440.0) { mut v => alarm_panel(s, mut v, c) }
+        }
     }
 }
 
-priv fn heading(mut v: ui.View<bloodson.app.Msg>, key: str, text: str) {
-    let st = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 14.0, right: 10.0, bottom: 6.0 }, ..type_style(12.0, ui.FACE_SEMIBOLD, ink().dim) })
-    v.text(key, text, st)
+priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Right, cmd, .Next)
+    v.key(.Left, cmd, .Previous)
+    v.key(.Up, cmd, .VolumeBy(3))
+    v.key(.Down, cmd, .VolumeBy(-3))
+    v.key(.Char { ch: 'f' }, cmd, .Show(.Search))
+    v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
+    let pages: [bloodson.app.Section; 8] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Alarms, .Services]
+    for i in 0..8u64 { v.key(.Char { ch: '1' + i.to_u32() }, cmd, .Show(pages[i])) }
+    // The search field owns plain keys while its page is open.
+    if s.section == .Search { return }
+    v.key(.Char { ch: ' ' }, ui.Mods {}, .PlayPause)
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Down, ui.Mods {}, .PickBy(1))
+    v.key(.Up, ui.Mods {}, .PickBy(-1))
+    v.key(.Enter, ui.Mods {}, .PlayPicked)
+    v.key(.Backspace, ui.Mods {}, .RemovePicked)
+    v.key(.Delete, ui.Mods {}, .RemovePicked)
+    v.key(.Up, ui.Mods { opt: true }, .NudgePicked(-1))
+    v.key(.Down, ui.Mods { opt: true }, .NudgePicked(1))
+}
+
+// Navigation
+
+priv fn rail(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let back = if s.glass { c.rail.with_alpha(if s.look.dark { 0.45 } else { 0.70 }) } else { c.rail }
+    v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, style: v.style(ui.Style { bg: .Some(back) }) }) { mut v =>
+        v.spacer("chrome", .Fill, .Fixed { pt: 52.0 })
+        v.scroll("nav", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            heading(mut v, c, "music_h", "Music")
+            page(s, mut v, c, "now", .Now, "waveform", "")
+            page(s, mut v, c, "queue", .Queue, "list.bullet", if s.queued > 0 { "${s.queued}" } else { "" })
+            page(s, mut v, c, "favs", .Favorites, "star", "")
+            page(s, mut v, c, "lists", .Playlists, "music.note.list", "")
+            page(s, mut v, c, "library", .Library, "books.vertical", "")
+            heading(mut v, c, "home_h", "Home")
+            page(s, mut v, c, "rooms", .Rooms, "hifispeaker.2", "")
+            page(s, mut v, c, "alarms", .Alarms, "alarm", "")
+            page(s, mut v, c, "services", .Services, "link", "")
+            page(s, mut v, c, "settings", .Settings, "gearshape", "")
+        }
+        if s.ready() { output(s, mut v, c) }
+    }
+}
+
+priv fn heading(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 14.0, right: 10.0, bottom: 5.0 }, ..face(12.0, ui.FACE_SEMIBOLD, c.soft) }))
     v.describe_heading()
 }
 
-priv fn rail(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
-    let c = ink()
-    let st = v.style(ui.Style { bg: .Some(c.rail)
-        // The window buttons sit over the top of the rail.
-        pad: ui.Insets { left: 10.0, top: 34.0, right: 10.0, bottom: 12.0 }
-    })
-    v.scroll("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, gap: 2.0, style: st }) { mut v =>
-        heading(mut v, "rooms_h", "Rooms")
-        if s.groups.is_empty() {
-            let wait = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), ..type_style(13.0, ui.FACE_REGULAR, c.soft) })
-            v.text("none", if s.searching { "Looking for speakers…" } else { "No rooms found" }, wait)
-        }
-        for i in 0..s.groups.len() { room(s, mut v, i) }
-        heading(mut v, "music_h", "Music")
-        section(s, mut v, "queue", .Queue, "list.bullet")
-        section(s, mut v, "favs", .Favorites, "star")
-        section(s, mut v, "lists", .Playlists, "music.note.list")
-        section(s, mut v, "library", .Library, "books.vertical")
-    }
-}
-
-priv fn row_style(on: bool) -> ui.Style {
-    let c = ink()
-    let bg = if on { ui.Color.over_srgb(c.rail, c.leaf, 0.16) } else { ui.Color.clear() }
-    ui.Style {
-        radius: 8.0, bg: .Some(bg), pad: ui.Insets.xy(10.0, 0.0)
-        hover_bg: .Some(ui.Color.over_srgb(c.rail, if on { c.leaf } else { c.text }, if on { 0.22 } else { 0.07 }))
-    }
-}
-
-priv fn room(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, i: u64) {
-    let c = ink()
-    let g = s.groups[i]
-    let on = s.is_current(g)
-    let name = fit(mut v, g.label(), RAIL_W - 82.0, 14.0, ui.FACE_MEDIUM)
-    v.row("room$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 4.0 }) { mut v =>
-        let st = v.style(row_style(on))
-        v.row("pick", ui.Box { h: .Fill, align: .Center, gap: 9.0, style: st }) { mut v =>
-            v.on_click(.PickRoom(i))
-            v.describe_click_label(g.label())
-            v.system_symbol("sym", if g.members.len() > 1 { "hifispeaker.2" } else { "hifispeaker" }, 18.0, 14.0, ui.FACE_MEDIUM, .Color { color: if on { c.leaf } else { c.dim } })
-            v.text("name", name, v.style(type_style(14.0, ui.FACE_MEDIUM, if on { c.text } else { c.soft })))
-        }
-        if !on && s.ready() { icon(mut v, "add", "Play here too: ${g.label()}", "plus", 28.0, false, false, .AddRoom(i)) }
-    }
-    if !on || g.members.len() < 2 { return }
-    for m in 0..g.members.len() {
-        v.row("room${i}m$m", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets { left: 37.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let label = fit(mut v, g.members[m].name, RAIL_W - 100.0, 13.0, ui.FACE_REGULAR)
-            v.text("name", label, v.style(type_style(13.0, ui.FACE_REGULAR, c.soft)))
-            v.space()
-            icon(mut v, "drop", "Remove ${g.members[m].name} from the group", "minus", 28.0, false, false, .DropRoom(m))
-        }
-    }
-}
-
-priv fn section(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, key: str, sec: bloodson.app.Section, symbol: str) {
-    let c = ink()
+priv fn page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, sec: bloodson.app.Section, symbol: str, count: str) {
     let on = s.section == sec
-    let st = v.style(row_style(on))
-    v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
+    let st = v.style(ui.Style {
+        radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() })
+        hover_bg: .Some(if on { c.pick } else { c.text.with_alpha(0.07) })
+    })
+    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
         v.on_click(.Show(sec))
         v.describe_click_label(bloodson.app.section_title(sec))
-        v.system_symbol("sym", symbol, 18.0, 14.0, ui.FACE_MEDIUM, .Color { color: if on { c.leaf } else { c.dim } })
-        v.text("name", bloodson.app.section_title(sec), v.style(type_style(14.0, ui.FACE_MEDIUM, if on { c.text } else { c.soft })))
+        v.system_symbol("sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+        v.text("name", bloodson.app.section_title(sec), v.style(face(14.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, c.text)))
+        if !count.is_empty() { v.space(); v.text("count", count, v.style(digits(12.0, c.soft))) }
     }
 }
 
-priv fn main_pane(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, width: f32) {
-    let c = ink()
-    v.col("main", ui.Box { h: .Fill }) { mut v =>
-        let head = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 12.0 } })
-        v.row("head", ui.Box { align: .Center, gap: 10.0, style: head }) { mut v =>
-            if !s.path.is_empty() { icon(mut v, "back", "Back", "chevron.left", 30.0, false, false, .Back) }
-            v.text("title", fit(mut v, s.list_title(), width - 220.0, 24.0, ui.FACE_SEMIBOLD), v.style(type_style(24.0, ui.FACE_SEMIBOLD, c.text)))
+/// Where the music plays, kept together with the volume it changes.
+priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let all = s.members()
+    if all.is_empty() { return }
+    let lead = all[0].name.clone()
+    for m in all { if m.uuid == s.coordinator { lead = m.name.clone() } }
+    let rest = ""
+    if all.len() == 2 { for m in all { if m.name != lead { rest = "and ${m.name}" } } }
+    if all.len() > 2 { rest = "+ ${all.len() - 1} rooms" }
+    let place = if rest.is_empty() { lead.clone() } else { "$lead $rest" }
+    v.col("output", ui.Box { h: .Fixed { pt: 108.0 }, pad: ui.Insets.xy(10.0, 0.0), gap: 6.0 }) { mut v =>
+        hairline(mut v, c, "rule")
+        let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(c.text.with_alpha(0.07)) })
+        v.row("where", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
+            v.on_click(.Toggle(.Output))
+            v.describe_click_label("Playing in $place. Choose another room")
+            v.system_symbol("sym", if all.len() > 1 { "hifispeaker.2.fill" } else { "hifispeaker.fill" }, 22.0, 17.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+            v.col("names", ui.Box { w: .Fixed { pt: 116.0 }, gap: 1.0 }) { mut v =>
+                say(mut v, "lead", lead, 116.0, 13.0, ui.FACE_SEMIBOLD, c.text)
+                if !rest.is_empty() { say(mut v, "rest", rest, 116.0, 12.0, ui.FACE_REGULAR, c.soft) }
+            }
+            v.space()
+            v.system_symbol("more", "chevron.up.chevron.down", 14.0, 11.0, ui.FACE_MEDIUM, .Color { color: c.soft })
+        }
+        v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0 }) { mut v =>
+            icon(mut v, c, "mute", if s.now.muted { "Unmute $place" } else { "Mute $place" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 30.0, s.now.muted, .Mute)
+            slider(mut v, c, "slide", "Volume in $place", s.now.volume.to_f32() / 100.0, 118.0, 0.02) { r => .Volume(r) }
+            v.text_box("num", "${s.now.volume}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+        }
+    }
+}
+
+// Header, notices, compact player
+
+priv fn header(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        if !s.path.is_empty() { icon(mut v, c, "back", "Back", "chevron.left", 30.0, false, .Back) }
+        v.text("title", fit(mut v, s.list_title(), width - 400.0, 20.0, ui.FACE_SEMIBOLD), v.style(face(20.0, ui.FACE_SEMIBOLD, c.text)))
+        v.describe_heading()
+        v.space()
+        let pill = v.style(ui.Style { corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets.xy(4.0, 0.0) })
+        v.row("tools", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 2.0, style: pill }) { mut v =>
+            let left = (s.sleep_ms + 59_999) / 60_000
+            icon(mut v, c, "sleep", if left > 0 { "Sleep timer, $left minutes left" } else { "Sleep timer" }, if left > 0 { "moon.zzz.fill" } else { "moon.zzz" }, 30.0, left > 0, .Toggle(.Sleep))
+            icon(mut v, c, "sound", "Sound settings", "slider.vertical.3", 30.0, false, .OpenSound(0))
+        }
+        let id = v.scope_id().child("find")
+        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets.xy(14.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+        v.text_field("find", "Search Apple Music and radio", s.query, .{ w: .Fixed { pt: 228.0 }, h: .Fixed { pt: 34.0 }, style: st }, |move change| .Typing(move change))
+    }
+}
+
+priv fn banner(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, text: str, tint: ui.Color, actions: (mut ui.View<bloodson.app.Msg>) -> ()) {
+    let st = v.style(ui.Style { radius: 10.0, squircle: true, bg: .Some(ui.Color.over_srgb(c.paper, tint, 0.12)), pad: ui.Insets.xy(14.0, 0.0) })
+    v.row(key, ui.Box { h: .Fixed { pt: 52.0 }, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 10.0 } }) { mut v =>
+        v.row("body", ui.Box { h: .Fill, align: .Center, gap: 10.0, style: st }) { mut v =>
+            v.system_symbol("sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color: tint })
+            v.text("text", text, v.style(face(13.0, ui.FACE_MEDIUM, c.text)))
+            v.describe_live_polite()
+            v.space()
+            actions(mut v)
+        }
+    }
+}
+
+priv fn notice(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    banner(mut v, c, "notice", "exclamationmark.triangle.fill", s.trouble, c.warn) { mut v => icon(mut v, c, "close", "Dismiss", "xmark", 28.0, false, .Dismiss) }
+}
+
+priv fn update_bar(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    banner(mut v, c, "update", "arrow.down.circle.fill", if s.installing { "Installing Bloodson ${s.update}…" } else { "Bloodson ${s.update} is ready. The music keeps playing while it restarts." }, c.lead) { mut v =>
+        if !s.installing { push(mut v, c, "go", "Restart to update", true, .InstallUpdate) }
+    }
+}
+
+priv fn times(s: bloodson.app.State) -> (f32, str, str) {
+    let total = s.now.track.seconds
+    let ratio = if total > 0 { s.elapsed_ms.to_f32() / 1000.0 / total.to_f32() } else { 0.0 }
+    (ratio, bloodson.model.clock(s.elapsed_ms / 1000), if total > 0 { bloodson.model.clock(total) } else { "Live" })
+}
+
+/// Five seconds as a part of the track, for the arrow keys.
+priv fn five(s: bloodson.app.State) -> f32 { 5.0 / std.num.max(s.now.track.seconds, 5).to_f32() }
+
+priv fn strip(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let on = s.now.state == .Playing || s.now.state == .Busy
+    let side = (width - 48.0 - 148.0 - 40.0) * 0.5
+    hairline(mut v, c, "strip_rule")
+    v.row("strip", ui.Box { h: .Fixed { pt: STRIP_H }, align: .Center, gap: 20.0, pad: ui.Insets.xy(24.0, 0.0), style: v.style(ui.Style { bg: .Some(c.group) }) }) { mut v =>
+        v.row("track", ui.Box { w: .Fixed { pt: side }, align: .Center, gap: 11.0 }) { mut v =>
+            v.on_click(.Show(.Now))
+            v.describe_click_label("Show what is playing: ${s.now.track.title}")
+            art(s, mut v, c, 44.0, 6.0)
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                say(mut v, "title", s.now.track.title, side - 56.0, 13.0, ui.FACE_SEMIBOLD, c.text)
+                say(mut v, "artist", s.now.track.artist, side - 56.0, 12.0, ui.FACE_REGULAR, c.soft)
+            }
+        }
+        v.row("buttons", ui.Box { w: .Fixed { pt: 148.0 }, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            icon(mut v, c, "prev", "Previous", "backward.fill", 32.0, false, .Previous)
+            play_button(mut v, c, on, 40.0)
+            icon(mut v, c, "next", "Next", "forward.fill", 32.0, false, .Next)
+        }
+        let (ratio, at, of) = times(s)
+        v.row("time", ui.Box { w: .Fixed { pt: side }, align: .Center, gap: 6.0 }) { mut v =>
+            v.text_box("at", at, .Fixed { pt: 42.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(12.0, c.soft) }))
+            if s.now.track.seconds > 0 { slider(mut v, c, "seek", "Position in the track", ratio, side - 96.0, five(s)) { r => .Seek(r) } } else { v.space() }
+            v.text_box("of", of, .Fixed { pt: 42.0 }, .Hug, v.style(digits(12.0, c.soft)))
+        }
+    }
+}
+
+priv fn art(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, side: f32, radius: f32) {
+    let large = side > 100.0
+    if !s.art.is_none() {
+        let st = v.style(ui.Style {
+            radius, clip_children: true, bg: .Some(c.group), shadow_blur: if large { 24.0 } else { 0.0 }, shadow_dy: if large { 9.0 } else { 0.0 }, shadow_alpha: if !large { 0.0 } else if s.look.dark { 0.36 } else { 0.16 }
+        })
+        v.col("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }) { mut v => v.image("picture", ui.Size { w: side, h: side }, s.art) }
+        v.describe_image("Cover of ${s.now.track.album}")
+        return
+    }
+    v.col("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius, squircle: true, bg: .Some(c.group) }) }) { mut v =>
+        v.decorative()
+        v.system_symbol("note", "waveform", side * 0.5, side * 0.3, ui.FACE_REGULAR, .Color { color: c.track })
+    }
+}
+
+// Pages
+
+/// A centred title with a hint and, below it, whatever `more` draws.
+priv fn blank(mut v: ui.View<bloodson.app.Msg>, c: Ink, symbol: str, title: str, hint: str, more: (mut ui.View<bloodson.app.Msg>) -> ()) {
+    v.col("blank", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        v.system_symbol("sym", symbol, 44.0, 34.0, ui.FACE_LIGHT, .Color { color: c.track })
+        v.text_box("t", title, .Hug, .Hug, v.style(face(17.0, ui.FACE_SEMIBOLD, c.text)))
+        if !hint.is_empty() { v.text_box("h", hint, .Hug, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.soft))) }
+        more(mut v)
+    }
+}
+
+priv fn lost(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    if s.searching {
+        blank(mut v, c, "hifispeaker.2", "Looking for speakers…", "macOS may ask to let Bloodson use your local network. It needs that to reach them.") { mut v => v.text_box("where", "System Settings › Privacy & Security › Local Network", .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+    } else {
+        blank(mut v, c, "hifispeaker.2", "No speakers found", "Check that this Mac is on the same network, and that Bloodson may use it.") { mut v => v.text_box("where", "System Settings › Privacy & Security › Local Network", .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+    }
+}
+
+priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32, height: f32) {
+    let t = s.now.track
+    if t.title.is_empty() && s.now.state == .Stopped {
+        blank(mut v, c, "waveform", "Nothing is playing", "Pick something from your favorites, or search for it.") { mut v =>
+            v.row("go", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                push(mut v, c, "favs", "Browse favorites", false, .Show(.Favorites))
+                push(mut v, c, "find", "Search", true, .Show(.Search))
+            }
+        }
+        return
+    }
+    let edge: f32 = if width < 760.0 { 24.0 } else if width < 1090.0 { 32.0 } else { 48.0 }
+    let inner = std.num.min(width, 1176.0) - edge * 2.0
+    let gap: f32 = if width < 1090.0 { 30.0 } else { 48.0 }
+    let first = (inner - gap) * 0.55
+    let next_w = inner - gap - first
+    let side = std.num.max(std.num.min(std.num.min(first, height - 308.0), if width < 1090.0 { 386.0 } else { 462.0 }), 180.0)
+    v.row("now", ui.Box { h: .Fill, justify: .Center, gap }) { mut v =>
+        v.col("player", ui.Box { w: .Fixed { pt: first }, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
+            art(s, mut v, c, side, 13.0)
+            v.col("words", ui.Box { w: .Fixed { pt: side }, gap: 4.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                say(mut v, "title", t.title, side, 24.0, ui.FACE_SEMIBOLD, c.text)
+                let sub = if t.album.is_empty() || t.album == t.title { t.artist.clone() } else if t.artist.is_empty() { t.album.clone() } else { "${t.artist} · ${t.album}" }
+                say(mut v, "sub", sub, side, 14.0, ui.FACE_REGULAR, c.soft)
+            }
+            let (ratio, at, of) = times(s)
+            if t.seconds > 0 {
+                v.col("seek", ui.Box { w: .Fixed { pt: side } }) { mut v =>
+                    slider(mut v, c, "bar", "Position in the track, $at of $of", ratio, side, five(s)) { r => .Seek(r) }
+                    v.row("times", ui.Box {}) { mut v =>
+                        v.text("at", at, v.style(digits(12.0, c.soft)))
+                        v.space()
+                        v.text("of", of, v.style(digits(12.0, c.soft)))
+                    }
+                }
+            } else { v.text_box("live", "Live", .Hug, .Hug, v.style(face(12.0, ui.FACE_SEMIBOLD, c.lead))) }
+            let on = s.now.state == .Playing || s.now.state == .Busy
+            let m = s.now.mode
+            v.row("buttons", ui.Box { w: .Hug, align: .Center, gap: 14.0 }) { mut v =>
+                icon(mut v, c, "shuffle", if m.shuffle { "Shuffle is on" } else { "Shuffle is off" }, "shuffle", 34.0, m.shuffle, .Shuffle)
+                icon(mut v, c, "prev", "Previous", "backward.fill", 40.0, false, .Previous)
+                play_button(mut v, c, on, 50.0)
+                icon(mut v, c, "next", "Next", "forward.fill", 40.0, false, .Next)
+                let word = match m.repeat { .Off => "Repeat is off", .All => "Repeat all", .One => "Repeat this track" }
+                icon(mut v, c, "repeat", word, if m.repeat == .One { "repeat.1" } else { "repeat" }, 34.0, m.repeat != .Off, .Repeat)
+            }
+        }
+        up_next(s, mut v, c, next_w)
+    }
+}
+
+priv fn up_next(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    v.col("next", ui.Box { w: .Fixed { pt: width }, h: .Fill, pad: ui.Insets { left: 0.0, top: 22.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+            v.text("t", "Up next", v.style(face(17.0, ui.FACE_SEMIBOLD, c.text)))
             v.describe_heading()
             v.space()
-            if s.items.len() > 0 {
-                let n = s.items.len()
-                let word = if s.section == .Queue { "tracks" } else { "entries" }
-                let count = if s.total > n { "First $n of ${s.total}" } else { "$n $word" }
-                v.text("count", count, v.style(type_style(13.0, ui.FACE_REGULAR, c.dim)))
+            let st = v.style(ui.Style { radius: 7.0, pad: ui.Insets.xy(8.0, 5.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.group), ..face(13.0, ui.FACE_MEDIUM, c.lead) })
+            v.button_box("all", "Open queue", .Hug, .Hug, st, .Show(.Queue))
+        }
+        let from = s.now.index
+        if from >= s.items.len() {
+            v.text("none", if s.now.index == 0 && !s.items.is_empty() { "The queue waits while this source plays." } else { "Nothing up next." }, v.style(ui.Style { pad: ui.Insets.xy(0.0, 10.0), ..face(13.0, ui.FACE_REGULAR, c.soft) }))
+            return
+        }
+        v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 16.0 } }) { mut v =>
+            for i in from..std.num.min(from + 25, s.items.len()) {
+                let it = s.items[i]
+                let on = s.picked == .Some(i)
+                let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group }) })
+                v.row_ix(i, ui.Box { h: .Fixed { pt: 58.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+                    v.on_click(.Click(i))
+                    v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
+                    cover(s, mut v, c, it.art, 42.0, false)
+                    v.col("words", ui.Box { w: .Fixed { pt: width - 130.0 }, gap: 2.0 }) { mut v =>
+                        say(mut v, "title", it.title, width - 130.0, 14.0, ui.FACE_MEDIUM, c.text)
+                        say(mut v, "who", it.artist, width - 130.0, 13.0, ui.FACE_REGULAR, c.soft)
+                    }
+                    v.space()
+                    if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(12.0, c.soft))) }
+                }
             }
         }
-        if s.items.is_empty() { empty(s, mut v); return }
-        let pad = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 14.0 } })
-        v.scroll("rows", ui.Box { h: .Fill, style: pad }) { mut v =>
-            for i in 0..s.items.len() { line(s, mut v, i, width - 28.0) }
-        }
     }
 }
 
-priv fn empty(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
-    let c = ink()
-    let (title, hint) = if !s.ready() {
-        if s.searching { ("Looking for speakers", "Bloodson searches your local network. This takes a few seconds.") }
-        else { ("No speakers found", "Check that this computer is on the same network as your speakers.") }
-    } else if s.loading { ("Loading", "") } else {
-        match s.section {
-            .Queue => ("The queue is empty", "Play a favorite or a playlist to fill it.")
-            .Favorites => ("No favorites yet", "Favorites saved on your system appear here.")
-            .Playlists => ("No playlists yet", "Playlists saved on your system appear here.")
-            .Library => ("Nothing here", "Music folders shared with your system appear here.")
-            _ => ("Nothing here", "")
+priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    if s.items.is_empty() {
+        if s.loading { blank(mut v, c, "ellipsis", "Loading…", "") { _v => }; return }
+        let (symbol, title, hint) = match s.section {
+            .Queue => ("list.bullet", "The queue is empty", "Search for music, or play a favorite or a playlist.")
+            .Favorites => ("star", "No favorites yet", "Favorites saved on your speakers appear here.")
+            .Playlists => ("music.note.list", "No playlists yet", "Save the queue as a playlist to start one.")
+            _ => ("books.vertical", "Nothing here", "Music folders shared with your speakers appear here.")
+        }
+        blank(mut v, c, symbol, title, hint) { _v => }
+        return
+    }
+    let queue = s.section == .Queue
+    let n = s.items.len()
+    let word = if queue { "tracks" } else { "items" }
+    v.row("bar", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center, gap: 8.0, pad: ui.Insets { left: 34.0, top: 0.0, right: 24.0, bottom: 6.0 } }) { mut v =>
+        v.text("count", if s.total > n { "First $n of ${s.total} $word" } else { "$n $word" }, v.style(digits(13.0, c.soft)))
+        v.space()
+        if queue {
+            push(mut v, c, "save", "Save as playlist…", false, .Toggle(.Save))
+            push(mut v, c, "clear", "Clear…", false, .Toggle(.Clear))
         }
     }
-    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-        v.text_box("t", title, .Hug, .Hug, v.style(type_style(17.0, ui.FACE_SEMIBOLD, c.soft)))
-        if !hint.is_empty() { v.text_box("h", hint, .Hug, .Hug, v.style(type_style(14.0, ui.FACE_REGULAR, c.dim))) }
+    v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 14.0 } }) { mut v =>
+        for i in 0..n { line(s, mut v, c, i, width - 48.0) }
     }
 }
 
-priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, i: u64, width: f32) {
-    let c = ink()
+priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i: u64, width: f32) {
     let it = s.items[i]
-    let current = s.playing_row() == i + 1
+    let queue = s.section == .Queue
+    let playing = s.playing_row() == i + 1
+    let on = s.picked == .Some(i)
+    let target = if s.drag is .Some((from, to)) { to == i && from != i } else { false }
     let st = v.style(ui.Style {
-        radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if current { ui.Color.over_srgb(c.bg, c.leaf, 0.12) } else { ui.Color.clear() })
-        hover_bg: .Some(ui.Color.over_srgb(c.bg, if current { c.leaf } else { c.text }, if current { 0.18 } else { 0.06 }))
+        radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group })
+        border_w: if target { 2.0 } else { 0.0 }, border: .Some(c.lead)
     })
-    let room_w = width - 150.0
-    let title = fit(mut v, it.title, room_w * 0.56, 14.0, ui.FACE_MEDIUM)
-    let who = fit(mut v, it.artist, room_w * 0.40, 13.0, ui.FACE_REGULAR)
-    v.row_ix(i, ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
-        v.on_click(.Row(i))
-        v.describe_click_label("${it.title}, ${it.artist}")
+    let tools: f32 = if queue { 150.0 } else { 104.0 }
+    let words = width - 20.0 - 28.0 - 34.0 - 36.0 - tools
+    v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.on_click(.Click(i))
+        v.on_right_click(.Pick(i))
+        v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
         v.row("mark", ui.Box { w: .Fixed { pt: 28.0 }, justify: .End, align: .Center }) { mut v =>
-            if current {
-                v.system_symbol("now", "speaker.wave.2.fill", 18.0, 13.0, ui.FACE_MEDIUM, .Color { color: c.leaf })
-            } else if it.container {
-                v.system_symbol("dir", "folder", 18.0, 13.0, ui.FACE_MEDIUM, .Color { color: c.dim })
+            if playing { v.system_symbol("now", "waveform", 20.0, 15.0, ui.FACE_SEMIBOLD, .Color { color: c.lead }) }
+            else { v.text_box("n", "${i + 1}", .Hug, .Hug, v.style(digits(13.0, c.soft))) }
+        }
+        cover(s, mut v, c, it.art, 34.0, it.container)
+        say(mut v, "title", it.title, words * 0.57, 14.0, if playing { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if playing { c.lead } else { c.text })
+        say(mut v, "who", it.artist, words * 0.43 - 12.0, 13.0, ui.FACE_REGULAR, c.soft)
+        v.row("end", ui.Box { w: .Fixed { pt: tools }, align: .Center, justify: .End, gap: 2.0 }) { mut v =>
+            if !on {
+                if it.container { v.system_symbol("open", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, .Color { color: c.track }) }
+                else if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(13.0, c.soft))) }
+                return
+            }
+            icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayRow(i))
+            if queue {
+                icon(mut v, c, "next", "Move after the playing track", "text.line.first.and.arrowtriangle.forward", 30.0, false, .MoveRow(i, if i + 1 > s.now.index { std.num.min(s.now.index, s.items.len() - 1) } else { s.now.index - 1 }))
+                icon(mut v, c, "drop", "Remove from the queue", "minus.circle", 30.0, false, .RemoveRow(i))
+                v.col("grip", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_drag { ev =>
+                        let rows = std.f32.round(ev.dy / 48.0).to_i64()
+                        if ev.kind is .Cancel { .Some(.DragOff) } else { .Some(.Drag(i, rows, ev.kind is .End)) }
+                    }
+                    v.describe_label("Drag to move. Option with an arrow key moves it too")
+                    v.system_symbol("lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, .Color { color: c.soft })
+                }
             } else {
-                v.text_box("n", "${i + 1}", .Hug, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 13.0, tabular_digits: true }, color: .Some(c.dim) }))
+                icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueRow(i, true))
+                icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueRow(i, false))
             }
         }
-        v.text_box("title", title, .Fixed { pt: room_w * 0.57 }, .Hug, v.style(type_style(14.0, ui.FACE_MEDIUM, if current { c.leaf } else { c.text })))
-        v.text_box("who", who, .Fixed { pt: room_w * 0.41 }, .Hug, v.style(type_style(13.0, ui.FACE_REGULAR, c.soft)))
-        v.space()
-        if it.container && s.section == .Library && !it.uri.is_empty() {
-            icon(mut v, "play", "Play ${it.title}", "play.fill", 28.0, false, false, .PlayRow(i))
-        } else if it.seconds > 0 {
-            v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 13.0, tabular_digits: true }, color: .Some(c.dim) }))
-        }
     }
 }
 
-priv fn notice(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
-    let c = ink()
-    let st = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c.deck, c.warn, 0.12)), pad: ui.Insets.xy(20.0, 6.0) })
-    v.row("notice", ui.Box { align: .Center, gap: 10.0, style: st }) { mut v =>
-        v.text("text", s.trouble, v.style(type_style(13.0, ui.FACE_MEDIUM, c.warn)))
-        v.describe_live_polite()
-        v.space()
-        icon(mut v, "close", "Dismiss", "xmark", 28.0, false, false, .Dismiss)
-    }
-}
-
-priv fn deck(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, width: f32) {
-    let c = ink()
-    let side = std.num.clamp(width * 0.29, 240.0, 380.0)
-    let mid = width - side * 2.0 - 80.0
-    let st = v.style(ui.Style { bg: .Some(c.deck), pad: ui.Insets.xy(20.0, 0.0) })
-    v.row("deck", ui.Box { h: .Fixed { pt: DECK_H }, align: .Center, gap: 20.0, style: st }) { mut v =>
-        playing(s, mut v, side)
-        v.col("mid", ui.Box { w: .Fixed { pt: mid }, align: .Center, gap: 6.0 }) { mut v => transport(s, mut v, mid) }
-        v.row("vol", ui.Box { w: .Fixed { pt: side }, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-            let n = s.now
-            let symbol = if n.muted { "speaker.slash.fill" } else { "speaker.wave.2" }
-            icon(mut v, "mute", if n.muted { "Unmute" } else { "Mute" }, symbol, 32.0, n.muted, false, .Mute)
-            bar(mut v, "level", "Volume", n.volume.to_f32() / 100.0, std.num.min(side - 90.0, 170.0), s.ready()) { r => .Volume(r) }
-            v.text_box("num", "${n.volume}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 13.0, tabular_digits: true }, color: .Some(c.soft) }))
-        }
-    }
-}
-
-priv fn playing(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, side: f32) {
-    let c = ink()
-    let t = s.now.track
-    v.row("playing", ui.Box { w: .Fixed { pt: side }, align: .Center, gap: 14.0 }) { mut v =>
-        if s.art.is_none() {
-            let blank = v.style(ui.Style { bg: .Some(c.line), radius: 8.0 })
-            v.col("blank", ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 80.0 }, align: .Center, justify: .Center, style: blank }) { mut v =>
-                v.system_symbol("note", "music.note", 30.0, 24.0, ui.FACE_REGULAR, .Color { color: c.dim })
+priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let w = std.num.min(width - 48.0, 742.0)
+    v.scroll("rooms", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        for g in 0..s.groups.len() {
+            let here = s.is_current(s.groups[g])
+            v.col_ix(g, ui.Box { w: .Fixed { pt: w }, gap: 0.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(16.0, 8.0), border_w: if here { 1.5 } else { 0.0 }, border: .Some(c.lead) }) }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                    v.text("name", fit(mut v, s.groups[g].label(), w - 330.0, 14.0, ui.FACE_SEMIBOLD), v.style(face(14.0, ui.FACE_SEMIBOLD, c.text)))
+                    v.describe_heading()
+                    if here { v.text("here", "Controlled by this window", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+                    v.space()
+                    if !here {
+                        push(mut v, c, "pick", "Control this", false, .PickRoom(g))
+                        push(mut v, c, "join", "Join ${fit(mut v, current_name(s), 110.0, 13.0, ui.FACE_MEDIUM)}", false, .AddRoom(g))
+                    }
+                }
+                if !here { return }
+                for m in 0..s.groups[g].members.len() { room_row(s, mut v, c, g, m, w - 32.0) }
             }
-        } else {
-            v.image_styled("art", ui.Size { w: 80.0, h: 80.0 }, s.art, v.style(ui.Style { radius: 8.0 }))
-            v.describe_image("Artwork for ${t.album}")
         }
-        let w = side - 96.0
-        v.col("what", ui.Box { gap: 3.0 }) { mut v =>
-            let name = if !t.title.is_empty() { t.title.clone() } else if s.ready() { "Nothing playing" } else { "" }
-            v.text("title", fit(mut v, name, w, 15.0, ui.FACE_SEMIBOLD), v.style(type_style(15.0, ui.FACE_SEMIBOLD, c.text)))
-            v.text("artist", fit(mut v, t.artist, w, 13.0, ui.FACE_REGULAR), v.style(type_style(13.0, ui.FACE_REGULAR, c.soft)))
-            v.text("album", fit(mut v, t.album, w, 13.0, ui.FACE_REGULAR), v.style(type_style(13.0, ui.FACE_REGULAR, c.dim)))
+        v.text("note", "Joining plays the same music in both places. Volume changes take effect at once.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+    }
+}
+
+priv fn current_name(s: bloodson.app.State) -> str {
+    for g in s.groups { if s.is_current(g) { return g.label() } }
+    ""
+}
+
+priv fn room_row(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, g: u64, m: u64, width: f32) {
+    let r = s.groups[g].members[m]
+    let many = s.groups[g].members.len() > 1
+    v.col_ix(m, ui.Box {}) { mut v =>
+        hairline(mut v, c, "rule")
+        v.row("row", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            v.system_symbol("sym", "hifispeaker", 20.0, 16.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+            say(mut v, "name", r.name, 140.0, 13.0, ui.FACE_MEDIUM, c.text)
+            let slide = width - 140.0 - 20.0 - 36.0 - 34.0 - 50.0 - if many { 74.0 } else { 0.0 }
+            if s.level_of(r.uuid) is .Some(level) {
+                slider(mut v, c, "level", "Volume in ${r.name}", level.to_f32() / 100.0, slide, 0.02) { x => .RoomVolume(m, x) }
+                v.text_box("num", "$level", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+            } else { v.text("wait", "Reading the volume…", v.style(face(12.0, ui.FACE_REGULAR, c.soft))); v.space() }
+            icon(mut v, c, "sound", "Sound in ${r.name}", "slider.vertical.3", 32.0, false, .OpenSound(m))
+            v.space()
+            if many { push(mut v, c, "leave", "Leave", false, .DropRoom(m)) }
         }
     }
 }
 
-priv fn transport(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, width: f32) {
-    let c = ink()
-    let n = s.now
-    let on = n.state == .Playing || n.state == .Busy
-    v.row("buttons", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
-        icon(mut v, "shuffle", if n.mode.shuffle { "Shuffle is on" } else { "Shuffle is off" }, "shuffle", 32.0, n.mode.shuffle, false, .Shuffle)
-        icon(mut v, "prev", "Previous", "backward.fill", 36.0, false, false, .Previous)
-        icon(mut v, "play", if on { "Pause" } else { "Play" }, if on { "pause.fill" } else { "play.fill" }, 44.0, false, true, .PlayPause)
-        icon(mut v, "next", "Next", "forward.fill", 36.0, false, false, .Next)
-        let word = match n.mode.repeat { .Off => "Repeat is off", .All => "Repeat all", .One => "Repeat this track" }
-        icon(mut v, "repeat", word, if n.mode.repeat == .One { "repeat.1" } else { "repeat" }, 32.0, n.mode.repeat != .Off, false, .Repeat)
+priv fn search_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    if s.searched.is_empty() {
+        blank(mut v, c, "magnifyingglass", "Find songs, albums and radio stations", "Search words go to Apple's public catalog and to TuneIn. Covers of your Apple Music tracks come from that catalog too.") { _v => }
+        return
     }
-    let total = n.track.seconds
-    let ratio = if total > 0 { s.elapsed_ms.to_f32() / 1000.0 / total.to_f32() } else { 0.0 }
-    let digits = ui.Style { font: ui.Font { size_pt: 12.0, tabular_digits: true }, color: .Some(c.soft) }
-    v.row("time", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-        v.text_box("at", bloodson.model.clock(s.elapsed_ms / 1000), .Fixed { pt: 46.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits }))
-        bar(mut v, "seek", "Position in the track", ratio, std.num.max(width - 112.0, 60.0), total > 0) { r => .Seek(r) }
-        v.text_box("of", if total > 0 { bloodson.model.clock(total) } else { "Live" }, .Fixed { pt: 46.0 }, .Hug, v.style(digits))
+    let none = s.found.songs.is_empty() && s.found.albums.is_empty() && s.found.stations.is_empty()
+    if s.finding { blank(mut v, c, "magnifyingglass", "Searching…", "") { _v => }; return }
+    if none { blank(mut v, c, "magnifyingglass", "No results for “${s.searched}”", s.found.trouble) { _v => }; return }
+    let left = (width - 80.0) * 0.54
+    let right = width - 80.0 - left
+    v.scroll("results", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 16.0 } }) { mut v =>
+        if s.apple.is_empty() && !s.found.songs.is_empty() {
+            v.text("hint", "To play Apple Music results, add Apple Music to your speakers and play one track from it.", v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(12.0, ui.FACE_REGULAR, c.warn) }))
+        }
+        v.row("cols", ui.Box { gap: 32.0 }) { mut v =>
+            v.col("apple", ui.Box { w: .Fixed { pt: left } }) { mut v =>
+                shelf(s, mut v, c, "songs", "Songs", .Songs, left)
+                shelf(s, mut v, c, "albums", "Albums", .Albums, left)
+            }
+            v.col("radio", ui.Box { w: .Fixed { pt: right } }) { mut v => shelf(s, mut v, c, "stations", "Radio", .Stations, right) }
+        }
+    }
+}
+
+priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, k: bloodson.app.Shelf, width: f32) {
+    let list = s.shelf(k)
+    v.col(key, ui.Box { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 14.0 } }) { mut v =>
+        v.text("head", title, v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(17.0, ui.FACE_SEMIBOLD, c.text) }))
+        v.describe_heading()
+        if list.is_empty() { v.text("none", "Nothing found.", v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })) }
+        for i in 0..list.len() {
+            let it = list[i]
+            let on = s.picked_found == .Some((k, i))
+            let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group }) })
+            v.row_ix(i, ui.Box { h: .Fixed { pt: 58.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+                v.on_click(.ClickFound(k, i))
+                v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
+                cover(s, mut v, c, it.art, 42.0, false)
+                let words = width - 70.0 - if !on { 8.0 } else if k == .Stations { 46.0 } else { 130.0 }
+                v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 2.0 }) { mut v =>
+                    say(mut v, "title", it.title, words, 14.0, ui.FACE_MEDIUM, c.text)
+                    say(mut v, "who", it.artist, words, 13.0, ui.FACE_REGULAR, c.soft)
+                }
+                if !on { return }
+                icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayFound(k, i))
+                if k == .Stations { return }
+                icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueFound(k, i, true))
+                icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueFound(k, i, false))
+            }
+        }
+    }
+}
+
+priv fn room_name(s: bloodson.app.State, uuid: str) -> str {
+    for r in s.rooms() { if r.uuid == uuid { return r.name.clone() } }
+    "A room that is not here"
+}
+
+/// `6:45`, as an alarm shows it.
+priv fn short(start: str) -> str { if start.len() >= 5 { start[0..5].clone() } else { start.clone() } }
+
+priv fn alarms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let w = std.num.min(width - 48.0, 742.0)
+    if s.alarms.is_empty() {
+        blank(mut v, c, "alarm", if s.alarms_known { "No alarms" } else { "Loading…" }, if s.alarms_known { "Wake up to a chime in any room." } else { "" }) { mut v =>
+            if s.alarms_known { push(mut v, c, "new", "New alarm", true, .NewAlarm) }
+        }
+        return
+    }
+    v.scroll("alarms", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        for i in 0..s.alarms.len() {
+            let a = s.alarms[i]
+            let ink_of = if a.enabled { c.text } else { c.soft }
+            v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 78.0 }, align: .Center, gap: 16.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 0.0) }) }) { mut v =>
+                v.text_box("time", short(a.start), .Fixed { pt: 96.0 }, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 30.0, face: ui.FACE_LIGHT, explicit_face: true, tabular_digits: true }, color: .Some(ink_of) }))
+                v.col("words", ui.Box { w: .Fixed { pt: w - 300.0 }, gap: 3.0 }) { mut v =>
+                    say(mut v, "room", room_name(s, a.room), w - 300.0, 14.0, ui.FACE_MEDIUM, ink_of)
+                    say(mut v, "days", "${bloodson.model.days_text(a.days)} · Volume ${a.volume}", w - 300.0, 13.0, ui.FACE_REGULAR, c.soft)
+                }
+                v.space()
+                push(mut v, c, "edit", "Edit", false, .EditAlarm(i))
+                v.row("switch", ui.Box { w: .Fixed { pt: 36.0 } }) { mut v => switch_only(mut v, c, "Alarm at ${short(a.start)}", a.enabled, .SwitchAlarm(i)) }
+            }
+        }
+        push(mut v, c, "new", "New alarm", true, .NewAlarm)
+    }
+}
+
+priv fn switch_only(mut v: ui.View<bloodson.app.Msg>, c: Ink, label: str, on: bool, move msg: bloodson.app.Msg) {
+    toggle(mut v, c, "sw", "", on, move msg)
+    v.describe_label(label)
+}
+
+priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let w = std.num.min(width - 48.0, 742.0)
+    v.scroll("services", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        service(mut v, c, "apple", "music.note", "Apple Music", if s.apple.is_empty() { "Search works. No account was seen on your speakers yet." } else { "Search and play, with the account on your speakers." }, if s.apple.is_empty() { "Not seen yet" } else { "Connected" }, w)
+        service(mut v, c, "radio", "antenna.radiowaves.left.and.right", "Internet radio", "Search and play TuneIn stations. No account needed.", "Ready", w)
+        service(mut v, c, "other", "square.stack.3d.up", "Other services on your speakers", "Their favorites and queues play here. Searching inside them is not built yet.", "Playback only", w)
+    }
+}
+
+priv fn settings_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let w = std.num.min(width - 48.0, 742.0)
+    let card = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 14.0) })
+    v.scroll("settings", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        v.col("updates", ui.Box { w: .Fixed { pt: w }, gap: 10.0, style: card }) { mut v =>
+            v.row("channel", ui.Box { align: .Center }) { mut v =>
+                v.col("words", ui.Box { w: .Fixed { pt: w - 250.0 }, gap: 3.0 }) { mut v =>
+                    v.text("name", "Update channel", v.style(face(14.0, ui.FACE_MEDIUM, c.text)))
+                    say(mut v, "what", if s.nightly { "Every change, right after it is built. It may break." } else { "Finished releases only." }, w - 250.0, 13.0, ui.FACE_REGULAR, c.soft)
+                }
+                v.space()
+                v.row("pick", ui.Box { w: .Hug, gap: 2.0, style: v.style(ui.Style { radius: 9.0, squircle: true, bg: .Some(c.hair), pad: ui.Insets.all(2.0) }) }) { mut v =>
+                    segment(mut v, c, "stable", "Stable", !s.nightly, .Nightly(false))
+                    segment(mut v, c, "nightly", "Nightly", s.nightly, .Nightly(true))
+                }
+            }
+            hairline(mut v, c, "rule")
+            v.row("now", ui.Box { align: .Center }) { mut v =>
+                v.col("words", ui.Box { w: .Fixed { pt: w - 210.0 }, gap: 3.0 }) { mut v =>
+                    v.text("version", "Bloodson ${bloodson.version.current()}", v.style(face(14.0, ui.FACE_MEDIUM, c.text)))
+                    say(mut v, "note", if s.update_note.is_empty() { "Checks for updates every hour." } else { s.update_note }, w - 210.0, 13.0, ui.FACE_REGULAR, c.soft)
+                }
+                v.space()
+                push(mut v, c, "check", "Check for updates", false, .CheckUpdate)
+            }
+        }
+        v.text("about", "An independent controller. Not made or endorsed by any speaker maker.", v.style(ui.Style { pad: ui.Insets.xy(2.0, 0.0), ..face(12.0, ui.FACE_REGULAR, c.soft) }))
+    }
+}
+
+/// One choice of a small set, all of them visible.
+priv fn segment(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, on: bool, move msg: bloodson.app.Msg) {
+    let base = if on { c.raised } else { c.hair }
+    let st = v.style(ui.Style { radius: 7.0, squircle: true, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, c.text, 0.05)), pad: ui.Insets.xy(12.0, 5.0), text_align: .Some(.Center), ..face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, c.text) })
+    v.button_box(key, label, .Fixed { pt: 84.0 }, .Fixed { pt: 27.0 }, st, move msg)
+    v.describe_label(if on { "$label, chosen" } else { label })
+}
+
+priv fn service(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, name: str, what: str, status: str, w: f32) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 72.0 }, align: .Center, gap: 14.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 0.0) }) }) { mut v =>
+        v.system_symbol("sym", symbol, 28.0, 20.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+        v.col("words", ui.Box { w: .Fixed { pt: w - 200.0 }, gap: 3.0 }) { mut v =>
+            say(mut v, "name", name, w - 200.0, 14.0, ui.FACE_MEDIUM, c.text)
+            say(mut v, "what", what, w - 200.0, 13.0, ui.FACE_REGULAR, c.soft)
+        }
+        v.space()
+        v.text_box("status", status, .Hug, .Hug, v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+    }
+}
+
+// Panels
+
+priv fn backdrop(mut v: ui.View<bloodson.app.Msg>) {
+    v.key(.Escape, ui.Mods {}, .ClosePanel)
+    v.rect("backdrop", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+    v.on_click(.ClosePanel)
+    v.decorative()
+}
+
+/// A small panel near the control that opened it: under the header at the right, or above the output.
+priv fn floating(mut v: ui.View<bloodson.app.Msg>, c: Ink, at: ui.Insets, width: f32, top_right: bool, body: (mut ui.View<bloodson.app.Msg>) -> ()) {
+    v.stack("floating", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        backdrop(mut v)
+        v.col("place", ui.Box { h: .Fill, pad: at, align: if top_right { .End } else { .Start }, justify: if top_right { .Start } else { .End } }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true, blocks_input: true, radius: 16.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair)
+                pad: ui.Insets.all(8.0), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.28
+            })
+            v.col("panel", ui.Box { w: .Fixed { pt: width }, gap: 2.0, style: st }) { mut v => body(mut v) }
+        }
+    }
+}
+
+priv fn sheet(mut v: ui.View<bloodson.app.Msg>, c: Ink, title: str, width: f32, body: (mut ui.View<bloodson.app.Msg>) -> ()) {
+    v.stack("sheet", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(12, 6, 8, 0.38)) }) }) { mut v =>
+        backdrop(mut v)
+        v.describe_dialog()
+        v.col("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true, blocks_input: true, radius: 20.0, squircle: true, bg: .Some(c.paper), border_w: 1.0, border: .Some(c.hair)
+                pad: ui.Insets.all(22.0), shadow_blur: 36.0, shadow_dy: 14.0, shadow_alpha: 0.32
+            })
+            v.col("panel", ui.Box { w: .Fixed { pt: width }, gap: 12.0, style: st }) { mut v =>
+                v.text("title", title, v.style(face(17.0, ui.FACE_SEMIBOLD, c.text)))
+                v.describe_heading()
+                body(mut v)
+            }
+        }
+    }
+}
+
+priv fn choice(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, on: bool, move msg: bloodson.app.Msg) {
+    let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.07)) })
+    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 8.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        v.row("tick", ui.Box { w: .Fixed { pt: 18.0 } }) { mut v => if on { v.system_symbol("sym", "checkmark", 16.0, 12.0, ui.FACE_SEMIBOLD, .Color { color: c.lead }) } }
+        v.text("name", label, v.style(face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, c.text)))
+    }
+}
+
+priv fn output_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    heading(mut v, c, "h", "Control")
+    for i in 0..s.groups.len() { choice(mut v, c, "g$i", fit(mut v, s.groups[i].label(), 210.0, 13.0, ui.FACE_SEMIBOLD), s.is_current(s.groups[i]), .PickRoom(i)) }
+    v.text("note", "Choosing a room does not change its music.", v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), ..face(12.0, ui.FACE_REGULAR, c.soft) }))
+    hairline(mut v, c, "rule")
+    choice(mut v, c, "manage", "Group rooms…", false, .Show(.Rooms))
+}
+
+priv fn sleep_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let left = (s.sleep_ms + 59_999) / 60_000
+    heading(mut v, c, "h", if left > 0 { "Stops in $left min" } else { "Stop the music after" })
+    for m in [15u64, 30, 45, 60, 120] { choice(mut v, c, "m$m", if m < 60 { "$m minutes" } else if m == 60 { "1 hour" } else { "2 hours" }, false, .SleepAfter(m)) }
+    if left > 0 { hairline(mut v, c, "rule"); choice(mut v, c, "off", "Turn off", false, .SleepAfter(0)) }
+}
+
+priv fn signed(n: i64) -> str { if n > 0 { "+$n" } else { "$n" } }
+
+priv fn sound_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    if !s.sound_known { v.text("wait", "Reading the settings…", v.style(face(13.0, ui.FACE_REGULAR, c.soft))) } else {
+        dial(mut v, c, "bass", "Bass", s.sound.bass) { r => .Bass(r) }
+        dial(mut v, c, "treble", "Treble", s.sound.treble) { r => .Treble(r) }
+        toggle(mut v, c, "loud", "Loudness: fuller sound at low volume", s.sound.loudness, .Loudness)
+        toggle(mut v, c, "cross", "Crossfade between tracks", s.sound.crossfade, .Crossfade)
+    }
+    v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "done", "Done", true, .ClosePanel) }
+}
+
+priv fn dial(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, level: i64, change: f32 -> bloodson.app.Msg) {
+    v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.text_box("label", label, .Fixed { pt: 56.0 }, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+        slider(mut v, c, "slide", label, (level + 10).to_f32() / 20.0, 226.0, 0.05) { r => change(r) }
+        v.text_box("num", signed(level), .Fixed { pt: 32.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+    }
+}
+
+priv fn save_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    v.text("what", "Saves all ${s.total} tracks on your speakers. The queue stays as it is.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    let id = v.scope_id().child("name")
+    let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+    v.text_field("name", "Playlist name", s.name, .{ style: st }, |move change| .Naming(move change))
+    v.key(.Enter, ui.Mods {}, .SaveQueue)
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Save", true, .SaveQueue)
+    }
+}
+
+priv fn clear_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    v.text("what", "This removes all ${s.total} tracks and stops the music in ${current_name(s)}.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Clear queue", true, .ClearQueue)
+    }
+}
+
+priv fn alarm_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let a = s.draft
+    v.row("time", ui.Box { align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+        stepper(mut v, c, "hour", "one hour", 60)
+        v.text_box("clock", short(a.start), .Hug, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 44.0, face: ui.FACE_LIGHT, explicit_face: true, tabular_digits: true }, color: .Some(c.text) }))
+        stepper(mut v, c, "minute", "five minutes", 5)
+    }
+    v.row("days", ui.Box { justify: .Center, gap: 6.0 }) { mut v =>
+        let names = ["S", "M", "T", "W", "T", "F", "S"]
+        let full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        for k in 0..7u64 {
+            let d = (k + 1) % 7
+            let on = bloodson.model.day_on(a.days, d)
+            let base = if on { c.lead } else { c.group }
+            let st = v.style(ui.Style { corners: .Circle, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, c.text, 0.1)), pad: ui.Insets.xy(0.0, 9.0), text_align: .Some(.Center), ..face(13.0, ui.FACE_SEMIBOLD, if on { c.on_lead } else { c.text }) })
+            v.button_box("d$d", names[d], .Fixed { pt: 36.0 }, .Fixed { pt: 36.0 }, st, .AlarmDay(d))
+            v.describe_label(if on { "${full[d]}, on" } else { "${full[d]}, off" })
+        }
+    }
+    v.text_box("when", bloodson.model.days_text(a.days), .Fill, .Hug, v.style(ui.Style { text_align: .Some(.Center), ..face(12.0, ui.FACE_REGULAR, c.soft) }))
+    v.row("rooms", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        let all = s.rooms()
+        for i in 0..std.num.min(all.len(), 4) { push(mut v, c, "r$i", fit(mut v, all[i].name, 72.0, 13.0, ui.FACE_MEDIUM), all[i].uuid == a.room, .AlarmRoom(i)) }
+    }
+    v.row("vol", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.text_box("label", "Volume", .Fixed { pt: 60.0 }, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+        slider(mut v, c, "slide", "Alarm volume", a.volume.to_f32() / 100.0, 280.0, 0.02) { r => .AlarmVolume(r) }
+        v.text_box("num", "${a.volume}", .Fixed { pt: 30.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+    }
+    toggle(mut v, c, "linked", "Also wake rooms grouped with it", a.linked, .AlarmLinked)
+    v.text("sound", if a.program == bloodson.model.CHIME { "Plays the speaker's own chime." } else { "Plays the music chosen for this alarm." }, v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+    v.row("end", ui.Box { gap: 8.0 }) { mut v =>
+        if !a.id.is_empty() { push(mut v, c, "drop", "Delete alarm", false, .DeleteAlarm) }
+        v.space()
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Save", true, .SaveAlarm)
+    }
+}
+
+priv fn stepper(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, unit: str, by: i64) {
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        icon(mut v, c, "up", "Later by $unit", "chevron.up", 30.0, false, .AlarmBy(by))
+        icon(mut v, c, "down", "Earlier by $unit", "chevron.down", 30.0, false, .AlarmBy(-by))
     }
 }

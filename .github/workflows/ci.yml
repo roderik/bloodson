@@ -1,3 +1,5 @@
+# Checks every change on main and publishes it as a nightly prerelease. Apps on the Nightly channel
+# pick it up within the hour.
 name: CI
 on:
   push:
@@ -7,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: macos-26
@@ -19,5 +21,35 @@ jobs:
       - run: scripts/install-blood.sh
       - run: ~/.blood/bin/blood check
       - run: ~/.blood/bin/blood test
-      - name: Package without the release certificate
-        run: scripts/package.sh
+  nightly:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/install-blood.sh
+      - name: Number this build
+        run: |
+          sed -i '' "s/BUILD: u64 = 0$/BUILD: u64 = $GITHUB_RUN_NUMBER/" version.blood
+          grep -q "BUILD: u64 = $GITHUB_RUN_NUMBER" version.blood
+      - name: Package and sign
+        env:
+          SIGN_P12: ${{ secrets.SIGN_P12 }}
+          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: scripts/sign-and-package.sh
+      - name: Publish, and keep the last ten
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
+          gh release create "v$version" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Nightly $version" --notes "Built from $GITHUB_SHA."
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
+            | { grep -- '-nightly\.' || true; } | sort -t. -k4 -n -r | tail -n +11 \
+            | while read -r old; do gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done

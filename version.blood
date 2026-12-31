@@ -2,3 +2,15 @@ namespace bloodson.version
 
 /// The released version. A release tag must match it, and so must `package.blood`.
 pub const VERSION: str = "0.1.0"
+/// Number of the nightly build, 0 in a release. The CI workflow fills it in.
+pub const BUILD: u64 = 0
+
+/// `0.1.0`, or `0.1.1-nightly.42`: a nightly is on its way to the version after the last release.
+pub fn full(version: str, build: u64) -> str {
+    if build == 0 { return version.clone() }
+    let parts = version.split(".")
+    let patch = std.num.parse_u64(parts[2]) catch { _ => 0u64 }
+    "${parts[0]}.${parts[1]}.${patch + 1}-nightly.$build"
+}
+
+pub fn current() -> str { full(VERSION, BUILD) }

@@ -6,6 +6,25 @@ test "only a later X.Y.Z counts as an update" {
     assert !newer("nightly", "0.1.0") && !newer("v0.2", "0.1.0") && !newer("", "0.1.0")
 }
 
+test "nightlies count up and end at the release" {
+    assert newer("v0.1.1-nightly.12", "0.1.1-nightly.9") && newer("v0.1.1-nightly.1", "0.1.0")
+    assert newer("v0.1.1", "0.1.1-nightly.99") && !newer("v0.1.1-nightly.99", "0.1.1")
+    assert !newer("v0.1.1-nightly.x", "0.1.0")
+}
+
+test "each channel picks its own version" {
+    let tags: Vec<str> = ["v0.1.1-nightly.9", "v0.1.1-nightly.12", "v0.1.0", "other", ""]
+    assert choose(tags, "0.1.0", false).is_none()
+    assert choose(tags, "0.1.0", true) == .Some("v0.1.1-nightly.12")
+    assert choose(tags, "0.1.1-nightly.12", true).is_none()
+    assert choose(tags, "0.1.1-nightly.12", false) == .Some("v0.1.0")
+    assert choose(["v0.1.1-nightly.9"], "0.1.1-nightly.9", false).is_none()
+}
+
+test "a nightly is named after the next version" {
+    assert bloodson.version.full("0.1.0", 0) == "0.1.0" && bloodson.version.full("0.1.9", 42) == "0.1.10-nightly.42"
+}
+
 test "only a program inside an app bundle updates itself" {
     assert bundle_of("/Applications/Bloodson.app/Contents/MacOS/Bloodson") == .Some("/Applications/Bloodson.app")
     assert bundle_of("/tmp/bloodson").is_none() && bundle_of("/tmp/Contents/MacOS/Bloodson").is_none()
