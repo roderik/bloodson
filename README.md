@@ -1,52 +1,145 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="assets/icon/bloodson.png" width="128" height="128" alt=""></p>
+<h1 align="center">Bloodson</h1>
+<p align="center">A small, native desktop controller for the Sonos speakers on your network.<br>macOS, Linux and Windows. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
 
-# Bloodson
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.png">
+  <img src="docs/now-light.png" alt="Now Playing: a large cover, the track and its controls, and what comes next">
+</picture>
 
-A native desktop controller for the Sonos speakers on your network, written in [Blood](https://github.com/anomalyco/blood).
-
-Bloodson is an independent project. It is not made, endorsed or supported by Sonos, Inc., and contains none of its code or artwork.
-
-## Run it
-
-```sh
-blood run                                # control your speakers
-blood run -- --demo                      # a made-up household; contacts nothing
-blood build bloodson.main -o Bloodson    # one executable
-blood test
-blood run bloodson.tools.probe.main      # print what the app can read; changes nothing
-```
-
-Needs Blood 0.0.28 and, on macOS, the Xcode Command Line Tools.
+Bloodson is an independent project. It is not made, endorsed or supported by Sonos, Inc., and contains none of its code or artwork. The pictures show its demo mode, with invented music.
 
 ## What it does
 
-- Finds speakers, and shows rooms, stereo pairs and groups
-- Play, pause, skip, seek, shuffle, repeat, group volume and mute
-- Adds rooms to a group and removes them
-- Shows and plays the queue, favorites, playlists and the shared music library
-- Album art and radio station details
+### Edit the queue
+
+Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/queue-dark.png">
+  <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
+</picture>
+
+### Search Apple Music and radio
+
+Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers, so Bloodson never asks you to sign in. What you saved from other services plays from Favorites and Playlists; searching inside those services is not built.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
+  <img src="docs/search-light.png" alt="Search results: songs, albums and radio">
+</picture>
+
+### Control every room
+
+A volume for each room, and grouping in one click. The room this window controls is outlined, so you do not turn up the wrong one.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">
+  <img src="docs/rooms-light.png" alt="Rooms with their own volume, and buttons to join or leave">
+</picture>
+
+### Tune the sound, wake up, fall asleep
+
+Bass, treble, loudness and crossfade. Alarms per room and day. A sleep timer.
+
+| | |
+|---|---|
+| <img src="docs/sound-light.png" alt="Bass, treble, loudness and crossfade for one room"> | <img src="docs/alarm-dark.png" alt="Editing an alarm: time, days, room and volume"> |
+
+### At home on your desktop
+
+- Light or dark, as your system is. On macOS the sidebar is real glass, and the display settings for less transparency and more contrast are followed.
+- On macOS, media keys and Now Playing in Control Center work, and other apps can pause the music through them.
+- Opens with your last view and covers from disk while it reconnects.
+
+## Compared with the official app
+
+Both apps ran on the same Mac with the same music playing.
+
+| | Bloodson 0.1 | Sonos 17.2.5 |
+|---|---:|---:|
+| Memory | **278 MB** | 1.7 GB |
+| Highest memory | **284 MB** | 2.0 GB |
+| Size on disk | **6.6 MB** | 130 MB |
+| Threads | **11** | 38 |
+| Processor time in 30 s | 0.10 s | 0.10 s |
+
+<sub>Apple M5 Max, macOS 27.3, 31 December 2026. Memory is the physical footprint that `footprint` reports. **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for under a minute. A fresh start of the official app was not measured.</sub>
+
+## Install
+
+The repository is private for now, so downloads go through the [GitHub CLI](https://cli.github.com), signed in to an account with access. This fetches the newest build:
+
+```sh
+tag="$(gh release list --repo roderik/bloodson --limit 1 --json tagName --jq '.[0].tagName')"
+gh release download "$tag" --repo roderik/bloodson --pattern '*macos-arm64.zip'    # or linux-x86_64, linux-arm64 (.tar.gz), windows-x86_64 (.zip)
+```
+
+- **macOS 15 or later, Apple silicon.** Unzip and move `Bloodson.app` to Applications. Allow access to the local network when macOS asks. The app is signed with the project's own certificate and not notarized by Apple: if you downloaded it with a browser, macOS blocks the first start until you allow it in System Settings, Privacy & Security.
+- **Linux, x86-64 or ARM.** Unpack and run `./install.sh`, which installs for your user only. Needs Wayland or X11, and Vulkan.
+- **Windows 11, x86-64.** Unzip and run `Bloodson.exe`. Keep `symbols.ttf` beside it.
+
+### Updates
+
+On macOS Bloodson looks for a new version every hour, checks its signature and offers a restart. Choose in **Settings**:
+
+- **Stable**: finished releases.
+- **Nightly**: every change on `main`, right after it is built. Switching back to Stable returns you to the last release.
+
+On Linux and Windows, download new versions yourself.
+
+## Keys
+
+On Linux and Windows, use Ctrl for Cmd and Alt for Option.
 
 | Key | Action |
 |---|---|
 | Space | Play or pause |
-| Cmd Left, Cmd Right | Previous, next |
-| Cmd Up, Cmd Down | Volume |
-| Cmd 1 to 4 | Queue, favorites, playlists, library |
+| Cmd ← → | Previous, next |
+| Cmd ↑ ↓ | Volume |
+| ↑ ↓, Return | Pick a track, play it |
+| Option ↑ ↓ | Move the picked track |
+| Delete | Remove the picked track |
+| Cmd F | Search |
+| Cmd 1 to 8 | The pages, from Now Playing to Services |
+| Cmd , | Settings |
 | Esc | Back |
 
-Not there yet: search, browsing streaming services, queue editing, alarms, sleep timer, equalizer, per-room volume. Lists show their first 200 entries.
+## Privacy
 
-## How it works
+Bloodson talks to your speakers directly, on your own network. It has no account, no server and no telemetry. It contacts others only for this:
 
-Everything is local: SOAP over HTTP to port 1400 of each speaker, with no account or cloud service.
+| To | What | When |
+|---|---|---|
+| Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
+| TuneIn | Search words | You search |
+| GitHub | A request for the latest version, through your `gh` | Every hour, macOS only |
 
-| File | Role |
-|---|---|
-| `soap.blood`, `model.blood` | Requests and parsing, no I/O |
-| `player.blood`, `control.blood` | Finding, reading and commanding speakers |
-| `worker.blood` | The background task that owns all network traffic |
-| `app.blood`, `view.blood`, `window.blood` | State, drawing, main loop |
+## Good to know
 
-Speakers are found with an SSDP search. The macOS firewall can drop the replies, so when none arrive Bloodson tries port 1400 on the other addresses of your own private /24 network.
+- Bloodson is new. Reading from real speakers is tested on one stereo pair. Commands are tested against recorded and simulated replies, not yet on real speakers, and that includes starting Apple Music from search.
+- Linux and Windows builds pass all tests. The Linux window was tested with the demo only, and the Windows window has not been looked at yet.
+- Lists show their first 200 entries.
+- Finds no speakers? Check that the local network permission is on and that a firewall does not block replies. When none arrive, Bloodson also tries the other addresses of your own /24 network.
 
-Protocol references: [svrooij/sonos-api-docs](https://github.com/svrooij/sonos-api-docs), [SoCo](https://github.com/SoCo/SoCo) and the [FrankenSonos protocol notes](https://github.com/Dicklesworthstone/frankensonos/blob/main/docs/PROTOCOL.md).
+## Build it
+
+```sh
+scripts/install-blood.sh                  # the pinned compiler, into ~/.blood
+export PATH="$HOME/.blood/bin:$PATH"
+blood run                                 # control your speakers
+blood run -- --demo                       # an invented household; contacts nothing
+blood test
+```
+
+macOS needs the Xcode Command Line Tools. On Debian and Ubuntu, `scripts/setup-linux.sh` installs the rest. Windows needs LLVM and Git Bash.
+
+## Found a problem?
+
+Give your coding agent [CONTRIBUTING.md](CONTRIBUTING.md). It finds the cause, fixes it, and opens an issue with the finished patch. Pull requests are turned off.
+
+## Thanks
+
+Protocol references: [svrooij/sonos-api-docs](https://github.com/svrooij/sonos-api-docs), [SoCo](https://github.com/SoCo/SoCo) and the [FrankenSonos protocol notes](https://github.com/Dicklesworthstone/frankensonos/blob/main/docs/PROTOCOL.md). Symbols on Linux and Windows are from [Lucide](https://lucide.dev), under the [ISC license](assets/symbols/LICENSE).
+
+[MIT license](LICENSE)

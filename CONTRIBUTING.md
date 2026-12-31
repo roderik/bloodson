@@ -8,7 +8,11 @@ prove the fix, and open one issue that holds all of it. The maintainer applies t
 
 ## 1. Set up
 
-You need an Apple Silicon Mac with macOS 15 or later and the Xcode Command Line Tools.
+You need one of these:
+
+- an Apple Silicon Mac with macOS 15 or later and the Xcode Command Line Tools
+- Debian or Ubuntu: run `scripts/setup-linux.sh` first
+- Windows 11 with LLVM and Git Bash; set `BLOOD_CC` to `clang.exe`
 
 ```sh
 git clone https://github.com/roderik/bloodson && cd bloodson
@@ -30,7 +34,10 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `worker.blood` | The background task that owns speaker traffic |
 | `app.blood` | State, and how messages and news change it |
 | `view.blood`, `window.blood`, `look.blood` | Drawing, the main loop, following the system appearance |
+| `symbols.blood`, `media.blood` | Icons on each system, media keys and Now Playing |
+| `cache.blood`, `memory.blood` | Covers, the last view and settings on disk |
 | `update.blood`, `keeper.blood` | Updates |
+| `mac/`, `linux/`, `win/` | The same C functions for each system. A change to one needs the other two |
 
 `./Bloodson --demo` opens the window with an invented household. Use it for all interface work.
 
@@ -42,9 +49,9 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 - Reproduce the problem first, with a failing test where possible.
 - Fix the cause with the smallest change. One problem per issue; no unrelated clean-up.
 - Keep the design original. Do not copy screens, artwork or names from another company's app.
-- Appearance follows macOS. Do not add a setting for it.
+- Appearance follows the system. Do not add a setting for it.
 - Add no telemetry, and no new network destination without saying so in the issue.
-- `blood check` and `blood test` must pass on your final tree.
+- `blood check` and `blood test` must pass on your final tree. Say which systems you ran them on.
 
 ## 4. Open the issue
 
@@ -75,7 +82,7 @@ Every issue contains:
 4. **Proof.** The commands you ran with their real output, before and after. For a visual change, a
    `--demo` screenshot in light and in dark.
 5. **Not verified.** Everything you did not test, such as other speaker models. Never leave this out.
-6. **Environment.** Bloodson version, macOS version, speaker model and firmware.
+6. **Environment.** Bloodson version, system and its version, speaker model and firmware.
 7. **Patch.** The full `git format-patch` output, against a named commit of `main`.
 
 **Remove private data first**: network addresses, `RINCON_` identifiers, household and account
