@@ -66,7 +66,7 @@ pub fn covers(songs: Vec<str>, country: str, side: u32) -> Vec<(str, str)> needs
 /// The type number a player uses in the account line of an entry's description.
 pub fn type_of(sid: u64) -> u64 { sid * 256 + 7 }
 
-priv fn escaped(text: str) -> str {
+pub fn escaped(text: str) -> str {
     let out = std.bytes.Bytes.new()
     xml.escape_text(mut out, text)
     out.to_str() ?? ""
@@ -105,6 +105,9 @@ pub fn described(it: bloodson.model.Item) -> bloodson.model.Item {
     out.meta = didl(it, Label { id, parent: "-1", class: "object.item.audioItem.musicTrack", account })
     out
 }
+
+/// The entry with a description, unless it has one or is a folder, which players take without.
+pub fn whole(it: bloodson.model.Item) -> bloodson.model.Item { if it.container { it.clone() } else { described(it) } }
 
 priv fn text(v: std.json.Value, key: str) -> str {
     let .Some(x) = v.get_view(key) else { return "" }

@@ -27,6 +27,10 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
   <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
 </picture>
 
+### Edit playlists and favorites
+
+Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
+
 ### Search Apple Music, radio and the services you add
 
 Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers.

@@ -27,7 +27,7 @@ pub enum Shelf { Songs, Albums, Stations, More(u64) }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList }
 
 pub enum Msg {
     Tick
@@ -151,6 +151,19 @@ pub enum Msg {
     /// Plays the open folder, or adds it to the end of the queue.
     PlayFolder
     QueueFolder
+    /// Opens the panel that puts an entry in a playlist or in the favorites.
+    KeepRow(u64)
+    KeepFound(Shelf, u64)
+    KeepNow
+    /// Puts it in playlist `i`, or in a new one with the typed name.
+    KeepIn(u64)
+    KeepNew
+    /// Makes it a favorite, or takes it out of the favorites.
+    Star
+    /// Renames or deletes the open playlist.
+    AskRename
+    RenameList
+    DropList
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
@@ -289,6 +302,9 @@ pub struct State {
     /// The household's favorites, for scenes and the command field.
     pub favorites: Vec<bloodson.model.Item> = []
     pub scene_item: Option<u64> = .None
+    /// The entry that goes into a playlist, and the playlists there are.
+    pub keeping: bloodson.model.Item = bloodson.model.Item {}
+    pub lists: Vec<bloodson.model.Item> = []
     pub wish: ui.TextField = ui.TextField {}
     pub wish_at: u64 = 0
     pub mini: bool = false
@@ -312,7 +328,19 @@ pub fn State.list_title(s: State) -> str {
 }
 
 /// Whether folders open with one click here.
-pub fn State.browsing(s: State) -> bool { s.section == .Library || s.section == .Services }
+pub fn State.browsing(s: State) -> bool { s.section == .Library || s.section == .Services || s.section == .Playlists }
+
+/// The id of the playlist on screen, or nothing.
+pub fn State.playlist(s: State) -> str { if s.section == .Playlists && !s.path.is_empty() { s.path[0].id.clone() } else { "" } }
+
+/// Whether the rows on screen can be moved and removed.
+pub fn State.sortable(s: State) -> bool { s.on_queue() || !s.playlist().is_empty() }
+
+/// The favorite with the same address, when there is one.
+pub fn State.starred(s: State, uri: str) -> str {
+    for f in s.favorites { if !uri.is_empty() && f.uri == uri { return f.id.clone() } }
+    ""
+}
 
 /// The account number of service `id` on the speakers, once an address has shown it.
 pub fn State.account(s: State, id: u64) -> str {
@@ -700,7 +728,7 @@ pub fn update(mut s: State, move msg: Msg) {
             if again { update(mut s, .PlayFound(k, i)) }
         }
         .Drag(i, rows, drop) => {
-            if !s.on_queue() || i >= s.items.len() { return }
+            if !s.sortable() || i >= s.items.len() { return }
             let to = std.num.clamp(i.to_i64() + rows, 0, s.items.len().to_i64() - 1).to_u64()
             s.picked = .Some(i)
             s.drag = if drop { .None } else { .Some((i, to)) }
@@ -764,7 +792,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Row(i) => {
             if i < s.items.len() && s.items[i].container && s.browsing() {
                 let it = s.items[i].clone()
-                let id = if s.section == .Library { it.id.clone() } else if bloodson.services.placed(s.list_id()) is .Some((service, _)) { bloodson.services.place(service, it.id) } else { return }
+                let id = if s.section == .Library || s.section == .Playlists { it.id.clone() } else if bloodson.services.placed(s.list_id()) is .Some((service, _)) { bloodson.services.place(service, it.id) } else { return }
                 s.path.push(Crumb { id, title: it.title.clone(), item: it })
                 open(mut s, false)
             } else {
@@ -772,6 +800,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .PlayRow(i) => play_row(mut s, i)
+        .KeepRow(_) | .KeepFound(_, _) | .KeepNow | .KeepIn(_) | .KeepNew | .Star | .AskRename | .RenameList | .DropList => if s.ready() { keeping(mut s, msg) }
         .RemoveRow(_) | .RemovePicked | .MoveRow(_, _) | .NudgePicked(_) | .ClearQueue | .SaveQueue | .QueueRow(_, _) => if s.ready() { edit(mut s, msg) }
         .PlayFound(k, i) => {
             let list = s.shelf(k)
@@ -807,7 +836,23 @@ priv fn edit(mut s: State, msg: Msg) {
     match msg {
         .RemovePicked => if s.picked is .Some(i) { edit(mut s, .RemoveRow(i)) }
         .RemoveRow(i) => {
-            if !s.on_queue() || i >= s.items.len() { return }
+            if i >= s.items.len() { return }
+            let list = s.playlist()
+            if !list.is_empty() || s.section == .Favorites {
+                let gone = s.items.remove(i) catch { _ => return }
+                if s.total > 0 { s.total -= 1 }
+                s.picked = if s.items.is_empty() { .None } else { .Some(std.num.min(i, s.items.len() - 1)) }
+                if list.is_empty() {
+                    send(mut s, .Drop { id: gone.id.clone() })
+                    if gone.uri.is_empty() { return }
+                    offer(mut s, "Removed “${gone.title}” from your favorites", [.Star { item: gone.clone() }])
+                } else {
+                    send(mut s, .Shift { id: list.clone(), from: i, to: .None, uri: gone.uri.clone() })
+                    offer(mut s, "Removed “${gone.title}” from the playlist", [.Relist { id: list.clone(), item: gone.clone(), at: i }])
+                }
+                return
+            }
+            if !s.on_queue() { return }
             let gone = s.items.remove(i) catch { _ => return }
             if s.total > 0 { s.total -= 1 }
             s.queued = s.total
@@ -817,15 +862,21 @@ priv fn edit(mut s: State, msg: Msg) {
             offer(mut s, "Removed “${gone.title}”", [.Restore { item: gone.clone(), at: i + 1 }])
         }
         .MoveRow(from, to) => {
-            if !s.on_queue() || from == to || from >= s.items.len() || to >= s.items.len() { return }
+            if !s.sortable() || from == to || from >= s.items.len() || to >= s.items.len() { return }
             let it = s.items.remove(from) catch { _ => return }
             let uri = it.uri.clone()
             s.items.insert(to, move it) catch { _ => return }
+            s.picked = .Some(to)
+            let list = s.playlist()
+            if !list.is_empty() {
+                send(mut s, .Shift { id: list, from, to: .Some(to), uri })
+                if s.undo.orders.len() > 0 { s.undo = Undo {} }
+                return
+            }
             let at = s.now.index
             if at == from + 1 { s.now.index = to + 1 }
             else if at > from + 1 && at <= to + 1 { s.now.index = at - 1 }
             else if at < from + 1 && at >= to + 1 { s.now.index = at + 1 }
-            s.picked = .Some(to)
             send(mut s, .Move { from: from + 1, to: to + 1, uri })
             if s.undo.orders.len() > 0 { s.undo = Undo {} }
         }
@@ -849,6 +900,65 @@ priv fn edit(mut s: State, msg: Msg) {
         .QueueRow(i, next) => if !s.on_queue() && i < s.items.len() { let it = s.items[i].clone(); enqueue(mut s, it, next) }
         _ => {}
     }
+}
+
+/// Playlists and favorites.
+priv fn keeping(mut s: State, msg: Msg) {
+    match msg {
+        .KeepRow(i) => if i < s.items.len() { let it = s.items[i].clone(); hold(mut s, it) }
+        .KeepFound(k, i) => { let all = s.shelf(k); if i < all.len() { hold(mut s, all[i]) } }
+        .KeepNow => if s.now.index > 0 { let it = s.now.track.clone(); hold(mut s, it) }
+        .KeepIn(i) => if s.panel == .Keep && i < s.lists.len() {
+            s.panel = .None
+            let (id, name, item) = (s.lists[i].id.clone(), s.lists[i].title.clone(), s.keeping.clone())
+            send(mut s, .KeepIn { id, name, item })
+        }
+        .KeepNew => {
+            let name = s.name.value.trim().clone()
+            if s.panel != .Keep || name.is_empty() || bloodson.control.is_stream(s.keeping.uri) { return }
+            s.panel = .None
+            let item = s.keeping.clone()
+            send(mut s, .KeepIn { id: "", name, item })
+        }
+        .Star => {
+            if s.panel != .Keep { return }
+            s.panel = .None
+            let item = s.keeping.clone()
+            let id = s.starred(item.uri)
+            if id.is_empty() { send(mut s, .Star { item }); return }
+            send(mut s, .Drop { id })
+            offer(mut s, "Removed “${item.title}” from your favorites", [.Star { item: item.clone() }])
+        }
+        .AskRename => if !s.playlist().is_empty() { s.name = ui.TextField {}; s.name.set(s.path[0].title); s.panel = .Rename }
+        .RenameList => {
+            let id = s.playlist()
+            let name = s.name.value.trim().clone()
+            if id.is_empty() || name.is_empty() { return }
+            s.panel = .None
+            let was = s.path[0].title.clone()
+            if was == name { return }
+            s.path[0].title = name.clone()
+            send(mut s, .RenameList { id, was, name })
+        }
+        .DropList => {
+            let id = s.playlist()
+            if id.is_empty() { return }
+            s.panel = .None
+            s.path = []
+            send(mut s, .Drop { id })
+            open(mut s, false)
+        }
+        _ => {}
+    }
+}
+
+priv fn hold(mut s: State, it: bloodson.model.Item) {
+    if !playable(mut s, it) { return }
+    s.keeping = it.clone()
+    s.name = ui.TextField {}
+    s.panel = .Keep
+    send(mut s, .ListFavorites)
+    send(mut s, .ListPlaylists)
 }
 
 priv fn step_of(ratio: f32) -> i64 { std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 20.0).to_i64() - 10 }
@@ -1229,6 +1339,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         }
         .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
+        .Playlists { list } => { let changed = s.lists != list; s.lists = list.clone(); changed }
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
         .Levels { levels } => if s.hold.levels == 0 && s.levels != levels { s.levels = levels.clone(); true } else { false }
         .Sound { member_host, sound } => if member_host == s.sound_room { let visible = !s.sound_known || s.sound != sound; s.sound = sound; s.sound_known = true; visible } else { false }

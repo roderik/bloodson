@@ -27,6 +27,17 @@ pub enum Order {
     /// Puts a cleared queue back from its copy, at `track`, and plays when `play` is set.
     Refill { copy: str, track: u64, play: bool }
     Save { title: str }
+    /// Adds an entry to the playlist `id`, called `name`. Without an id a new playlist starts with it.
+    KeepIn { id: str, name: str, item: bloodson.model.Item }
+    /// Puts an entry back in a playlist at the 0-based `at`.
+    Relist { id: str, item: bloodson.model.Item, at: u64 }
+    /// Moves an entry of a playlist, or takes it out when `to` is none. Both are 0-based.
+    Shift { id: str, from: u64, to: Option<u64>, uri: str }
+    RenameList { id: str, was: str, name: str }
+    /// Deletes a playlist or a favorite.
+    Drop { id: str }
+    Star { item: bloodson.model.Item }
+    ListPlaylists
     RoomVolume { member_host: str, level: u64 }
     /// Asks for the sound settings of one room.
     Inspect { member_host: str, sub: bool }
@@ -64,6 +75,7 @@ pub enum News {
     Sound { member_host: str, sound: bloodson.model.Sound }
     Sleep { left: u64 }
     Favorites { list: Vec<bloodson.model.Item> }
+    Playlists { list: Vec<bloodson.model.Item> }
     Alarms { list: Vec<bloodson.model.Alarm> }
     Found { term: str, found: bloodson.catalog.Found }
     /// The music services there are, which of them are signed in to, and which were added to the speakers.
@@ -364,7 +376,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .PlayQueue { position } => bloodson.control.play_queue(h, d.coordinator, position)?
         .PlayItem { item } => {
             let .Some(real) = sounded(mut d, out, item) else { return }
-            let r = try bloodson.control.play_item(h, d.coordinator, real)
+            let r = try bloodson.control.play_item(h, d.coordinator, bloodson.catalog.whole(real))
             if r is .Err(e) { if !unknown(d, out, item, e) { fail e } }
         }
         .Join { member_host, coordinator } => bloodson.control.join(member_host, coordinator)?
@@ -372,7 +384,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Open { id } => { d.list = id.clone(); list(mut d, out) }
         .Enqueue { item, after } => {
             let .Some(real) = sounded(mut d, out, item) else { return }
-            let r = try bloodson.control.enqueue(h, real, if after > 0 { after + 1 } else { 0 })
+            let r = try bloodson.control.enqueue(h, bloodson.catalog.whole(real), if after > 0 { after + 1 } else { 0 })
             if r is .Err(e) { if unknown(d, out, item, e) { return }; fail e }
             tell(out, .Note { text: if after > 0 { "“${item.title}” plays next" } else { "Added “${item.title}” to the queue" } })
             list(mut d, out)
@@ -400,10 +412,39 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             list(mut d, out)
         }
         .Save { title } => { let _ = bloodson.control.save(h, title)? }
+        .KeepIn { id, name, item } => {
+            let .Some(real) = sounded(mut d, out, item) else { return }
+            let whole = bloodson.catalog.whole(real)
+            let r = if id.is_empty() { try { let _ = bloodson.control.new_list(h, name, whole)? } } else { try bloodson.control.add_to_list(h, id, whole, .None) }
+            if r is .Err(e) { if unknown(d, out, item, e) { return }; fail e }
+            tell(out, .Note { text: "Added “${item.title}” to “$name”" })
+            lists(d, out)?
+            list(mut d, out)
+        }
+        .Relist { id, item, at } => { bloodson.control.add_to_list(h, id, bloodson.catalog.whole(item), .Some(at))?; list(mut d, out) }
+        .Shift { id, from, to, uri } => {
+            let r = try bloodson.control.change_list(h, id, from, to, uri)
+            list(mut d, out)
+            if !r? { tell(out, .Trouble { text: "The playlist was changed somewhere else. Here is the newest one.", order: .None }) }
+        }
+        .RenameList { id, was, name } => { bloodson.control.rename_list(h, id, was, name)?; lists(d, out)?; list(mut d, out) }
+        .Drop { id } => {
+            bloodson.control.drop_playlist(h, id)?
+            if id.starts_with("FV:") { favorites(d, out)? } else { lists(d, out)? }
+            list(mut d, out)
+        }
+        .Star { item } => {
+            let .Some(real) = sounded(mut d, out, item) else { return }
+            bloodson.control.star(h, bloodson.catalog.whole(real))?
+            tell(out, .Note { text: "Added “${item.title}” to your favorites" })
+            favorites(d, out)?
+            list(mut d, out)
+        }
+        .ListPlaylists => lists(d, out)?
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
         .Inspect { member_host, sub } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host, sub)? })
         .Extra { member_host, extra, value } => bloodson.control.set_extra(member_host, extra, value)?
-        .ListFavorites => tell(out, .Favorites { list: bloodson.player.browse(if h.is_empty() { d.seed.clone() } else { h.clone() }, "FV:2", 0, LIST_MAX)?.items })
+        .ListFavorites => favorites(d, out)?
         .Bass { member_host, level } => bloodson.control.set_bass(member_host, level)?
         .Treble { member_host, level } => bloodson.control.set_treble(member_host, level)?
         .Loudness { member_host, on } => bloodson.control.set_loudness(member_host, on)?
@@ -415,6 +456,17 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Retry => { d.seed = ""; d.failures = 0; d.sub_confirmed = false }
         .Event { .. } | .Quit => {}
     }
+}
+
+priv fn favorites(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
+    tell(out, .Favorites { list: bloodson.player.browse(if d.host.is_empty() { d.seed.clone() } else { d.host.clone() }, "FV:2", 0, LIST_MAX)?.items })
+}
+
+/// The household's playlists, without the copy of a cleared queue.
+priv fn lists(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
+    let all = bloodson.player.browse(d.host, "SQ:", 0, LIST_MAX)?.items
+    all.retain { p => p.id != d.copy }
+    tell(out, .Playlists { list: move all })
 }
 
 /// The entry with the address of its sound. Nothing when its service gives none, which the window is told.

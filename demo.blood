@@ -81,6 +81,15 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             bloodson.app.hear(mut s, .List { host, id: id.clone(), items, total })
         }
         .Select { .. } => { s.now.track = queue()[5].clone(); s.now.index = 6; s.now.state = .Paused; s.queued = 10; s.items = queue(); s.total = 10; s.loading = false }
+        .Relist { id, item, at } => {
+            let list = s.items.clone()
+            list.insert(std.num.min(at, list.len()), item.clone()) catch { _ => return }
+            let host = s.host.clone()
+            let total = list.len()
+            bloodson.app.hear(mut s, .List { host, id: id.clone(), items: list, total })
+        }
+        .KeepIn { name, item, .. } => bloodson.app.hear(mut s, .Note { text: "Added “${item.title}” to “$name”" })
+        .Star { item } => { s.favorites.push(item.clone()); bloodson.app.hear(mut s, .Note { text: "Added “${item.title}” to your favorites" }) }
         .Clear => {
             let was = s.now.index
             let host = s.host.clone()
@@ -147,11 +156,14 @@ priv fn turn(mut s: bloodson.app.State, to: u64) {
     s.elapsed_ms = 0
 }
 
+priv fn album(n: u64, title: str) -> bloodson.model.Item { bloodson.model.Item { id: "SQ:$n", title: title.clone(), uri: "demo:$title", art: "demo/$n", container: true } }
+
 priv fn folder(n: u64, title: str) -> bloodson.model.Item { bloodson.model.Item { id: "demo:$title", title: title.clone(), art: "demo/$n", container: true } }
 
 /// What Favorites, Playlists and Library hold.
 priv fn shelf(id: str) -> Vec<bloodson.model.Item> {
-    if id == "SQ:" { return [track(0, "Sunday morning", "42 tracks", "", 0), track(6, "Dinner with friends", "65 tracks", "", 0), track(9, "Late", "28 tracks", "", 0)] }
+    if id == "SQ:" { return [album(0, "Sunday morning"), album(6, "Dinner with friends"), album(9, "Late")] }
+    if id.starts_with("SQ:") { let all = queue(); return [all[6].clone(), all[1].clone(), all[8].clone(), all[3].clone(), all[0].clone()] }
     if id == "FV:2" { return [track(5, "Harbor Jazz", "Radio", "", 0), track(1, "Night Garden", "Ines Varo", "", 0), track(3, "Workshop", "Halden", "", 0), track(8, "Soundings", "The Quiet Mile", "", 0)] }
     if id == "A:" { return [folder(2, "Artists"), folder(4, "Albums"), folder(7, "Genres")] }
     [track(2, "Low Tide Radio", "The Quiet Mile", "Soundings", 251), track(8, "Kettle Song", "The Quiet Mile", "Soundings", 158)]
@@ -180,7 +192,7 @@ pub fn state(page: str) -> bloodson.app.State {
     let s = bloodson.app.State {
         searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), queued: items.len(), items
         names: "Living room and Kitchen", apple: "1", alarms_known: true, sound_known: true, sound_room: "demo1", sound_name: "Living room"
-        sound: SOUND, favorites: shelf("FV:2")
+        sound: SOUND, favorites: shelf("FV:2"), lists: shelf("SQ:")
         scenes: [
             bloodson.scenes.Scene { name: "Dinner", rooms: ["DEMO_1", "DEMO_2"], levels: [.Some(22), .Some(18)], item: track(5, "Harbor Jazz", "Radio", "", 0) }
             bloodson.scenes.Scene { name: "Good morning", rooms: ["DEMO_2", "DEMO_3"], levels: [.Some(15), .Some(10)], item: track(3, "Workshop", "Halden", "", 0) }
@@ -217,6 +229,19 @@ pub fn state(page: str) -> bloodson.app.State {
         "save" => { s.section = .Queue; s.panel = .Save }
         "undo" => { s.section = .Queue; bloodson.app.update(mut s, .RemoveRow(4)) }
         "scenes" => s.section = .Scenes
+        "playlists" => { s.section = .Playlists; s.items = shelf("SQ:"); s.total = s.items.len() }
+        "playlist" | "rename" | "droplist" => {
+            s.section = .Playlists
+            let one = shelf("SQ:")[1].clone()
+            s.path = [bloodson.app.Crumb { id: one.id.clone(), title: one.title.clone(), item: one }]
+            s.items = shelf("SQ:6")
+            s.total = s.items.len()
+            s.picked = .Some(1)
+            if page == "rename" { s.panel = .Rename; s.name.set("Dinner with friends") }
+            if page == "droplist" { s.panel = .DropList }
+        }
+        "favorites" => { s.section = .Favorites; s.items = shelf("FV:2"); s.total = s.items.len(); s.picked = .Some(1) }
+        "keep" => { s.section = .Queue; s.picked = .Some(4); s.keeping = s.items[4].clone(); s.panel = .Keep }
         "scene" => { s.section = .Scenes; bloodson.app.update(mut s, .NewScene); s.name.set("Late evening"); s.scene_item = .Some(0) }
         "command" => { bloodson.app.update(mut s, .Command); s.wish.set("harbor in the bedroom at 15") }
         "mini" => { s.mini = true; s.menubar = true }

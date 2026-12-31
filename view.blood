@@ -242,6 +242,9 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Save => sheet(mut v, c, "Save as playlist", 380.0) { mut v => save_panel(s, mut v, c) }
             .Scene => sheet(mut v, c, "New scene", 420.0) { mut v => scene_panel(s, mut v, c) }
             .Command => command_panel(s, mut v, c)
+            .Keep => sheet(mut v, c, "Keep “${short_title(s.keeping.title)}”", 400.0) { mut v => keep_panel(s, mut v, c) }
+            .Rename => sheet(mut v, c, "Rename the playlist", 380.0) { mut v => rename_panel(s, mut v, c) }
+            .DropList => sheet(mut v, c, "Delete this playlist?", 380.0) { mut v => drop_list_panel(s, mut v, c) }
             .Clear => sheet(mut v, c, "Clear the queue?", 380.0) { mut v => clear_panel(s, mut v, c) }
             .DropAlarm => sheet(mut v, c, "Delete this alarm?", 380.0) { mut v => drop_panel(s, mut v, c) }
             .Group => sheet(mut v, c, "Group rooms", 420.0) { mut v => group_panel(s, mut v, c) }
@@ -583,7 +586,11 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
         v.col("player", ui.Box { w: .Fixed { pt: first }, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
             art(s, mut v, c, side, 13.0)
             v.col("words", ui.Box { w: .Fixed { pt: side }, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v => v.col(t.uri, ui.Box { gap: 4.0, style: v.style(ui.Style { fade_enter: true, enter_dy: 5.0 }) }) { mut v =>
-                say(mut v, "title", t.title, side, 24.0, ui.FACE_SEMIBOLD, c.text)
+                let room = if s.now.index > 0 { side - 42.0 } else { side }
+                v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    say(mut v, "title", t.title, room, 24.0, ui.FACE_SEMIBOLD, c.text)
+                    if s.now.index > 0 { icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 34.0, false, .KeepNow) }
+                }
                 let sub = if t.album.is_empty() || t.album == t.title { t.artist.clone() } else if t.artist.is_empty() { t.album.clone() } else { "${t.artist} · ${t.album}" }
                 say(mut v, "sub", sub, side, 14.0, ui.FACE_REGULAR, c.soft)
             } }
@@ -657,8 +664,8 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
         if s.loading { blank(mut v, c, "ellipsis", "Loading…", "") { _v => }; return }
         let (symbol, title, hint) = match s.section {
             .Queue => ("list.bullet", "The queue is empty", "Search for music, or play a favorite or a playlist.")
-            .Favorites => ("star", "No favorites yet", "Favorites saved on your speakers appear here.")
-            .Playlists => ("music.note.list", "No playlists yet", "Save the queue as a playlist to start one.")
+            .Favorites => ("star", "No favorites yet", "Press + on a song, an album or a station to keep it here.")
+            .Playlists => if s.path.is_empty() { ("music.note.list", "No playlists yet", "Save the queue as a playlist, or press + on a song.") } else { ("music.note.list", "This playlist is empty", "Press + on a song to add it here.") }
             .Services => ("folder", "Nothing here", "The service lists nothing in this place.")
             _ => ("books.vertical", "Nothing here", "Music folders shared with your speakers appear here.")
         }
@@ -674,6 +681,11 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
         if queue {
             push(mut v, c, "save", "Save as playlist…", false, .Toggle(.Save))
             push(mut v, c, "clear", "Clear…", false, .Toggle(.Clear))
+        } else if !s.playlist().is_empty() {
+            push(mut v, c, "name", "Rename…", false, .AskRename)
+            push(mut v, c, "drop", "Delete…", false, .Toggle(.DropList))
+            push(mut v, c, "all", "Add all to the queue", false, .QueueFolder)
+            push(mut v, c, "play", "Play all", true, .PlayFolder)
         } else if !s.path.is_empty() && s.section == .Services && !s.path[s.path.len() - 1].item.uri.is_empty() {
             push(mut v, c, "all", "Add all to the queue", false, .QueueFolder)
             push(mut v, c, "play", "Play all", true, .PlayFolder)
@@ -694,7 +706,9 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
         radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group })
         border_w: if target { 2.0 } else { 0.0 }, border: .Some(c.lead)
     })
-    let tools: f32 = if queue { 150.0 } else { 104.0 }
+    let list = !s.playlist().is_empty()
+    let star = s.section == .Favorites
+    let tools: f32 = if queue || list { 166.0 } else { 134.0 }
     let words = width - 20.0 - 28.0 - 34.0 - 36.0 - tools
     v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
         v.on_click(.Click(i))
@@ -716,7 +730,11 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
             icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayRow(i))
             if queue {
                 icon(mut v, c, "next", "Move after the playing track", "text.line.first.and.arrowtriangle.forward", 30.0, false, .MoveRow(i, if i + 1 > s.now.index { std.num.min(s.now.index, s.items.len() - 1) } else { s.now.index - 1 }))
-                icon(mut v, c, "drop", "Remove from the queue", "minus.circle", 30.0, false, .RemoveRow(i))
+            } else { icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueRow(i, true)) }
+            if !queue && !list { icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueRow(i, false)) }
+            if !star { icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 30.0, false, .KeepRow(i)) }
+            if queue || list || star { icon(mut v, c, "drop", if queue { "Remove from the queue" } else if list { "Remove from the playlist" } else { "Remove from your favorites" }, "minus.circle", 30.0, false, .RemoveRow(i)) }
+            if queue || list {
                 v.col("grip", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }) { mut v =>
                     v.on_drag { ev =>
                         let rows = std.f32.round(ev.dy / 48.0).to_i64()
@@ -725,9 +743,6 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
                     v.describe_label("Drag to move. Option with an arrow key moves it too")
                     bloodson.symbols.draw(mut v, "lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, c.soft)
                 }
-            } else {
-                icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueRow(i, true))
-                icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueRow(i, false))
             }
         }
     }
@@ -829,7 +844,7 @@ priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, k
                 v.on_click(.ClickFound(k, i))
                 v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
                 cover(s, mut v, c, it.art, 42.0, false)
-                let words = width - 70.0 - if !on { 8.0 } else if k == .Stations { 46.0 } else { 130.0 }
+                let words = width - 70.0 - if !on { 8.0 } else if k == .Stations { 78.0 } else { 162.0 }
                 v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 2.0 }) { mut v =>
                     say(mut v, "title", it.title, words, 14.0, ui.FACE_MEDIUM, c.text)
                     say(mut v, "who", it.artist, words, 13.0, ui.FACE_REGULAR, c.soft)
@@ -837,6 +852,7 @@ priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, k
                 if !on { return }
                 if it.uri.is_empty() { icon(mut v, c, "open", "Open ${it.title}", "chevron.right", 30.0, false, .PlayFound(k, i)); return }
                 icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayFound(k, i))
+                icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 30.0, false, .KeepFound(k, i))
                 if k == .Stations || bloodson.control.is_stream(it.uri) { return }
                 icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueFound(k, i, true))
                 icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueFound(k, i, false))
@@ -988,11 +1004,12 @@ priv fn segment(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, 
 }
 
 priv fn service(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, name: str, what: str, status: str, w: f32) {
+    let room = w - 36.0 - 28.0 - 42.0 - v.measure_text(status, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 72.0 }, align: .Center, gap: 14.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 0.0) }) }) { mut v =>
         bloodson.symbols.draw(mut v, "sym", symbol, 28.0, 20.0, ui.FACE_MEDIUM, c.lead)
-        v.col("words", ui.Box { w: .Fixed { pt: w - 200.0 }, gap: 3.0 }) { mut v =>
-            say(mut v, "name", name, w - 200.0, 14.0, ui.FACE_MEDIUM, c.text)
-            say(mut v, "what", what, w - 200.0, 13.0, ui.FACE_REGULAR, c.soft)
+        v.col("words", ui.Box { w: .Fixed { pt: room }, gap: 3.0 }) { mut v =>
+            say(mut v, "name", name, room, 14.0, ui.FACE_MEDIUM, c.text)
+            say(mut v, "what", what, room, 13.0, ui.FACE_REGULAR, c.soft)
         }
         v.space()
         v.text_box("status", status, .Hug, .Hug, v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
@@ -1204,13 +1221,66 @@ priv fn command_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c
 
 priv fn save_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     v.text("what", "Saves all ${s.total} tracks on your speakers. The queue stays as it is.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
-    let id = v.scope_id().child("name")
-    let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
-    v.text_field("name", "Playlist name", s.name, .{ style: st }, |move change| .Naming(move change))
+    name_field(s, mut v, c)
     v.key(.Enter, ui.Mods {}, .SaveQueue)
     v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
         push(mut v, c, "no", "Cancel", false, .ClosePanel)
         push(mut v, c, "yes", "Save", true, .SaveQueue)
+    }
+}
+
+/// A title short enough for the head of a panel.
+priv fn short_title(t: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for ch in t.chars() { if n == 32 { out.push("…"); break }; out.push_char(ch); n += 1 }
+    out
+}
+
+/// Where an entry can be kept: with the favorites, in a playlist, or in a new one.
+priv fn keep_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let on = !s.starred(s.keeping.uri).is_empty()
+    push(mut v, c, "star", if on { "Remove from your favorites" } else { "Add to your favorites" }, false, .Star)
+    if bloodson.control.is_stream(s.keeping.uri) {
+        v.text("radio", "Radio can be a favorite. A playlist holds songs and albums.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+        v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "no", "Cancel", false, .ClosePanel) }
+        return
+    }
+    if !s.lists.is_empty() {
+        v.text("head", "Add to a playlist", v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+        v.scroll("lists", ui.Box { h: .Fixed { pt: std.num.min(s.lists.len(), 6).to_f32() * 34.0 + 8.0 }, style: v.style(ui.Style { radius: 10.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.all(4.0) }) }) { mut v =>
+            for i in 0..s.lists.len() { choice(mut v, c, "l$i", fit(mut v, s.lists[i].title, 310.0, 13.0, ui.FACE_SEMIBOLD), false, .KeepIn(i)) }
+        }
+    }
+    v.text("fresh", "Or start a new one", v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+    name_field(s, mut v, c)
+    v.key(.Enter, ui.Mods {}, .KeepNew)
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Make playlist", true, .KeepNew)
+    }
+}
+
+priv fn name_field(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let id = v.scope_id().child("name")
+    let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+    v.text_field("name", "Playlist name", s.name, .{ style: st }, |move change| .Naming(move change))
+}
+
+priv fn rename_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    name_field(s, mut v, c)
+    v.key(.Enter, ui.Mods {}, .RenameList)
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Rename", true, .RenameList)
+    }
+}
+
+priv fn drop_list_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    v.text("what", "“${s.list_title()}” disappears from your speakers, for every app. This cannot be undone.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "yes", "Delete playlist", false, .DropList)
+        push(mut v, c, "no", "Keep it", true, .ClosePanel)
     }
 }
 

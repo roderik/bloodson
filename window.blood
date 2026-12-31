@@ -282,7 +282,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             let was = s.panel
             bloodson.app.update(mut s, move msg)
             if find { cmds.focus(bloodson.view.find_id()) }
-            if (s.panel == .Save || s.panel == .Scene) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
             if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
         },
     ) {
