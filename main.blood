@@ -4,14 +4,14 @@ namespace bloodson
 pub fn main() -> u8 {
     if std.os.target() is .MacOs {
         provide {
-            ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.pic.PicSys, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys
+            ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.pic.PicSys, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys
             bloodson.net.MacClient
         } {
             run_app()
         }
     } else {
         provide {
-            ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
+            ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
             http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
         } {
             run_app()
@@ -19,7 +19,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys, http.Client } {
+priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys, http.Client } {
         // The symbol font is only loaded on non-macOS platforms (macOS renders native SF Symbols).
         let symbol_file = if std.os.target() is .MacOs {
             ""
@@ -41,7 +41,7 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         let cache = bloodson.memory.cache_folder()
         let lines = Lines {
             orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
-            news: std.sync.Channel.new<bloodson.worker.News>(64)
+            clerks: std.sync.Channel.unbounded<bloodson.clerk.Ask>(), news: std.sync.Channel.new<bloodson.worker.News>(64)
         }
         let nightly = bloodson.keeper.follows_nightly(channel)
         let s = bloodson.app.State { country: bloodson.look.country(), nightly, scenes: bloodson.scenes.load(scenes), menubar: bloodson.keeper.shows_menubar(menubar) }
@@ -58,6 +58,7 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
         scope {
             let worker = fork { bloodson.worker.run(lines.orders, lines.news, file, cache, recalled_art) }
             let finder = fork { bloodson.finder.run(lines.asks, lines.news, cache, channel, scenes, menubar, nightly) }
+            let clerk = fork { bloodson.clerk.run(lines.clerks, lines.news) }
             code = window(move s, .Some(lines), symbol_file)
             let _ = lines.orders.send(.Quit)
             std.sync.Channel.close(lines.news)
@@ -65,10 +66,12 @@ priv fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, bl
             // A search or a download may still be running; nothing in it is worth waiting for.
             std.sys.Process.exit(code)
             std.tasks.Task.join_ok(move finder)
+            std.tasks.Task.join_ok(move clerk)
         }
-        let Lines { orders, asks, news } = move lines
+        let Lines { orders, asks, clerks, news } = move lines
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move clerks)
         std.sync.Channel.release(move news)
         code
 }

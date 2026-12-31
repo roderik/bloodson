@@ -184,7 +184,24 @@ priv fn handle_notify(move conn: std.os.Fd, orders: std.sync.Channel<bloodson.wo
 
 /// Starts the local UPnP NOTIFY listener, sends its bound port (or 0 on failure) on `ready`,
 /// and serves until `stop` becomes true (woken by a local connect on quit).
-pub fn run_listener(ready: std.sync.Channel<u16>, stop: std.sync.Channel<u8>, orders: std.sync.Channel<bloodson.worker.Order>) needs { std.sys.Net, std.sys.Poll } {
+/// Whether the app can listen without the system asking the person about it. A firewall on macOS or
+/// Windows asks for every new version of the app; the players are asked for changes there instead.
+pub fn may_listen() -> bool needs { std.sys.Process } {
+    match std.os.target() {
+        .MacOs => {
+            let cmd = std.sys.command("/usr/libexec/ApplicationFirewall/socketfilterfw")
+            std.sys.arg(mut cmd, "--getglobalstate")
+            std.sys.timeout(mut cmd, 2_000_000_000)
+            let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+            out.stdout.contains("disabled")
+        }
+        .Linux => true
+        _ => false
+    }
+}
+
+pub fn run_listener(ready: std.sync.Channel<u16>, stop: std.sync.Channel<u8>, orders: std.sync.Channel<bloodson.worker.Order>, allowed: bool) needs { std.sys.Net, std.sys.Poll } {
+    if !allowed { let _ = ready.send(0); return }
     let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }, std.sys.ListenOptions {}) catch { _ => { let _ = ready.send(0); return } }
     defer { std.sys.Net.close_quiet(move listener) }
     let port = std.sys.Net.local_port(listener) catch { _ => { let _ = ready.send(0); return } }

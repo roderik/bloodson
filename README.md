@@ -27,9 +27,19 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
   <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
 </picture>
 
-### Search Apple Music and radio
+### Search Apple Music, radio and the services you add
 
-Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers, so Bloodson never asks you to sign in. What you saved from other services plays from Favorites and Playlists; searching inside those services is not built.
+Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers.
+
+The Services page lists what your speakers support, in three kinds:
+
+| Kind | Examples | What you do |
+|---|---|---|
+| Open to everyone | SomaFM, NTS, Radio France, Hype Machine, Relisten | Press **Add**. The service is then on your speakers, for every app, and in the search. You can also play from it first |
+| With your own account | Spotify, TIDAL, Deezer | Add it once in the Sonos app, because speakers take such accounts only from there. What you saved from it then plays here. To search it, sign in on its own page; Bloodson forgets that sign-in when it closes |
+| Closed to other apps | YouTube Music, SoundCloud, Sonos Radio | Saved items play from Favorites and Playlists |
+
+Which services you added is kept on the speakers, not on your computer, so every computer with Bloodson shows the same.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
@@ -146,6 +156,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
 | TuneIn | Search words | You search |
+| A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
 | GitHub | A request for the latest version | Every hour |
 
 ## Good to know

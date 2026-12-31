@@ -149,6 +149,16 @@ pub struct Now {
     pub muted: bool = false
 }
 
+/// Gives a radio stream the title of its song, or of the station while no song is named.
+pub fn name_station(mut track: bloodson.model.Item, station: str) {
+    let (song, artist) = bloodson.model.stream_words(track.stream)
+    // Without a song some players show the end of the stream's address.
+    if !song.is_empty() && !track.uri.contains(song) {
+        track.title = song
+        if !artist.is_empty() { track.artist = artist }
+    } else if track.title.is_empty() || track.uri.ends_with(track.title) || track.uri.contains(track.title.replace("&amp;", "&")) { track.title = station.clone() }
+}
+
 pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     let transport = call(host, .Transport, "GetTransportInfo", [instance()])?
     let position = call(host, .Transport, "GetPositionInfo", [instance()])?
@@ -163,7 +173,7 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     // A radio stream names the station in the media document and the song in the track.
     let station = bloodson.model.parse_didl(bloodson.soap.field(media, "CurrentURIMetaData") ?? "")
     if station.len() > 0 && !station[0].title.is_empty() {
-        if !track.stream.is_empty() { track.title = track.stream.clone() }
+        name_station(mut track, station[0].title)
         if track.album.is_empty() { track.album = station[0].title.clone() }
         if track.title.is_empty() { track.title = station[0].title.clone() }
         if track.art.is_empty() { track.art = station[0].art.clone() }
@@ -177,6 +187,12 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
         volume: number(volume, "CurrentVolume")
         muted: number(mute, "CurrentMute") == 1
     }
+}
+
+/// Whether the player is starting something or playing already.
+pub fn connecting(host: str) -> bool needs { http.Client } fails { Error } {
+    let state = bloodson.soap.field(call(host, .Transport, "GetTransportInfo", [instance()])?, "CurrentTransportState") ?? ""
+    state == "TRANSITIONING" || state == "PLAYING"
 }
 
 /// The parts of `Now` that tell whether anything changed, in two or three short questions instead of six.

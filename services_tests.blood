@@ -1,0 +1,85 @@
+namespace bloodson.services
+
+priv fn soma() -> Service { Service { id: 516, name: "SomaFM Radio", url: "https://radio.test/", door: .Open } }
+priv fn tide() -> Service { Service { id: 174, name: "TIDAL", url: "https://tide.test/", door: .Code } }
+
+test "the player's list becomes services, without unsafe and built-in ones" {
+    let doc = "<Services><Service Id=\"516\" Name=\"SomaFM Radio\" SecureUri=\"https://a.test/\"><Policy Auth=\"Anonymous\" PollInterval=\"60\"/><Manifest Version=\"1\" Uri=\"https://m.test/1\"/></Service><Service Id=\"9\" Name=\"Echo &amp; Co\" SecureUri=\"https://b.test/\"><Policy Auth=\"AppLink\"/></Service><Service Id=\"5\" Name=\"Plain\" SecureUri=\"http://c.test/\"><Policy Auth=\"DeviceLink\"/></Service><Service Id=\"204\" Name=\"Apple Music\" SecureUri=\"https://d.test/\"><Policy Auth=\"AppLink\"/></Service></Services>"
+    let all = parse_services(doc)
+    assert all.len() == 2
+    assert all[0].name == "Echo & Co" && all[0].door == .App
+    assert all[1].door == .Open && all[1].manifest == "https://m.test/1"
+}
+
+test "a station keeps its outer title and waits for its address" {
+    let doc = "<a:Envelope><a:Body><searchResponse><searchResult><index>0</index><count>1</count><total>84</total><mediaMetadata><id>s:1</id><title>One Jazz</title><itemType>stream</itemType><streamMetadata><logo>https://p.test/q.png</logo><title> Stream</title><subtitle>London</subtitle></streamMetadata></mediaMetadata></searchResult></searchResponse></a:Body></a:Envelope>"
+    let p = parse_page(doc, soma(), "")
+    assert p.total == 84 && p.items.len() == 1
+    let it = p.items[0]
+    assert it.title == "One Jazz" && it.artist == "London" && it.art == "https://p.test/q.png" && !it.container
+    assert it.uri == "open-service:516:stream:s%3a1"
+    assert opened(it.uri) == .Some((516, "stream", "s:1"))
+    assert bloodson.control.is_stream(it.uri)
+}
+
+test "a folder with marked text opens and has no address of its own" {
+    let doc = "<r><mediaCollection><id>c:1</id><itemType>container</itemType><canPlay>false</canPlay><title><![CDATA[Inter & Co]]></title><albumArtURI/></mediaCollection><mediaCollection><id>st</id><itemType>stream</itemType><title>Live</title></mediaCollection></r>"
+    let p = parse_page(doc, soma(), "")
+    assert p.items.len() == 2
+    assert p.items[0].title == "Inter & Co" && p.items[0].container && p.items[0].uri.is_empty()
+    assert !p.items[1].container && p.items[1].uri.starts_with("open-service:516:stream:")
+}
+
+test "a signed-in service names its account" {
+    let doc = "<r><mediaMetadata><id>track/7</id><itemType>track</itemType><title>Salt</title><trackMetadata><artist>Halden</artist><album>Workshop</album><duration>61</duration></trackMetadata></mediaMetadata><mediaCollection><id>album/2</id><itemType>album</itemType><title>Workshop</title><artist>Halden</artist><canPlay>true</canPlay></mediaCollection><mediaCollection><id>artist/3</id><itemType>artist</itemType><title>Halden</title></mediaCollection></r>"
+    let list = parse_page(doc, tide(), "4").items
+    assert list[0].uri == "x-sonosapi-hls-static:track%2f7?sid=174&flags=8232&sn=4" && list[0].seconds == 61
+    assert list[0].meta.contains("SA_RINCON44551_X_#Svc44551-0-Token") && list[0].meta.contains("id=\"00032020track%2f7\"")
+    assert list[1].container && list[1].uri.starts_with("x-rincon-cpcontainer:1004206calbum%2f2?")
+    assert list[2].container && list[2].uri.is_empty()
+    assert !parse_page(doc, tide(), "").items[0].uri.contains("sn=")
+}
+
+test "faults say what to do next" {
+    assert fault_of("<r><title>fine</title></r>").is_none()
+    assert fault_of("<Fault><faultcode>Client.NOT_LINKED_RETRY</faultcode><faultstring>wait</faultstring></Fault>") is .Some(.Waiting)
+    assert fault_of("<Fault><faultcode>Client.AuthTokenExpired</faultcode><faultstring>x</faultstring></Fault>") is .Some(.Shut)
+    let .Some(.Renewed { pass }) = fault_of("<Fault><faultcode>Client.TokenRefreshRequired</faultcode><faultstring>x</faultstring><detail><refreshAuthTokenResult><authToken>new</authToken><privateKey>k</privateKey></refreshAuthTokenResult></detail></Fault>") else { assert false; return }
+    assert pass.token == "new" && pass.key == "k"
+}
+
+test "a pass is sent only when there is one" {
+    let plain = envelope("search", [bloodson.soap.arg("term", "a & b")], Caller { household: "H" })
+    assert plain.contains("<term>a &amp; b</term>") && !plain.contains("loginToken") && !plain.contains("householdId")
+    assert envelope("search", [], Caller { household: "H", pass: Pass { token: "t", key: "k" } }).contains("<loginToken><token>t</token><key>k</key><householdId>H</householdId></loginToken>")
+}
+
+test "only safe pages are opened in the browser" {
+    assert safe_page("https://login.test/a?code=1&x=%20")
+    for bad in ["http://login.test/", "file:///etc/passwd", "https://a.test/\" && calc", "https://a.test/ b", "javascript:alert(1)"] { assert !safe_page(bad) }
+    assert parse_visit("<r><regUrl>https://a.test/link</regUrl><linkCode>AB12</linkCode><showLinkCode>true</showLinkCode></r>") is .Some(_)
+    assert parse_visit("<r><regUrl>file:///x</regUrl><linkCode>AB12</linkCode></r>") is .None
+}
+
+test "search categories keep the catalog and the known kinds" {
+    let c = parse_categories("<P><Category id=\"tracks\" mappedId=\"song\"/><Category id=\"tracks\" mappedId=\"mine\"/><Category id=\"tags\" mappedId=\"t\"/><Category id=\"stations\"/></P>")
+    assert c.len() == 2 && c[0].word == "song" && c[1].word == "stations"
+}
+
+test "places inside a service survive colons" {
+    assert placed(place(585, "collection:5b:7")) == .Some((585, "collection:5b:7"))
+    assert placed("Q:0").is_none()
+    assert encoded("a:b/c d") == "a%3ab%2fc%20d" && decoded("a%3ab%2fc%20d") == "a:b/c d"
+}
+
+test "an open service that was added plays as the speakers' own, folders included" {
+    let doc = "<r><mediaMetadata><id>s:1</id><itemType>stream</itemType><title>Live</title></mediaMetadata><mediaCollection><id>show:2</id><itemType>album</itemType><title>Show</title></mediaCollection></r>"
+    let list = parse_page(doc, soma(), ADDED).items
+    assert list[0].uri == "x-sonosapi-stream:s%3a1?sid=516&flags=8224&sn=0" && list[0].meta.contains(">SA_RINCON132103_<")
+    assert list[1].uri == "x-rincon-cpcontainer:1004206cshow%3a2?sid=516&flags=8300&sn=0"
+}
+
+test "the note on the speakers holds service numbers only" {
+    assert parse_note("516, 270,x,516,") == [516, 270]
+    assert note_of([516, 270]) == "516,270" && parse_note("").is_empty()
+}

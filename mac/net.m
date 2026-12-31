@@ -254,10 +254,12 @@ static int try_http1_lan(
         size_t hdr_end = 0;
         uint8_t tmp[8192];
         bool ok = true;
+        bool late = false;
         while (hdr_end == 0) {
             ssize_t r = recv(fd, tmp, sizeof tmp, 0);
             if (r <= 0) {
                 if (r < 0 && errno == EINTR) continue;
+                late = r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
                 ok = false;
                 break;
             }
@@ -276,9 +278,11 @@ static int try_http1_lan(
         if (!ok || hdr_end < 12) {
             free(raw.buf);
             close(fd);
-            if (reused && raw.len == 0) continue;
+            // Only a connection the player had closed is tried again. After a timeout the player may
+            // still carry out the command, and it must not get it twice.
+            if (reused && raw.len == 0 && !late) continue;
             free(req.buf);
-            *out_status = (errno == EAGAIN || errno == EWOULDBLOCK) ? 2 : 0;
+            *out_status = late ? 2 : 0;
             return 1;
         }
 
@@ -371,7 +375,7 @@ static int try_http1_lan(
                     }
                     break;
                 }
-                if (body.len + csz > cap_lim) { too_large = true; body_ok = false; break; }
+                if (csz > cap_lim || body.len + csz > cap_lim) { too_large = true; body_ok = false; break; }
                 while (raw.len < cur + csz + 2) {
                     ssize_t r = recv(fd, tmp, sizeof tmp, 0);
                     if (r <= 0) { if (r < 0 && errno == EINTR) continue; body_ok = false; break; }
@@ -443,6 +447,17 @@ static int try_http1_lan(
     return 1;
 }
 
+// A `HEAD` request asks where an address leads, so it stops at the first redirect.
+@interface BloodsonStay : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation BloodsonStay
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))done {
+    (void)session; (void)task; (void)response; (void)request;
+    done(nil);
+}
+@end
+
 static NSURLSession *shared_session(void) {
     static NSURLSession *s = nil;
     static dispatch_once_t once;
@@ -483,6 +498,7 @@ static uint32_t classify_error(NSError *err) {
 // Performs one HTTP(S) request synchronously on the calling worker thread.
 // `headers` encodes lines of `Name\tValue\n`.
 // `out_status`: >=100 HTTP status, 1 body too large, 2 timeout, 3 TLS error, 0 other error.
+// For `HEAD` the body is the `Location` header.
 // Returns a NetBuf handle when `*out_len > 0` (caller must pass to `bloodson_net_take`), else 0.
 uint64_t bloodson_net_send(
     const uint8_t *method, uint64_t method_n,
@@ -550,6 +566,8 @@ uint64_t bloodson_net_send(
                 resp_err = error;
                 dispatch_semaphore_signal(sem);
             }];
+        bool head = [m_str isEqualToString:@"HEAD"];
+        if (head) task.delegate = [BloodsonStay new];
         [task resume];
 
         uint64_t wait_ms = (timeout_ms > 0 ? timeout_ms : 10000u) + 2000u;
@@ -565,6 +583,9 @@ uint64_t bloodson_net_send(
         }
         NSInteger code = http_resp.statusCode;
         if (code < 100 || code > 599) return 0;
+
+        // An answer to `HEAD` has no body; the place where it leads goes there instead.
+        if (head) resp_data = [[http_resp valueForHTTPHeaderField:@"Location"] dataUsingEncoding:NSUTF8StringEncoding];
 
         uint64_t len = resp_data ? (uint64_t)resp_data.length : 0u;
         if (max_bytes > 0 && len > max_bytes) {

@@ -14,11 +14,16 @@ pub fn section_title(s: Section) -> str {
 }
 
 @derive(Eq, Show)
-pub struct Crumb { pub id: str, pub title: str }
+pub struct Crumb {
+    pub id: str
+    pub title: str
+    /// What plays the whole folder; without an address it can only be opened.
+    pub item: bloodson.model.Item = bloodson.model.Item {}
+}
 
-/// A group of search results.
+/// A group of search results. `More` counts the services that answered.
 @derive(Copy, Eq, Show)
-pub enum Shelf { Songs, Albums, Stations }
+pub enum Shelf { Songs, Albums, Stations, More(u64) }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
@@ -133,6 +138,19 @@ pub enum Msg {
     Quit
     /// Searches for these words.
     Find(str)
+    /// Opens the front page of a music service.
+    OpenService(u64)
+    SignIn(u64)
+    GiveUpSignIn
+    SignOut(u64)
+    /// Adds an open service to the speakers, or removes it from them.
+    AddService(u64)
+    RemoveService(u64)
+    /// Shows every service that needs a sign-in, or only the well-known ones.
+    EveryService
+    /// Plays the open folder, or adds it to the end of the queue.
+    PlayFolder
+    QueueFolder
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
@@ -220,6 +238,23 @@ pub struct State {
     pub country: str = "US"
     /// The household's Apple Music account number, once an address in the queue shows it.
     pub apple: str = ""
+    /// Account numbers of other services on the speakers, seen in addresses.
+    pub accounts: Vec<(u64, str)> = []
+    pub services: Vec<bloodson.services.Service> = []
+    pub signed: Vec<u64> = []
+    pub added: Vec<u64> = []
+    /// The service being added or removed.
+    pub changing: u64 = 0
+    /// The service whose sign-in page is open in the browser, and a code to type there.
+    pub signing: u64 = 0
+    pub sign_code: str = ""
+    pub every_service: bool = false
+    /// Search results of music services, in the order of their answers, and what went wrong.
+    pub more: Vec<bloodson.services.Hits> = []
+    pub missed: Vec<str> = []
+    /// Chosen services that have not all answered yet.
+    pub asking: bool = false
+    pub clerks: Vec<bloodson.clerk.Ask> = []
     pub sleep_ms: u64 = 0
     pub sound_room: str = ""
     pub sound_name: str = ""
@@ -275,6 +310,26 @@ pub fn State.list_id(s: State) -> str {
 pub fn State.list_title(s: State) -> str {
     if s.path.is_empty() { section_title(s.section) } else { s.path[s.path.len() - 1].title.clone() }
 }
+
+/// Whether folders open with one click here.
+pub fn State.browsing(s: State) -> bool { s.section == .Library || s.section == .Services }
+
+/// The account number of service `id` on the speakers, once an address has shown it.
+pub fn State.account(s: State, id: u64) -> str {
+    for a in s.accounts { if a.0 == id { return a.1.clone() } }
+    ""
+}
+
+/// The addresses of all players, the one that leads the selected group first.
+pub fn State.hosts(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.host.is_empty() { out.push(s.host.clone()) }
+    for m in s.rooms() { if !out.contains(m.host) { out.push(m.host.clone()) } }
+    out
+}
+
+/// Whether a service can be opened and searched now.
+pub fn State.usable(s: State, x: bloodson.services.Service) -> bool { x.door == .Open || s.signed.contains(x.id) }
 
 pub fn State.is_current(s: State, g: bloodson.model.Group) -> bool { g.coordinator == s.coordinator }
 
@@ -358,7 +413,7 @@ priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
 }
 
 pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
-    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone() }
+    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone(), .More(i) => if i < s.more.len() { s.more[i].items.clone() } else { [] } }
 }
 
 /// Whether half a second between redraws is enough.
@@ -434,18 +489,29 @@ priv fn select(mut s: State, i: u64) {
     s.items = []
     s.total = 0
     s.loading = true
+    let hosts = s.hosts()
+                    s.clerks.push(.Meet { hosts })
     send(mut s, .Select { host, coordinator })
 }
 
 /// Opens the list of the page. `kept` is true when it is on screen already and only needs a fresh look.
 priv fn open(mut s: State, kept: bool) {
-    if kept { let id = s.list_id(); send(mut s, .Open { id }); return }
+    if s.section == .Services && s.path.is_empty() { s.items = []; s.total = 0; s.picked = .None; s.loading = false; return }
+    if kept { fetch(mut s); return }
     s.items = []
     s.total = 0
     s.picked = .None
     s.loading = true
+    fetch(mut s)
+}
+
+/// Asks for the list on screen: from the service it belongs to, or from the player.
+priv fn fetch(mut s: State) {
     let id = s.list_id()
-    send(mut s, .Open { id })
+    let .Some((service, _)) = bloodson.services.placed(id) else { if !id.is_empty() { send(mut s, .Open { id }) }; return }
+    let host = s.host.clone()
+    let sn = s.account(service)
+    s.clerks.push(.Open { host, id, sn })
 }
 
 priv fn play_row(mut s: State, i: u64) {
@@ -460,6 +526,7 @@ priv fn play_row(mut s: State, i: u64) {
 
 /// Says why an entry cannot be played, when it cannot.
 priv fn playable(mut s: State, item: bloodson.model.Item) -> bool {
+    if item.uri.is_empty() && item.container && s.section == .Services { complain(mut s, "This folder can only be opened."); return false }
     if item.uri.is_empty() {
         complain(mut s, "This entry is a shortcut to a service page and cannot be played directly.")
         return false
@@ -480,12 +547,29 @@ priv fn enqueue(mut s: State, item: bloodson.model.Item, next: bool) {
 
 /// Remembers the household's Apple Music account number when an address shows it.
 priv fn learn(mut s: State, uri: str) {
+    if account_of(uri) is .Some((id, sn)) {
+        // The last one seen counts: an account that was added again has a new number.
+        if id != bloodson.catalog.APPLE && s.account(id) != sn { s.accounts.retain { a => a.0 != id }; s.accounts.push((id, sn)) }
+    }
     if !s.apple.is_empty() { return }
     if bloodson.catalog.account_in(uri, bloodson.catalog.APPLE) is .Some(sn) {
         s.apple = sn.clone()
         // Results found before now carry no account number.
         if !s.searched.is_empty() { ask(mut s) }
     }
+}
+
+/// The service and the account number in an address.
+pub fn account_of(uri: str) -> Option<(u64, str)> {
+    let parts = uri.split("?")
+    if parts.len() != 2 { return .None }
+    for pair in parts[1].split("&") {
+        if !pair.starts_with("sid=") { continue }
+        let id = std.num.parse_u64(pair[4..pair.len()]) catch { _ => return .None }
+        let .Some(sn) = bloodson.catalog.account_in(uri, id) else { return .None }
+        return if sn == "0" { .None } else { .Some((id, sn)) }
+    }
+    .None
 }
 
 priv fn ask(mut s: State) {
@@ -496,6 +580,14 @@ priv fn ask(mut s: State) {
     s.finding = !term.is_empty()
     let country = s.country.clone()
     let account = s.apple.clone()
+    s.more = []
+    s.missed = []
+    s.asking = s.finding && !(s.added.is_empty() && s.signed.is_empty())
+    if s.asking {
+        let accounts: Vec<(u64, str)> = []
+        for a in s.accounts { accounts.push((a.0, a.1.clone())) }
+        s.clerks.push(.Search { term: term.clone(), accounts })
+    }
     if s.finding { s.asks.push(.Search { term, country, account }) }
 }
 
@@ -582,7 +674,8 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = .None
             if !s.ready() { return }
             match sec {
-                .Search | .Services | .Settings | .Rooms | .Scenes => {}
+                .Services => { s.items = []; s.total = 0; let hosts = s.hosts(); s.clerks.push(.Meet { hosts }) }
+                .Search | .Settings | .Rooms | .Scenes => {}
                 .Alarms => send(mut s, .ListAlarms)
                 _ => { let kept = queue && s.on_queue(); open(mut s, kept) }
             }
@@ -598,7 +691,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let again = s.click_left > 0 && s.picked == .Some(i)
             s.picked = .Some(i)
             s.click_left = if again { 0 } else { 2 }
-            if again || s.items[i].container && s.section == .Library { update(mut s, .Row(i)) }
+            if again || s.items[i].container && s.browsing() { update(mut s, .Row(i)) }
         }
         .ClickFound(k, i) => {
             let again = s.click_left > 0 && s.picked_found == .Some((k, i))
@@ -645,10 +738,34 @@ pub fn update(mut s: State, move msg: Msg) {
             let version = s.update.clone()
             s.keeps.push(.Install { version })
         }
-        .Back => if !s.path.is_empty() { let _ = s.path.pop() catch { _ => return }; open(mut s, false) }
+        .Back => if !s.path.is_empty() {
+            let _ = s.path.pop() catch { _ => return }
+            open(mut s, false)
+        }
+        .OpenService(id) => {
+            for x in s.services {
+                if x.id != id || !s.ready() { continue }
+                if !s.usable(x) { return }
+                s.section = .Services
+                s.panel = .None
+                s.path = [Crumb { id: bloodson.services.place(id, "root"), title: x.name.clone() }]
+                open(mut s, false)
+                return
+            }
+        }
+        .SignIn(id) => if s.ready() && s.signing == 0 { s.signing = id; s.sign_code = ""; s.trouble = ""; s.clerks.push(.SignIn { id }) }
+        .GiveUpSignIn => { s.signing = 0; s.sign_code = ""; s.clerks.push(.GiveUp) }
+        .SignOut(id) => s.clerks.push(.SignOut { id })
+        .AddService(id) => if s.ready() && s.changing == 0 { s.changing = id; s.trouble = ""; s.clerks.push(.Add { id }) }
+        .RemoveService(id) => if s.ready() && s.changing == 0 { s.changing = id; s.trouble = ""; s.clerks.push(.Remove { id }) }
+        .EveryService => s.every_service = !s.every_service
+        .PlayFolder => if !s.path.is_empty() && s.ready() { let item = s.path[s.path.len() - 1].item.clone(); if playable(mut s, item) { send(mut s, .PlayItem { item }) } }
+        .QueueFolder => if !s.path.is_empty() && s.ready() { let item = s.path[s.path.len() - 1].item.clone(); enqueue(mut s, item, false) }
         .Row(i) => {
-            if i < s.items.len() && s.items[i].container && s.section == .Library {
-                s.path.push(Crumb { id: s.items[i].id.clone(), title: s.items[i].title.clone() })
+            if i < s.items.len() && s.items[i].container && s.browsing() {
+                let it = s.items[i].clone()
+                let id = if s.section == .Library { it.id.clone() } else if bloodson.services.placed(s.list_id()) is .Some((service, _)) { bloodson.services.place(service, it.id) } else { return }
+                s.path.push(Crumb { id, title: it.title.clone(), item: it })
                 open(mut s, false)
             } else {
                 play_row(mut s, i)
@@ -658,6 +775,17 @@ pub fn update(mut s: State, move msg: Msg) {
         .RemoveRow(_) | .RemovePicked | .MoveRow(_, _) | .NudgePicked(_) | .ClearQueue | .SaveQueue | .QueueRow(_, _) => if s.ready() { edit(mut s, msg) }
         .PlayFound(k, i) => {
             let list = s.shelf(k)
+            if k is .More(at) {
+                // An artist or a show has no sound of its own: open it.
+                if i < list.len() && list[i].uri.is_empty() && list[i].container && s.ready() {
+                    let service = s.more[at].id
+                    let from = Crumb { id: bloodson.services.place(service, "root"), title: s.more[at].name.clone() }
+                    s.section = .Services
+                    s.path = [from, Crumb { id: bloodson.services.place(service, list[i].id), title: list[i].title.clone(), item: list[i].clone() }]
+                    open(mut s, false)
+                    return
+                }
+            }
             if i < list.len() && s.ready() && playable(mut s, list[i]) { send(mut s, .PlayItem { item: list[i].clone() }) }
         }
         .QueueFound(k, i, next) => {
@@ -1031,6 +1159,8 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
                 if first {
                     let host = s.host.clone()
                     let coordinator = s.coordinator.clone()
+                    let hosts = s.hosts()
+                    s.clerks.push(.Meet { hosts })
                     send(mut s, .Select { host, coordinator })
                     // The page may have changed since the start.
                     if !s.on_queue() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
@@ -1122,6 +1252,11 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             want(mut s, found.stations)
             true
         } else { false }
+        .Services { all, signed, added } => { s.services = all.clone(); s.signed = signed.clone(); s.added = added.clone(); s.changing = 0; true }
+        .SignIn { id, code } => if id == 0 || id == s.signing { s.signing = id; s.sign_code = code.clone(); true } else { false }
+        .Hits { term, hits } => if term == s.searched { want(mut s, hits.items); s.more.push(hits.clone()); true } else { false }
+        .Missed { term, text } => if term == s.searched { s.missed.push(text.clone()); true } else { false }
+        .Searched { term } => if term == s.searched { s.asking = false; true } else { false }
         // A nightly found just before the switch to stable no longer counts.
         .Update { version } => if s.nightly || !bloodson.update.is_nightly(version) {
             let visible = s.update != version

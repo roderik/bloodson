@@ -1,6 +1,8 @@
 // What the window asks of Windows. The same functions as mac/look.m and mac/media.m.
 #include <windows.h>
+#include <shellapi.h>
 #include <stdint.h>
+#include <string.h>
 
 static uint32_t posed;
 
@@ -106,4 +108,11 @@ uint32_t bloodson_start(const uint8_t *path, uint64_t n) {
     CloseHandle(it.hThread);
     CloseHandle(it.hProcess);
     return 1;
+}
+
+// Opens a web page in the browser.
+uint32_t bloodson_browse(const uint8_t *url, uint64_t n) {
+    wchar_t page[4097];
+    if (n < 9 || n > 4000 || memcmp(url, "https://", 8) || !wide(url, n, page, 4097)) return 0;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", page, NULL, NULL, SW_SHOWNORMAL) > 32;
 }

@@ -145,3 +145,20 @@ uint32_t bloodson_start(const uint8_t *path, uint64_t n) {
     waitpid(child, 0, 0);
     return 1;
 }
+
+// Opens a web page in the browser.
+uint32_t bloodson_browse(const uint8_t *url, uint64_t n) {
+    char page[4097];
+    if (n < 9 || n >= sizeof page || memcmp(url, "https://", 8)) return 0;
+    memcpy(page, url, n);
+    page[n] = 0;
+    pid_t child = fork();
+    if (child < 0) return 0;
+    if (child == 0) {
+        // A second fork, so that the browser is not left as a child of this program.
+        if (fork() == 0) { execlp("xdg-open", "xdg-open", page, (char *)NULL); _exit(127); }
+        _exit(0);
+    }
+    waitpid(child, NULL, 0);
+    return 1;
+}

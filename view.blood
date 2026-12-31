@@ -224,7 +224,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                         .Scenes => scenes_page(s, mut v, c, wide)
                         .Search => search_page(s, mut v, c, wide)
                         .Alarms => alarms_page(s, mut v, c, wide)
-                        .Services => services_page(s, mut v, c, wide)
+                        .Services => if s.path.is_empty() { services_page(s, mut v, c, wide) } else { list_page(s, mut v, c, wide) }
                         .Settings => settings_page(s, mut v, c, wide)
                         _ => list_page(s, mut v, c, wide)
                     } }
@@ -269,7 +269,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
         return
     }
     v.key(.Escape, ui.Mods {}, .Back)
-    if s.section != .Now && s.section != .Queue && s.section != .Favorites && s.section != .Playlists && s.section != .Library { return }
+    if s.section != .Now && s.section != .Queue && s.section != .Favorites && s.section != .Playlists && !s.browsing() { return }
     v.key(.Down, ui.Mods {}, .PickBy(1))
     v.key(.Up, ui.Mods {}, .PickBy(-1))
     if s.picked.is_none() { return }
@@ -379,7 +379,7 @@ priv fn header(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, 
         }
         let id = v.scope_id().child("find")
         let st = v.style(ui.Style { corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets.xy(14.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
-        v.text_field("find", "Search Apple Music and radio", s.query, .{ w: .Fixed { pt: 228.0 }, h: .Fixed { pt: 34.0 }, style: st }, |move change| .Typing(move change))
+        v.text_field("find", "Search music and radio", s.query, .{ w: .Fixed { pt: 228.0 }, h: .Fixed { pt: 34.0 }, style: st }, |move change| .Typing(move change))
     }
 }
 
@@ -659,6 +659,7 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
             .Queue => ("list.bullet", "The queue is empty", "Search for music, or play a favorite or a playlist.")
             .Favorites => ("star", "No favorites yet", "Favorites saved on your speakers appear here.")
             .Playlists => ("music.note.list", "No playlists yet", "Save the queue as a playlist to start one.")
+            .Services => ("folder", "Nothing here", "The service lists nothing in this place.")
             _ => ("books.vertical", "Nothing here", "Music folders shared with your speakers appear here.")
         }
         blank(mut v, c, symbol, title, hint) { _v => }
@@ -673,6 +674,9 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
         if queue {
             push(mut v, c, "save", "Save as playlist…", false, .Toggle(.Save))
             push(mut v, c, "clear", "Clear…", false, .Toggle(.Clear))
+        } else if !s.path.is_empty() && s.section == .Services && !s.path[s.path.len() - 1].item.uri.is_empty() {
+            push(mut v, c, "all", "Add all to the queue", false, .QueueFolder)
+            push(mut v, c, "play", "Play all", true, .PlayFolder)
         }
     }
     v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 14.0 } }) { mut v =>
@@ -777,10 +781,10 @@ priv fn room_row(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
 
 priv fn search_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
     if s.searched.is_empty() {
-        blank(mut v, c, "magnifyingglass", "Find songs, albums and radio stations", "Search words go to Apple's public catalog and to TuneIn. Covers of your Apple Music tracks come from that catalog too.") { _v => }
+        blank(mut v, c, "magnifyingglass", "Find songs, albums and radio stations", "Search words go to Apple's public catalog, to TuneIn and to the services you added under Services.") { _v => }
         return
     }
-    let none = s.found.songs.is_empty() && s.found.albums.is_empty() && s.found.stations.is_empty()
+    let none = s.more.is_empty() && !s.asking && s.found.songs.is_empty() && s.found.albums.is_empty() && s.found.stations.is_empty()
     if s.finding { blank(mut v, c, "magnifyingglass", "Searching…", "") { _v => }; return }
     if none { blank(mut v, c, "magnifyingglass", "No results for “${s.searched}”", s.found.trouble) { _v => }; return }
     let left = (width - 80.0) * 0.54
@@ -797,11 +801,22 @@ priv fn search_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
             }
             v.col("radio", ui.Box { w: .Fixed { pt: right } }) { mut v => shelf(s, mut v, c, "stations", "Radio", .Stations, right) }
         }
+        // One shelf per service, two beside each other.
+        for i in 0..(s.more.len() + 1) / 2 {
+            v.row_ix(i, ui.Box { gap: 32.0 }) { mut v =>
+                v.col("left", ui.Box { w: .Fixed { pt: left } }) { mut v => shelf(s, mut v, c, "more", s.more[i * 2].name, .More(i * 2), left) }
+                v.col("right", ui.Box { w: .Fixed { pt: right } }) { mut v => if i * 2 + 1 < s.more.len() { shelf(s, mut v, c, "more", s.more[i * 2 + 1].name, .More(i * 2 + 1), right) } }
+            }
+        }
+        if s.asking { v.text("asking", "Asking your services…", v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })) }
+        v.col("missed", ui.Box {}) { mut v =>
+            for i in 0..s.missed.len() { v.row_ix(i, ui.Box {}) { mut v => v.text("t", s.missed[i], v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..face(12.0, ui.FACE_REGULAR, c.soft) })) } }
+        }
     }
 }
 
 priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, k: bloodson.app.Shelf, width: f32) {
-    let list = match k { .Songs => s.found.songs.view_of(), .Albums => s.found.albums.view_of(), .Stations => s.found.stations.view_of() }
+    let list = match k { .Songs => s.found.songs.view_of(), .Albums => s.found.albums.view_of(), .Stations => s.found.stations.view_of(), .More(i) => s.more[i].items.view_of() }
     v.col(key, ui.Box { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 14.0 } }) { mut v =>
         v.text("head", title, v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(17.0, ui.FACE_SEMIBOLD, c.text) }))
         v.describe_heading()
@@ -820,8 +835,9 @@ priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, k
                     say(mut v, "who", it.artist, words, 13.0, ui.FACE_REGULAR, c.soft)
                 }
                 if !on { return }
+                if it.uri.is_empty() { icon(mut v, c, "open", "Open ${it.title}", "chevron.right", 30.0, false, .PlayFound(k, i)); return }
                 icon(mut v, c, "play", "Play ${it.title}", "play.fill", 30.0, false, .PlayFound(k, i))
-                if k == .Stations { return }
+                if k == .Stations || bloodson.control.is_stream(it.uri) { return }
                 icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueFound(k, i, true))
                 icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueFound(k, i, false))
             }
@@ -871,10 +887,62 @@ priv fn switch_only(mut v: ui.View<bloodson.app.Msg>, c: Ink, label: str, on: bo
 
 priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
     let w = width - 48.0
-    v.scroll("services", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+    v.scroll("services", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 20.0 } }) { mut v =>
         service(mut v, c, "apple", "music.note", "Apple Music", if s.apple.is_empty() { "Search works. No account was seen on your speakers yet." } else { "Search and play, with the account on your speakers." }, if s.apple.is_empty() { "Not seen yet" } else { "Account detected" }, w)
-        service(mut v, c, "radio", "antenna.radiowaves.left.and.right", "Internet radio", "Search and play TuneIn stations.", "No account required", w)
-        service(mut v, c, "other", "square.stack.3d.up", "Other services on your speakers", "Their favorites and queues play here. Searching inside them is not built yet.", "Playback only", w)
+        service(mut v, c, "radio", "antenna.radiowaves.left.and.right", "TuneIn", "Search and play radio stations.", "Always in search", w)
+        if s.services.is_empty() { v.text("wait", "Reading the list of services…", v.style(ui.Style { pad: ui.Insets.xy(4.0, 10.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })); return }
+        let mine: Vec<bloodson.services.Service> = []
+        let shut: Vec<bloodson.services.Service> = []
+        let open: Vec<bloodson.services.Service> = []
+        for x in s.services { if s.added.contains(x.id) && x.door == .Open || s.signed.contains(x.id) { mine.push(x.clone()) } else if x.door == .Open { open.push(x.clone()) } else if s.every_service || bloodson.services.rank(x.id) < bloodson.services.KNOWN.len() { shut.push(x.clone()) } }
+        shut.sort_by { a, b => bloodson.services.rank(a.id).cmp(bloodson.services.rank(b.id)) }
+        group(s, mut v, c, "mine", "On your speakers and signed in", "These take part in the search.", mine, w)
+        group(s, mut v, c, "open", "Open to everyone", "Adding one puts it on your speakers, for every app, and in the search here.", open, w)
+        group(s, mut v, c, "shut", "With your own account", "Add these once in the Sonos app, then they play here. Sign in to search them too, until you close Bloodson.", shut, w)
+        push(mut v, c, "every", if s.every_service { "Show fewer" } else { "Show all services" }, false, .EveryService)
+    }
+}
+
+priv fn group(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, hint: str, list: Vec<bloodson.services.Service>, w: f32) {
+    if list.is_empty() { return }
+    v.col(key, ui.Box { w: .Fixed { pt: w }, gap: 0.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        v.text("head", title, v.style(ui.Style { pad: ui.Insets.xy(4.0, 0.0), ..face(17.0, ui.FACE_SEMIBOLD, c.text) }))
+        v.describe_heading()
+        if !hint.is_empty() { v.text("hint", hint, v.style(ui.Style { pad: ui.Insets.xy(4.0, 4.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })) }
+        v.col("card", ui.Box { w: .Fixed { pt: w }, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
+            for i in 0..list.len() { offer(s, mut v, c, i, list[i], w - 16.0) }
+        }
+    }
+}
+
+/// One music service: a click opens it, and the right side says or does what is possible with it.
+priv fn offer(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i: u64, x: bloodson.services.Service, w: f32) {
+    let can = s.usable(x)
+    let clear = ui.Color.clear()
+    v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(clear), hover_bg: .Some(if can { c.group } else { clear }) }) }) { mut v =>
+        if can { v.on_click(.OpenService(x.id)); v.describe_click_label("Open ${x.name}") }
+        say(mut v, "name", x.name, w - 330.0, 14.0, ui.FACE_MEDIUM, c.text)
+        v.space()
+        if x.door == .Open {
+            let on = s.added.contains(x.id)
+            if s.changing == x.id { v.text_box("busy", if on { "Removing…" } else { "Adding…" }, .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+            else if on { push(mut v, c, "drop", "Remove", false, .RemoveService(x.id)) } else { push(mut v, c, "add", "Add", false, .AddService(x.id)) }
+            bloodson.symbols.draw(mut v, "go", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, c.track)
+            return
+        }
+        if can {
+            push(mut v, c, "out", "Sign out", false, .SignOut(x.id))
+            bloodson.symbols.draw(mut v, "go", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, c.track)
+            return
+        }
+        if !s.account(x.id).is_empty() { v.text_box("here", "On your speakers", .Hug, .Hug, v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft))) }
+        if s.signing == x.id {
+            v.text_box("wait", if s.sign_code.is_empty() { "Finish in your browser…" } else { "Type ${s.sign_code} in your browser" }, .Hug, .Hug, v.style(face(12.0, ui.FACE_SEMIBOLD, c.lead)))
+            push(mut v, c, "stop", "Cancel", false, .GiveUpSignIn)
+            return
+        }
+        if bloodson.services.closed(x.id) { v.text_box("shut", "Plays from your favorites and queue only", .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))); return }
+        if s.signing == 0 { push(mut v, c, "in", "Sign in to search…", false, .SignIn(x.id)) }
     }
 }
 

@@ -385,3 +385,66 @@ test "undoing a group sends the joined room home and brings the others back" {
     }
     assert joins == 1 && leaves == 1
 }
+
+priv fn offered() -> State {
+    let s = bloodson.demo.state("services")
+    s.outbox.clear()
+    s
+}
+
+test "an open service opens at once and its folders open with one click" {
+    let s = offered()
+    update(mut s, .OpenService(9001))
+    assert s.section == .Services && s.list_id() == "svc:9001:root" && s.loading
+    assert s.clerks.len() == 1 && s.clerks[0] is .Open { id: "svc:9001:root", .. } && s.outbox.is_empty()
+    let host = s.host.clone()
+    hear(mut s, .List { host, id: "svc:9001:root", items: [bloodson.model.Item { id: "a:b", title: "Mixes", container: true }], total: 1 })
+    update(mut s, .Click(0))
+    assert s.list_id() == "svc:9001:a:b" && s.list_title() == "Mixes"
+    update(mut s, .Back)
+    update(mut s, .Back)
+    assert s.path.is_empty() && !s.loading && s.outbox.is_empty()
+}
+
+test "a service without a sign-in cannot be opened, and signing in goes to the browser" {
+    let s = offered()
+    update(mut s, .OpenService(9007))
+    assert s.path.is_empty()
+    update(mut s, .SignIn(9007))
+    assert s.signing == 9007 && s.clerks[0] is .SignIn { id: 9007 }
+    hear(mut s, .SignIn { id: 9007, code: "AB12" })
+    assert s.sign_code == "AB12"
+    hear(mut s, .SignIn { id: 0, code: "" })
+    assert s.signing == 0
+}
+
+test "a search asks the chosen services and shows only answers to the newest words" {
+    let s = offered()
+    s.accounts = [(9005, "4")]
+    update(mut s, .Find("moon"))
+    assert s.more.is_empty() && s.asking && s.clerks[0] is .Search { term: "moon", .. }
+    hear(mut s, .Hits { term: "sun", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music" } })
+    assert s.more.is_empty()
+    hear(mut s, .Hits { term: "moon", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music", items: [bloodson.model.Item { id: "artist/3", title: "Moon", container: true }] } })
+    hear(mut s, .Searched { term: "moon" })
+    assert s.more.len() == 1 && !s.asking
+    update(mut s, .PlayFound(.More(0), 0))
+    assert s.section == .Services && s.list_id() == "svc:9005:artist/3" && s.path.len() == 2 && s.outbox.is_empty()
+}
+
+test "account numbers are learned from addresses" {
+    assert account_of("x-sonosapi-hls-static:a%3a1?sid=174&flags=8232&sn=4") == .Some((174, "4"))
+    assert account_of("x-sonosapi-stream:s1?sid=254&flags=8224&sn=0").is_none() && account_of("x-file-cifs://nas/a.flac").is_none()
+}
+
+test "adding a service goes to the speakers, one at a time" {
+    let s = offered()
+    update(mut s, .AddService(9001))
+    update(mut s, .AddService(9003))
+    assert s.clerks.len() == 1 && s.clerks[0] is .Add { id: 9001 } && s.changing == 9001
+    let all = s.services.clone()
+    hear(mut s, .Services { all, signed: [], added: [9001] })
+    assert s.changing == 0 && s.added == [9001]
+    update(mut s, .RemoveService(9001))
+    assert s.clerks[1] is .Remove { id: 9001 }
+}

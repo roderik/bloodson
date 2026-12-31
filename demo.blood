@@ -117,6 +117,29 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
     }
 }
 
+/// Plays the part of the music services.
+pub fn serve(mut s: bloodson.app.State, a: bloodson.clerk.Ask) {
+    match a {
+        .Open { host, id, .. } => {
+            let items: Vec<bloodson.model.Item> = if id.ends_with(":root") { [folder(3, "Live now"), folder(5, "Mixes"), folder(8, "By mood")] } else { [track(7, "Harbor FM", "Slow music by the water", "", 0), track(8, "Night Harbor", "Electronic", "", 0)] }
+            let total = items.len()
+            bloodson.app.hear(mut s, .List { host: host.clone(), id: id.clone(), items, total })
+        }
+        .Add { id } => { s.changing = 0; s.added.push(id) }
+        .Remove { id } => { s.changing = 0; s.added.retain { x => x != id } }
+        .SignIn { id } => { s.signing = 0; s.signed.push(id) }
+        .SignOut { id } => s.signed.retain { x => x != id }
+        _ => {}
+    }
+}
+
+priv fn offers() -> Vec<bloodson.services.Service> {
+    let out: Vec<bloodson.services.Service> = []
+    let names: [(str, bloodson.services.Door); 8] = [("Cedar Radio", .Open), ("Harbor Sessions", .Open), ("Late Tape Archive", .Open), ("Public Wave", .Open), ("Lumen Music", .App), ("Papertrail Podcasts", .App), ("Tidewater", .Code), ("Vinyl Room", .Code)]
+    for i in 0..names.len() { out.push(bloodson.services.Service { id: 9001 + i, name: names[i].0.clone(), door: names[i].1 }) }
+    out
+}
+
 priv fn turn(mut s: bloodson.app.State, to: u64) {
     s.now.index = to + 1
     s.now.track = s.items[to].clone()
@@ -173,6 +196,8 @@ pub fn state(page: str) -> bloodson.app.State {
             bloodson.model.Alarm { id: "1", start: "06:45:00", days: "WEEKDAYS", room: "DEMO_3", volume: 18 }
             bloodson.model.Alarm { id: "2", start: "09:00:00", days: "WEEKENDS", room: "DEMO_1", volume: 24, enabled: false, linked: true }
         ]
+        services: offers(), signed: [9005], added: [9002], every_service: true
+        more: [bloodson.services.Hits { id: 9005, name: "Lumen Music", items: [track(0, "Harbor Lights", "North & Pine", "Slow Harbor", 231), track(3, "The Outer Harbor", "Leni Sava", "The Outer Harbor", 0)] }, bloodson.services.Hits { id: 9002, name: "Harbor Sessions", items: [track(7, "Harbor Live", "From the old pier", "", 0)] }]
         found: bloodson.catalog.Found {
             songs: [track(4, "Harbor Lights", "North & Pine", "Slow Harbor", 231), track(6, "Harbor in June", "The Quiet Mile", "Soundings", 204), track(1, "Harbor Glass", "Ines Varo", "Night Garden", 188), track(9, "Across the Harbor", "Halden", "Workshop", 262)]
             albums: [track(0, "Slow Harbor", "North & Pine", "Slow Harbor", 0), track(3, "The Outer Harbor", "Leni Sava", "The Outer Harbor", 0)]

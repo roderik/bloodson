@@ -49,6 +49,7 @@ pub fn play_queue(host: str, coordinator: str, position: u64) needs { http.Clien
 
 /// Sources that play on their own instead of from the queue.
 pub fn is_stream(uri: str) -> bool {
+    if bloodson.services.opened(uri) is .Some((_, kind, _)) { return kind != "track" }
     for p in ["x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "x-rincon-mp3radio:", "x-rincon-stream:", "hls-radio:"] {
         if uri.starts_with(p) { return true }
     }
@@ -60,7 +61,12 @@ pub fn is_stream(uri: str) -> bool {
 pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {
     if is_stream(item.uri) {
         set_source(host, item.uri, item.meta)?
-        play(host)?
+        let r = try play(host)
+        if r is .Err(e) {
+            // A player answers only once a slow station sends; it is on its way then.
+            let busy = e is .Unreachable && (bloodson.player.connecting(host) catch { _ => false })
+            if !busy { fail e }
+        }
         return
     }
     let first = enqueue(host, item, 0)?
