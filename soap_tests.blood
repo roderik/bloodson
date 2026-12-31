@@ -1,0 +1,31 @@
+namespace bloodson.soap
+
+test "envelope names the action and escapes values" {
+    let doc = envelope(.Transport, "Seek", [arg("InstanceID", "0"), arg("Target", "a<b & c")])
+    assert doc.contains("<u:Seek xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">")
+    assert doc.contains("<InstanceID>0</InstanceID><Target>a&lt;b &amp; c</Target></u:Seek>")
+}
+
+test "control paths follow the device description" {
+    assert control_path(.Transport) == "/MediaRenderer/AVTransport/Control"
+    assert control_path(.Topology) == "/ZoneGroupTopology/Control"
+    assert control_path(.Content) == "/MediaServer/ContentDirectory/Control"
+}
+
+test "action header is quoted" {
+    assert action_header(.GroupVolume, "GetGroupVolume") == "\"urn:schemas-upnp-org:service:GroupRenderingControl:1#GetGroupVolume\""
+}
+
+test "field decodes one level of escaping" {
+    let doc = "<s:Body><R><Result>&lt;a t=&quot;x &amp;amp; y&quot;/&gt;</Result><N>2</N><E/></R></s:Body>"
+    assert field(doc, "Result") == .Some("<a t=\"x &amp; y\"/>")
+    assert field(doc, "N") == .Some("2")
+    assert field(doc, "E") == .Some("")
+    assert field(doc, "Missing") == .None
+}
+
+test "fault code of a call sent to a non-coordinator" {
+    let doc = "<s:Fault><faultcode>s:Client</faultcode><detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>701</errorCode></UPnPError></detail></s:Fault>"
+    assert fault_code(doc) == .Some(701)
+    assert fault_code("<ok/>") == .None
+}

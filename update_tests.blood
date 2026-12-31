@@ -1,0 +1,16 @@
+namespace bloodson.update
+
+test "only a later X.Y.Z counts as an update" {
+    assert newer("v0.2.0", "0.1.9") && newer("v0.1.10", "0.1.9") && newer("v1.0.0", "0.9.9")
+    assert !newer("v0.1.0", "0.1.0") && !newer("v0.0.9", "0.1.0")
+    assert !newer("nightly", "0.1.0") && !newer("v0.2", "0.1.0") && !newer("", "0.1.0")
+}
+
+test "only a program inside an app bundle updates itself" {
+    assert bundle_of("/Applications/Bloodson.app/Contents/MacOS/Bloodson") == .Some("/Applications/Bloodson.app")
+    assert bundle_of("/tmp/bloodson").is_none() && bundle_of("/tmp/Contents/MacOS/Bloodson").is_none()
+}
+
+test "the package and the app name the same version" {
+    provide { std.sys.Host } { assert std.sys.Fs.read_text("package.blood")?.contains("version: \"${bloodson.version.VERSION}\"") }
+}

@@ -1,0 +1,271 @@
+/// The window's state and how messages and news change it. Commands for players are left in
+/// `outbox`; the main loop hands them to the worker, so everything here runs in tests.
+namespace bloodson.app
+
+@derive(Copy, Eq, Show)
+pub enum Section { Queue, Favorites, Playlists, Library }
+
+pub fn section_id(s: Section) -> str {
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:" }
+}
+
+pub fn section_title(s: Section) -> str {
+    match s { .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library" }
+}
+
+@derive(Eq, Show)
+pub struct Crumb { pub id: str, pub title: str }
+
+@derive(Copy)
+pub enum Msg {
+    Tick
+    PickRoom(u64)
+    Show(Section)
+    Back
+    /// A click on row `i` of the list: play it, or open it when it is a folder.
+    Row(u64)
+    PlayRow(u64)
+    PlayPause
+    Next
+    Previous
+    Seek(f32)
+    Volume(f32)
+    VolumeBy(i64)
+    Mute
+    Shuffle
+    Repeat
+    AddRoom(u64)
+    DropRoom(u64)
+    Dismiss
+}
+
+/// Player reports are ignored for this many ticks after a change made here, so that a control does
+/// not jump back to the old value while the player catches up.
+priv const HOLD: u64 = 8
+
+pub const TICK_MS: i64 = 250
+
+pub struct State {
+    pub searching: bool = true
+    pub groups: Vec<bloodson.model.Group> = []
+    pub host: str = ""
+    pub coordinator: str = ""
+    pub now: bloodson.player.Now = bloodson.player.Now {}
+    pub elapsed_ms: u64 = 0
+    pub section: Section = .Queue
+    pub path: Vec<Crumb> = []
+    pub items: Vec<bloodson.model.Item> = []
+    pub total: u64 = 0
+    pub loading: bool = true
+    pub art: ui.ImageId = ui.ImageId.none()
+    pub trouble: str = ""
+    pub outbox: Vec<bloodson.worker.Order> = []
+    /// Ticks left during which player reports do not move the controls.
+    pub hold: u64 = 0
+    /// Ticks left before `trouble` disappears.
+    pub trouble_left: u64 = 0
+}
+
+/// The list now on screen.
+pub fn State.list_id(s: State) -> str {
+    if s.path.is_empty() { section_id(s.section) } else { s.path[s.path.len() - 1].id.clone() }
+}
+
+pub fn State.list_title(s: State) -> str {
+    if s.path.is_empty() { section_title(s.section) } else { s.path[s.path.len() - 1].title.clone() }
+}
+
+pub fn State.is_current(s: State, g: bloodson.model.Group) -> bool { g.coordinator == s.coordinator }
+
+pub fn State.ready(s: State) -> bool { !s.host.is_empty() }
+
+/// 1-based queue position of the playing row, when the queue is on screen.
+pub fn State.playing_row(s: State) -> u64 {
+    if s.section == .Queue && s.path.is_empty() { s.now.index } else { 0 }
+}
+
+priv fn send(mut s: State, move o: bloodson.worker.Order) { s.outbox.push(move o) }
+
+priv fn select(mut s: State, i: u64) {
+    let host = s.groups[i].host.clone()
+    let coordinator = s.groups[i].coordinator.clone()
+    s.host = host.clone()
+    s.coordinator = coordinator.clone()
+    s.now = bloodson.player.Now {}
+    s.elapsed_ms = 0
+    s.hold = 0
+    s.items = []
+    s.total = 0
+    s.loading = true
+    send(mut s, .Select { host, coordinator })
+}
+
+priv fn open(mut s: State) {
+    s.items = []
+    s.total = 0
+    s.loading = true
+    let id = s.list_id()
+    send(mut s, .Open { id })
+}
+
+priv fn play_row(mut s: State, i: u64) {
+    if i >= s.items.len() { return }
+    if s.section == .Queue && s.path.is_empty() {
+        send(mut s, .PlayQueue { position: i + 1 })
+        return
+    }
+    let item = s.items[i].clone()
+    if item.uri.is_empty() {
+        complain(mut s, "This entry is a shortcut to a service page and cannot be played directly.")
+        return
+    }
+    send(mut s, .PlayItem { item })
+}
+
+priv fn complain(mut s: State, text: str) {
+    s.trouble = text.clone()
+    s.trouble_left = 24
+}
+
+priv fn set_volume(mut s: State, level: u64) {
+    s.now.volume = level
+    s.hold = HOLD
+    send(mut s, .Volume { level })
+}
+
+pub fn update(mut s: State, move msg: Msg) {
+    match msg {
+        .Tick => {
+            if s.now.state == .Playing {
+                s.elapsed_ms += TICK_MS.to_u64()
+                let end = s.now.track.seconds * 1000
+                if end > 0 && s.elapsed_ms > end { s.elapsed_ms = end }
+            }
+            if s.hold > 0 { s.hold -= 1 }
+            if s.trouble_left > 0 {
+                s.trouble_left -= 1
+                if s.trouble_left == 0 { s.trouble = "" }
+            }
+        }
+        .Dismiss => { s.trouble = ""; s.trouble_left = 0 }
+        .PickRoom(i) => if i < s.groups.len() && !s.is_current(s.groups[i]) { select(mut s, i) }
+        .Show(sec) => { s.section = sec; s.path = []; if s.ready() { open(mut s) } }
+        .Back => if !s.path.is_empty() { let _ = s.path.pop() catch { _ => return }; open(mut s) }
+        .Row(i) => {
+            if i < s.items.len() && s.items[i].container && s.section == .Library {
+                s.path.push(Crumb { id: s.items[i].id.clone(), title: s.items[i].title.clone() })
+                open(mut s)
+            } else {
+                play_row(mut s, i)
+            }
+        }
+        .PlayRow(i) => play_row(mut s, i)
+        _ => if s.ready() { transport(mut s, msg) }
+    }
+}
+
+priv fn transport(mut s: State, msg: Msg) {
+    match msg {
+        .PlayPause => {
+            let playing = s.now.state == .Playing || s.now.state == .Busy
+            s.now.state = if playing { .Paused } else { .Playing }
+            s.hold = HOLD
+            send(mut s, if playing { .Pause } else { .Play })
+        }
+        .Next => send(mut s, .Next)
+        .Previous => send(mut s, .Previous)
+        .Seek(ratio) => {
+            if s.now.track.seconds == 0 { return }
+            let to = (std.num.clamp(ratio, 0.0, 1.0) * s.now.track.seconds.to_f32()).to_u64()
+            s.elapsed_ms = to * 1000
+            s.hold = HOLD
+            send(mut s, .Seek { seconds: to })
+        }
+        .Volume(ratio) => {
+            let level = std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 100.0).to_u64()
+            if level != s.now.volume { set_volume(mut s, level) }
+        }
+        .VolumeBy(step) => {
+            let level = std.num.clamp(s.now.volume.to_i64() + step, 0, 100).to_u64()
+            if level != s.now.volume { set_volume(mut s, level) }
+        }
+        .Mute => {
+            s.now.muted = !s.now.muted
+            s.hold = HOLD
+            let on = s.now.muted
+            send(mut s, .Mute { on })
+        }
+        .Shuffle => { s.now.mode.shuffle = !s.now.mode.shuffle; send_mode(mut s) }
+        .Repeat => {
+            s.now.mode.repeat = match s.now.mode.repeat { .Off => .All, .All => .One, .One => .Off }
+            send_mode(mut s)
+        }
+        .AddRoom(i) => {
+            if i >= s.groups.len() { return }
+            let coordinator = s.coordinator.clone()
+            for m in s.groups[i].members.clone() {
+                send(mut s, .Join { member_host: m.host.clone(), coordinator: coordinator.clone() })
+            }
+        }
+        .DropRoom(i) => drop_room(mut s, i)
+        _ => {}
+    }
+}
+
+priv fn send_mode(mut s: State) {
+    s.hold = HOLD
+    let mode = s.now.mode
+    send(mut s, .Mode { mode })
+}
+
+/// Takes member `i` out of the selected group.
+priv fn drop_room(mut s: State, i: u64) {
+    for g in s.groups.clone() {
+        if g.coordinator != s.coordinator || i >= g.members.len() || g.members.len() < 2 { continue }
+        let m = g.members[i].clone()
+        let heir: Option<str> = .None
+        if m.uuid == g.coordinator {
+            for other in g.members { if other.uuid != m.uuid && heir.is_none() { heir = .Some(other.uuid.clone()) } }
+        }
+        send(mut s, .Leave { member_host: m.host.clone(), own: m.uuid.clone(), heir })
+        return
+    }
+}
+
+/// Applies everything but artwork, which needs the window.
+pub fn hear(mut s: State, n: bloodson.worker.News) {
+    match n {
+        .Searching => { s.searching = true; s.groups = [] }
+        .Rooms { groups } => {
+            s.searching = false
+            s.groups = groups.clone()
+            for i in 0..s.groups.len() {
+                if s.groups[i].coordinator == s.coordinator { s.host = s.groups[i].host.clone(); return }
+            }
+            // The selected group is gone, or none was selected yet.
+            if s.groups.len() > 0 { select(mut s, 0) } else { s.host = ""; s.coordinator = "" }
+        }
+        .Now { host, now } => {
+            if host != s.host { return }
+            let fresh = now.clone()
+            if s.hold > 0 {
+                fresh.state = s.now.state
+                fresh.volume = s.now.volume
+                fresh.muted = s.now.muted
+                fresh.mode = s.now.mode
+            } else {
+                s.elapsed_ms = fresh.elapsed * 1000
+            }
+            if fresh.track.uri != s.now.track.uri { s.elapsed_ms = fresh.elapsed * 1000 }
+            s.now = move fresh
+        }
+        .List { host, id, items, total } => {
+            if host != s.host || id != s.list_id() { return }
+            s.items = items.clone()
+            s.total = total
+            s.loading = false
+        }
+        .Trouble { text } => complain(mut s, text)
+        .Art { .. } => {}
+    }
+}

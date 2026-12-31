@@ -1,0 +1,97 @@
+namespace bloodson.app
+
+priv fn member(n: str) -> bloodson.model.Member {
+    bloodson.model.Member { uuid: "RINCON_$n", name: "Room $n", host: "10.0.0.$n" }
+}
+
+priv fn home() -> State {
+    let s = State {}
+    hear(mut s, .Rooms { groups: [
+        bloodson.model.Group { id: "g1", coordinator: "RINCON_1", host: "10.0.0.1", members: [member("1"), member("2")] }
+        bloodson.model.Group { id: "g3", coordinator: "RINCON_3", host: "10.0.0.3", members: [member("3")] }
+    ] })
+    s.outbox.clear()
+    s
+}
+
+test "the first room is selected when rooms arrive" {
+    let s = State {}
+    hear(mut s, .Rooms { groups: [bloodson.model.Group { id: "g", coordinator: "RINCON_1", host: "10.0.0.1", members: [member("1")] }] })
+    assert !s.searching && s.host == "10.0.0.1"
+    assert s.outbox.len() == 1 && s.outbox[0] is .Select { .. }
+}
+
+test "a late report does not undo a volume change" {
+    let s = home()
+    update(mut s, .Volume(0.4))
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { volume: 9 } })
+    assert s.now.volume == 40
+    for _ in 0..8u64 { update(mut s, .Tick) }
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { volume: 9 } })
+    assert s.now.volume == 9
+}
+
+test "reports from another room are ignored" {
+    let s = home()
+    hear(mut s, .Now { host: "10.0.0.3", now: bloodson.player.Now { volume: 77 } })
+    hear(mut s, .List { host: "10.0.0.1", id: "FV:2", items: [bloodson.model.Item { title: "x" }], total: 1 })
+    assert s.now.volume == 0 && s.items.is_empty()
+}
+
+test "volume stays between 0 and 100" {
+    let s = home()
+    s.now.volume = 98
+    update(mut s, .VolumeBy(5))
+    assert s.now.volume == 100
+    s.now.volume = 2
+    update(mut s, .VolumeBy(-5))
+    assert s.now.volume == 0
+}
+
+test "a queue row plays by position, a favorite by its address" {
+    let s = home()
+    s.items = [bloodson.model.Item { title: "a", uri: "u1" }, bloodson.model.Item { title: "b", uri: "u2" }]
+    update(mut s, .Row(1))
+    assert s.outbox[0] is .PlayQueue { position: 2 }
+    s.section = .Favorites
+    update(mut s, .Row(0))
+    assert s.outbox[1] is .PlayItem { .. }
+}
+
+test "a shortcut without an address explains itself" {
+    let s = home()
+    s.section = .Favorites
+    s.items = [bloodson.model.Item { title: "Shortcut" }]
+    update(mut s, .Row(0))
+    assert s.outbox.is_empty() && !s.trouble.is_empty()
+}
+
+test "library folders open and close" {
+    let s = home()
+    update(mut s, .Show(.Library))
+    s.items = [bloodson.model.Item { id: "A:ALBUM", title: "Albums", container: true }]
+    update(mut s, .Row(0))
+    assert s.list_id() == "A:ALBUM" && s.list_title() == "Albums"
+    update(mut s, .Back)
+    assert s.list_id() == "A:"
+}
+
+test "the leading room names an heir when it leaves" {
+    let s = home()
+    update(mut s, .DropRoom(0))
+    assert s.outbox[0] is .Leave { .. }
+    if s.outbox[0] is .Leave { own, heir, .. } { assert own == "RINCON_1" && heir == .Some("RINCON_2") }
+}
+
+test "seeking a stream does nothing" {
+    let s = home()
+    update(mut s, .Seek(0.5))
+    assert s.outbox.is_empty()
+}
+
+test "controls do nothing before a room is known" {
+    let s = State {}
+    update(mut s, .PlayPause)
+    update(mut s, .Next)
+    assert s.outbox.is_empty()
+}

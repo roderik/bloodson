@@ -1,0 +1,23 @@
+/// Bloodson: an independent native desktop controller for Sonos speakers on the local network.
+Package {
+    name: "bloodson"
+    version: "0.1.0"
+    entry: "bloodson.main"
+    deps: [
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["bloodson_*"]
+        macos: Link { c_sources: ["mac/look.m"], c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit"] }
+    } }
+}

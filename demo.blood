@@ -1,0 +1,36 @@
+/// A made-up household for `--demo`, so the window can be tried and pictured without speakers.
+namespace bloodson.demo
+
+priv fn track(title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
+    bloodson.model.Item { title: title.clone(), artist: artist.clone(), album: album.clone(), seconds, uri: "demo:$title" }
+}
+
+priv fn room(n: u64, name: str) -> bloodson.model.Member {
+    bloodson.model.Member { uuid: "DEMO_$n", name: name.clone(), host: "demo$n" }
+}
+
+pub fn state() -> bloodson.app.State {
+    let items: Vec<bloodson.model.Item> = [
+        track("Paper Lanterns", "North & Pine", "Slow Harbor", 214)
+        track("Glasshouse", "Ines Varo", "Night Garden", 187)
+        track("Low Tide Radio", "The Quiet Mile", "Low Tide Radio", 251)
+        track("Copper Wire", "Halden", "Workshop", 176)
+        track("Eleven Bridges", "North & Pine", "Slow Harbor", 303)
+        track("A Longer Way Around the Same Old Reservoir", "Marguerite Oake and the Lamplighters", "Field Notes", 268)
+        track("Saffron", "Ines Varo", "Night Garden", 199)
+        track("Second Window", "Tomas Reel", "Interiors", 222)
+        track("Kettle Song", "The Quiet Mile", "Low Tide Radio", 158)
+        track("Overcast", "Halden", "Workshop", 241)
+    ]
+    let now = bloodson.player.Now {
+        state: .Playing, mode: bloodson.model.PlayMode { repeat: .All }, track: items[2].clone(), index: 3, elapsed: 97, volume: 32
+    }
+    bloodson.app.State {
+        searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), items
+        groups: [
+            bloodson.model.Group { id: "1", coordinator: "DEMO_1", host: "demo1", members: [room(1, "Living room"), room(2, "Kitchen")] }
+            bloodson.model.Group { id: "3", coordinator: "DEMO_3", host: "demo3", members: [room(3, "Bedroom")] }
+            bloodson.model.Group { id: "4", coordinator: "DEMO_4", host: "demo4", members: [room(4, "Workshop")] }
+        ]
+    }
+}

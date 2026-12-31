@@ -1,0 +1,87 @@
+namespace bloodson.model
+
+priv const TOPOLOGY: str = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_AA01" ID="RINCON_AA01:7"><ZoneGroupMember UUID="RINCON_AA02" Location="http://10.0.0.12:1400/xml/device_description.xml" ZoneName="Studio" Invisible="1"/><ZoneGroupMember UUID="RINCON_AA01" Location="http://10.0.0.11:1400/xml/device_description.xml" ZoneName="Studio"/></ZoneGroup><ZoneGroup Coordinator="RINCON_BB01" ID="RINCON_BB01:3"><ZoneGroupMember UUID="RINCON_BB02" Location="http://10.0.0.22:1400/xml/device_description.xml" ZoneName="Hall &amp; Stairs"/><ZoneGroupMember UUID="RINCON_BB01" Location="http://10.0.0.21:1400/xml/device_description.xml" ZoneName="Kitchen"><Satellite UUID="RINCON_BB09" ZoneName="Kitchen" Invisible="1"/></ZoneGroupMember></ZoneGroup><ZoneGroup Coordinator="RINCON_CC01" ID="RINCON_CC01:0"><ZoneGroupMember UUID="RINCON_CC01" Location="http://10.0.0.31:1400/xml/device_description.xml" ZoneName="Bridge" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+
+test "topology hides paired players and bridges" {
+    let gs = parse_topology(TOPOLOGY)
+    assert gs.len() == 2
+    assert gs[1].label() == "Studio"
+    assert gs[1].members.len() == 1
+    assert gs[1].host == "10.0.0.11"
+}
+
+test "a group is led by its coordinator" {
+    let gs = parse_topology(TOPOLOGY)
+    assert gs[0].host == "10.0.0.21"
+    assert gs[0].members.len() == 2
+    assert gs[0].members[0].name == "Hall & Stairs"
+    assert gs[0].label() == "Kitchen + 1"
+}
+
+test "broken topology gives no rooms" {
+    assert parse_topology("<ZoneGroups><ZoneGroup").len() == 0
+    assert parse_topology("").len() == 0
+}
+
+test "queue tracks" {
+    let doc = r#"<DIDL-Lite xmlns:dc="d" xmlns:upnp="u"><item id="Q:0/1" parentID="Q:0"><res protocolInfo="x" duration="0:02:28">x-test:one.mp4?sid=1&amp;sn=2</res><upnp:albumArtURI>/getaa?s=1&amp;u=one</upnp:albumArtURI><dc:title>Paper Lanterns</dc:title><dc:creator>North &amp; Pine</dc:creator><upnp:album>Slow Harbor</upnp:album></item><item id="Q:0/2"><res>x-test:two</res><dc:title>Second</dc:title></item></DIDL-Lite>"#
+    let items = parse_didl(doc)
+    assert items.len() == 2
+    assert items[0].title == "Paper Lanterns"
+    assert items[0].artist == "North & Pine"
+    assert items[0].album == "Slow Harbor"
+    assert items[0].seconds == 148
+    assert items[0].uri == "x-test:one.mp4?sid=1&sn=2"
+    assert art_url("10.0.0.11", items[0].art) == "http://10.0.0.11:1400/getaa?s=1&u=one"
+    assert items[1].id == "Q:0/2" && items[1].seconds == 0
+}
+
+test "a favorite keeps its metadata document" {
+    let doc = r#"<DIDL-Lite><item id="FV:2/1"><dc:title>Morning Mix</dc:title><res></res><r:description>Radio</r:description><r:resMD>&lt;DIDL-Lite&gt;&lt;item id="z"/&gt;&lt;/DIDL-Lite&gt;</r:resMD></item></DIDL-Lite>"#
+    let items = parse_didl(doc)
+    assert items.len() == 1
+    assert items[0].uri.is_empty()
+    assert items[0].artist == "Radio"
+    assert items[0].meta == r#"<DIDL-Lite><item id="z"/></DIDL-Lite>"#
+}
+
+test "containers are marked" {
+    let items = parse_didl(r#"<DIDL-Lite><container id="A:ALBUM/x"><dc:title>x</dc:title></container></DIDL-Lite>"#)
+    assert items.len() == 1 && items[0].container
+}
+
+test "times" {
+    assert parse_time("0:02:42") == 162
+    assert parse_time("1:00:01") == 3601
+    assert parse_time("NOT_IMPLEMENTED") == 0
+    assert clock(162) == "2:42"
+    assert clock(3601) == "1:00:01"
+}
+
+test "seek time survives a round trip" (seed: u64, mut random: std.Tape) {
+    let s = random.pick(80_000)
+    assert parse_time(seek_time(s)) == s
+}
+
+test "play modes survive a round trip" {
+    for w in ["NORMAL", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE_NOREPEAT", "SHUFFLE", "SHUFFLE_REPEAT_ONE"] {
+        assert PlayMode.parse(w).word() == w
+    }
+}
+
+test "alarms are read and sorted by time" {
+    let list = parse_alarms("<Alarms><Alarm ID=\"4\" StartTime=\"08:30:00\" Duration=\"01:00:00\" Recurrence=\"WEEKENDS\" Enabled=\"0\" RoomUUID=\"RINCON_AA02\" ProgramURI=\"x-rincon-buzzer:0\" ProgramMetaData=\"\" PlayMode=\"SHUFFLE\" Volume=\"25\" IncludeLinkedZones=\"1\"/><Alarm ID=\"2\" StartTime=\"06:45:00\" Duration=\"00:30:00\" Recurrence=\"ON_135\" Enabled=\"1\" RoomUUID=\"RINCON_AA01\" ProgramURI=\"x-rincon-buzzer:0\" ProgramMetaData=\"\" PlayMode=\"SHUFFLE\" Volume=\"12\" IncludeLinkedZones=\"0\"/></Alarms>")
+    assert list.len() == 2
+    assert list[0].id == "2" && list[0].enabled && list[0].volume == 12 && !list[0].linked
+    assert list[1].id == "4" && !list[1].enabled && list[1].linked
+    assert days_text(list[0].days) == "Mon, Wed, Fri" && days_text(list[1].days) == "Weekends"
+}
+
+test "switching days gives the names a player knows" {
+    assert toggle_day("DAILY", 0) == "ON_123456"
+    assert toggle_day("ON_123456", 6) == "WEEKDAYS"
+    assert toggle_day("ON_0", 6) == "WEEKENDS"
+    assert toggle_day("ON_3", 3) == "ONCE"
+    assert toggle_day("ONCE", 3) == "ON_3"
+    assert toggle_day("ON_123456", 0) == "DAILY"
+}

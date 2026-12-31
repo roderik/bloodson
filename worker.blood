@@ -1,0 +1,148 @@
+/// The background task that owns all network traffic. The window sends it `Order`s and reads `News`.
+namespace bloodson.worker
+
+pub enum Order {
+    Select { host: str, coordinator: str }
+    Play
+    Pause
+    Next
+    Previous
+    Seek { seconds: u64 }
+    Volume { level: u64 }
+    Mute { on: bool }
+    Mode { mode: bloodson.model.PlayMode }
+    PlayQueue { position: u64 }
+    PlayItem { item: bloodson.model.Item }
+    Join { member_host: str, coordinator: str }
+    Leave { member_host: str, own: str, heir: Option<str> }
+    Open { id: str }
+    Quit
+}
+
+pub enum News {
+    Searching
+    Rooms { groups: Vec<bloodson.model.Group> }
+    Now { host: str, now: bloodson.player.Now }
+    List { host: str, id: str, items: Vec<bloodson.model.Item>, total: u64 }
+    Art { url: str, side: u64, rgba: Vec<u8> }
+    Trouble { text: str }
+}
+
+pub const ART_SIDE: u32 = 320
+
+/// The largest list the window asks for.
+pub const LIST_MAX: u64 = 200
+
+struct Desk {
+    seed: str = ""
+    host: str = ""
+    coordinator: str = ""
+    list: str = "Q:0"
+    art: str = ""
+    failures: u64 = 0
+}
+
+priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
+
+/// Runs until `Quit` or until the window closes the channel. Waits for an order for up to a second,
+/// then refreshes, so an order never waits for a poll interval.
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>) needs { http.Client, std.sys.Net, std.tasks.Tasks } {
+    let d = Desk {}
+    let turn: u64 = 0
+    loop {
+        if d.seed.is_empty() {
+            tell(out, .Searching)
+            if bloodson.player.find() is .Some(h) { d.seed = h.clone(); turn = 0 }
+        }
+        if !d.seed.is_empty() {
+            if turn % 5 == 0 { rooms(mut d, out) }
+            if !d.host.is_empty() {
+                refresh(mut d, out)
+                if turn % 10 == 0 && d.list == "Q:0" { list(d, out) }
+            }
+        }
+        turn += 1
+        match orders.recv_timeout(1_000_000_000) {
+            .Ok(first) => {
+                if !obey_all(mut d, orders, out, first.clone()) { return }
+                turn = 0
+            }
+            .Err(.Timeout) => {}
+            .Err(_) => return
+        }
+    }
+}
+
+/// Carries out `first` and everything queued behind it. Only the newest of several volume or seek
+/// orders in a row is sent, so dragging a slider does not flood the player.
+priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> bool needs { http.Client } {
+    let batch: Vec<Order> = [move first]
+    let _ = orders.drain(mut batch)
+    for i in 0..batch.len() {
+        if i + 1 < batch.len() {
+            if batch[i] is .Volume { .. } && batch[i + 1] is .Volume { .. } { continue }
+            if batch[i] is .Seek { .. } && batch[i + 1] is .Seek { .. } { continue }
+        }
+        if batch[i] is .Quit { return false }
+        obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text() }) }
+    }
+    true
+}
+
+priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Client } fails { bloodson.player.Error } {
+    let h = d.host.clone()
+    match o {
+        .Select { host, coordinator } => { d.host = host.clone(); d.coordinator = coordinator.clone(); d.art = ""; list(d, out) }
+        .Play => bloodson.control.play(h)?
+        .Pause => bloodson.control.pause(h)?
+        .Next => bloodson.control.next(h)?
+        .Previous => bloodson.control.previous(h)?
+        .Seek { seconds } => bloodson.control.seek(h, seconds)?
+        .Volume { level } => bloodson.control.set_volume(h, level)?
+        .Mute { on } => bloodson.control.set_mute(h, on)?
+        .Mode { mode } => bloodson.control.set_mode(h, mode)?
+        .PlayQueue { position } => bloodson.control.play_queue(h, d.coordinator, position)?
+        .PlayItem { item } => bloodson.control.play_item(h, d.coordinator, item)?
+        .Join { member_host, coordinator } => bloodson.control.join(member_host, coordinator)?
+        .Leave { member_host, own, heir } => bloodson.control.leave(member_host, own, heir)?
+        .Open { id } => { d.list = id.clone(); list(d, out) }
+        .Quit => {}
+    }
+}
+
+priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+    let gs = bloodson.player.groups(d.seed) catch { _ => {
+        d.failures += 1
+        // The player used as the entry point may be gone; search again after three misses.
+        if d.failures >= 3 { d.seed = ""; d.failures = 0 }
+        return
+    } }
+    d.failures = 0
+    tell(out, .Rooms { groups: move gs })
+}
+
+priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+    let n = bloodson.player.now(d.host) catch { _ => return }
+    let url = bloodson.model.art_url(d.host, n.track.art)
+    tell(out, .Now { host: d.host.clone(), now: move n })
+    if url == d.art { return }
+    d.art = url.clone()
+    let art = picture(url)
+    tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba: move art })
+}
+
+/// Artwork scaled to a square of `ART_SIDE`, or no bytes when there is none.
+priv fn picture(url: str) -> Vec<u8> needs { http.Client } {
+    if url.is_empty() { return [] }
+    let bytes = bloodson.player.art_bytes(url)
+    if bytes.is_empty() { return [] }
+    let full = image.decode(bytes, image.Caps.default()) catch { _ => return [] }
+    let small = image.resize(full, ART_SIDE, ART_SIDE) catch { _ => return [] }
+    small.pixels
+}
+
+priv fn list(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+    if d.host.is_empty() { return }
+    let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text() }); return } }
+    tell(out, .List { host: d.host.clone(), id: d.list.clone(), items: p.items.clone(), total: p.total })
+}

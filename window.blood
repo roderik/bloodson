@@ -1,0 +1,45 @@
+/// The main loop: one window, fed by the worker's news.
+namespace bloodson
+
+@derive(Copy, Eq) enum Win { Main }
+
+priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
+    let old = s.art
+    let fresh = ui.ImageId.none()
+    let _ = r.with_window(.Main) { mut w =>
+        if !old.is_none() { w.release_image(old) }
+        if !rgba.is_empty() { fresh = w.upload_image(rgba.view_of(), side, side) }
+    }
+    s.art = fresh
+}
+
+/// Runs until the window closes. Without channels nothing is sent and nothing arrives.
+priv fn window(move start: bloodson.app.State, orders: Option<view std.sync.Channel<bloodson.worker.Order>>, news: Option<view std.sync.Channel<bloodson.worker.News>>) -> u8 needs { ui.WindowHost } {
+    let s = move start
+    let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
+    defer { r.close() }
+    let spec = ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 480.0 }) }, capacity: 2048
+    }
+    while r.next(
+        mut s,
+        |_s, mut sh| {
+            sh.window_with(.Main, "Bloodson", spec)
+            sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick)
+        },
+        |_id, s, mut v| bloodson.view.draw(s, mut v),
+        |mut s, move msg, mut _cmds| bloodson.app.update(mut s, move msg),
+    ) {
+        if r.has_open_error(.Main) { return 2 }
+        if orders is .Some(ch) { for o in s.outbox { let _ = ch.send(o.clone()) } }
+        s.outbox.clear()
+        let .Some(inbox) = news else { continue }
+        let heard = false
+        while (inbox.try_recv()) is .Ok(n) {
+            if n is .Art { side, rgba, .. } { show_art(mut r, mut s, side, rgba) } else { bloodson.app.hear(mut s, n) }
+            heard = true
+        }
+        if heard { r.invalidate(.Main) }
+    }
+    0
+}

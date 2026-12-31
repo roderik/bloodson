@@ -1,0 +1,116 @@
+/// Keeps the installed app up to date from the project's GitHub releases.
+///
+/// The repository is private, so downloads go through the GitHub CLI and its own sign-in; the app
+/// never sees a token. An update is installed only when it carries the release certificate below.
+namespace bloodson.update
+
+pub const REPO: str = "roderik/bloodson"
+pub const BUNDLE_ID: str = "app.bloodson"
+/// SHA-1 of the release signing certificate, the form a code requirement names it in.
+pub const SIGNER: str = "99961a5a9c854c205c7f76da1ad79878b0594c23"
+
+/// Seconds after launch before the first check, and between checks.
+pub const FIRST_CHECK_S: u64 = 10
+pub const CHECK_EVERY_S: u64 = 3600
+
+pub enum Error {
+    /// Updates do not apply here, for example in a local build.
+    Off { why: str }
+    Failed { why: str }
+}
+
+pub fn Error.text(e: Error) -> str { match e { .Off { why } => why.clone(), .Failed { why } => why.clone() } }
+
+priv fn numbers(v: str) -> Option<[u64; 3]> {
+    let bare = if v.starts_with("v") { v[1..v.len()].clone() } else { v.clone() }
+    let parts = bare.split(".")
+    if parts.len() != 3 { return .None }
+    let out: [u64; 3] = [0, 0, 0]
+    for i in 0..3u64 { out[i] = std.num.parse_u64(parts[i]) catch { _ => return .None } }
+    .Some(out)
+}
+
+/// Whether release `candidate` is later than `current`. False when either is not `X.Y.Z`.
+pub fn newer(candidate: str, current: str) -> bool {
+    let (.Some(a), .Some(b)) = (numbers(candidate), numbers(current)) else { return false }
+    for i in 0..3u64 { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}
+
+/// The `.app` folder that holds the program at `path`, or `None` for a bare binary.
+pub fn bundle_of(path: str) -> Option<str> {
+    let tail = "/Contents/MacOS/Bloodson"
+    if path.ends_with(".app$tail") { .Some(path[0..path.len() - tail.len()].clone()) } else { .None }
+}
+
+pub fn requirement() -> str { "identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGNER\"" }
+
+priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, seconds * 1_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail .Failed { why: "$program could not be started." } }
+    if out.timed_out { fail .Failed { why: "$program took too long." } }
+    if out.status is .Code { code: 0 } { return out.stdout.trim().clone() }
+    fail .Failed { why: out.stderr.trim().clone() }
+}
+
+priv fn cli() -> str needs { std.sys.Fs } fails { Error } {
+    for p in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] { if std.sys.Fs.exists(p) catch { _ => false } { return p.clone() } }
+    fail .Off { why: "Updates need the GitHub CLI, signed in to an account that can see the project." }
+}
+
+priv fn parent(bundle: str) -> str { std.path.parent(bundle) catch { _ => "/" } }
+
+priv fn staging(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.incoming") }
+
+priv fn previous(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.app.previous") }
+
+/// Downloads and verifies a later release beside the running app. Returns its version, or `None`
+/// when this is the latest one.
+pub fn prepare() -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
+    let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
+    let gh = cli()?
+    let tag = run(gh, ["api", "repos/$REPO/releases/latest", "--jq", ".tag_name"], 30)?
+    if !newer(tag, bloodson.version.VERSION) { return .None }
+    let version = tag[1..tag.len()].clone()
+    let dir = staging(bundle)
+    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.create_dir(dir) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
+    let zip = "Bloodson-$version-macos-arm64.zip"
+    let _ = run(gh, ["release", "download", tag.clone(), "--repo", REPO, "--pattern", zip.clone(), "--dir", dir.clone()], 600)?
+    let _ = run("/usr/bin/ditto", ["-x", "-k", "$dir/$zip", dir.clone()], 120)?
+    verify("$dir/Bloodson.app", version)?
+    .Some(version)
+}
+
+/// Accepts a bundle only with the release certificate, an intact seal and the expected version.
+pub fn verify(bundle: str, version: str) needs { std.sys.Process } fails { Error } {
+    let _ = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=${requirement()}", bundle.clone()], 60) catch { _ => fail .Failed { why: "The update is not signed by the Bloodson release certificate. It was not installed." } }
+    let found = run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "$bundle/Contents/Info.plist"], 20)?
+    if found != version { fail .Failed { why: "The update has version $found instead of $version. It was not installed." } }
+}
+
+/// Puts the prepared version in place, keeps the old one beside it, and starts the new one. The
+/// caller quits afterwards. When a step fails, the old version is put back.
+pub fn install(version: str) needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
+    let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
+    let fresh = "${staging(bundle)}/Bloodson.app"
+    // Checked again: it may have waited on disk for days.
+    verify(fresh, version)?
+    let old = previous(bundle)
+    let _ = try std.sys.Fs.remove_tree(old)
+    std.sys.Fs.rename(bundle, old) catch { _ => fail .Failed { why: "macOS did not let Bloodson replace itself." } }
+    std.sys.Fs.rename(fresh, bundle) catch { _ => {
+        let _ = try std.sys.Fs.rename(old, bundle)
+        fail .Failed { why: "The update could not be put in place. The old version is still installed." }
+    } }
+    let _ = run("/usr/bin/open", ["-n", bundle.clone()], 30) catch { e => {
+        let _ = try std.sys.Fs.rename(bundle, fresh)
+        let _ = try std.sys.Fs.rename(old, bundle)
+        fail e
+    } }
+    let _ = try std.sys.Fs.remove_tree(staging(bundle))
+}

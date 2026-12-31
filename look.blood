@@ -1,0 +1,16 @@
+/// Follows the macOS settings for appearance and accessibility. The app has no setting of its own.
+namespace bloodson.look
+
+pub extern service LookSys {
+    @target(os = "macos")
+    fn look() -> u32 = "bloodson_look"
+}
+
+@derive(Copy, Eq, Show)
+pub struct Look { pub dark: bool = true, pub calm: bool = false, pub solid: bool = false, pub contrast: bool = false }
+
+pub fn of_bits(bits: u32) -> Look {
+    Look { dark: bits & 1 != 0, calm: bits & 2 != 0, solid: bits & 4 != 0, contrast: bits & 8 != 0 }
+}
+
+pub fn read() -> Look needs { LookSys } { of_bits(LookSys.look()) }

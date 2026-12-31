@@ -1,0 +1,27 @@
+/// Bloodson, a native desktop controller for the Sonos speakers on your network.
+namespace bloodson
+
+priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contains(name) }
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.DnsLookup
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+    } {
+        if has_flag("--demo") { return window(bloodson.demo.state(), .None, .None) }
+        let orders = std.sync.Channel.unbounded<bloodson.worker.Order>()
+        let news = std.sync.Channel.new<bloodson.worker.News>(64)
+        let code: u8 = 0
+        scope {
+            let worker = fork { bloodson.worker.run(orders, news) }
+            code = window(bloodson.app.State {}, .Some(orders), .Some(news))
+            let _ = orders.send(.Quit)
+            std.sync.Channel.close(news)
+            std.sync.Channel.close(orders)
+            std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move news)
+        std.sync.Channel.release(move orders)
+        code
+    }
+}

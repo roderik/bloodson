@@ -1,0 +1,4 @@
+namespace bloodson.version
+
+/// The released version. A release tag must match it, and so must `package.blood`.
+pub const VERSION: str = "0.1.0"

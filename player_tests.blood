@@ -1,0 +1,28 @@
+namespace bloodson.player
+
+test "only player replies count as found" {
+    let ok = "HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.11:1400/xml/device_description.xml\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"
+    assert reply_host(ok) == .Some("10.0.0.11")
+    let tv = "HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.99:8080/d.xml\r\nST: upnp:rootdevice\r\n\r\n"
+    assert reply_host(tv) == .None
+    assert reply_host("") == .None
+}
+
+test "a refused call carries the player's code" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 500, body: std.bytes.of_str("<f><errorCode>701</errorCode></f>") }))
+        let r = try call("10.0.0.11", .Transport, "Play", [])
+        assert r is .Err(.Refused { code: 701 })
+    }
+}
+
+test "only home networks are swept" {
+    let own = std.sys.Ipv4Addr.parse("192.168.7.20")?
+    let near = neighbors(own)
+    assert near.len() == 253
+    assert near[0] == "192.168.7.1" && !near.contains("192.168.7.20")
+    assert neighbors(std.sys.Ipv4Addr.parse("127.0.0.1")?).is_empty()
+    assert neighbors(std.sys.Ipv4Addr.parse("100.89.1.2")?).is_empty()
+    assert neighbors(std.sys.Ipv4Addr.parse("172.32.0.4")?).is_empty()
+    assert neighbors(std.sys.Ipv4Addr.parse("172.20.0.4")?).len() == 253
+}

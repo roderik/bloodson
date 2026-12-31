@@ -1,0 +1,306 @@
+/// What the app knows about a household, and the parsers that turn player XML into it. No I/O.
+namespace bloodson.model
+
+@derive(Eq, Show)
+pub struct Member { pub uuid: str, pub name: str, pub host: str }
+
+/// Rooms that play together. Playback and group volume calls go to `host`, the coordinator.
+@derive(Eq, Show)
+pub struct Group { pub id: str, pub coordinator: str, pub host: str, pub members: Vec<Member> }
+
+/// One entry of a DIDL-Lite list: a queue track, a favorite, a playlist or a library folder.
+@derive(Eq, Show)
+pub struct Item {
+    pub id: str = ""
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub art: str = ""
+    pub uri: str = ""
+    pub meta: str = ""
+    pub stream: str = ""
+    pub seconds: u64 = 0
+    pub container: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Playback { Stopped, Playing, Paused, Busy }
+
+pub fn playback_of(state: str) -> Playback {
+    match state {
+        "PLAYING" => .Playing
+        "PAUSED_PLAYBACK" => .Paused
+        "TRANSITIONING" => .Busy
+        _ => .Stopped
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, All, One }
+
+@derive(Copy, Eq, Show)
+pub struct PlayMode { pub shuffle: bool = false, pub repeat: Repeat = .Off }
+
+/// A player reports shuffle and repeat as one word, and `SHUFFLE` alone means shuffle with repeat.
+pub fn PlayMode.parse(word: str) -> PlayMode {
+    match word {
+        "REPEAT_ALL" => PlayMode { repeat: .All }
+        "REPEAT_ONE" => PlayMode { repeat: .One }
+        "SHUFFLE_NOREPEAT" => PlayMode { shuffle: true }
+        "SHUFFLE" => PlayMode { shuffle: true, repeat: .All }
+        "SHUFFLE_REPEAT_ONE" => PlayMode { shuffle: true, repeat: .One }
+        _ => PlayMode {}
+    }
+}
+
+pub fn PlayMode.word(m: PlayMode) -> str {
+    match m.repeat {
+        .Off => if m.shuffle { "SHUFFLE_NOREPEAT" } else { "NORMAL" }
+        .All => if m.shuffle { "SHUFFLE" } else { "REPEAT_ALL" }
+        .One => if m.shuffle { "SHUFFLE_REPEAT_ONE" } else { "REPEAT_ONE" }
+    }
+}
+
+/// Seconds in `H:MM:SS`; 0 for `NOT_IMPLEMENTED` and anything else that is not a time.
+pub fn parse_time(text: str) -> u64 {
+    let parts = text.trim().split(":")
+    if parts.len() != 3 { return 0 }
+    let total: u64 = 0
+    for p in parts {
+        let whole = p.split(".")
+        let n = std.num.parse_u64(whole[0]) catch { _ => return 0 }
+        if n > 86_400 { return 0 }
+        total = total * 60 + n
+    }
+    total
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `H:MM:SS`, the form `Seek` takes.
+pub fn seek_time(seconds: u64) -> str {
+    let h = seconds / 3600
+    let m = two(seconds / 60 % 60)
+    let s = two(seconds % 60)
+    "$h:$m:$s"
+}
+
+/// `HH:MM:SS`, the form timers and alarms take.
+pub fn clock_time(seconds: u64) -> str {
+    let h = two(seconds / 3600)
+    let m = two(seconds / 60 % 60)
+    let s = two(seconds % 60)
+    "$h:$m:$s"
+}
+
+/// `M:SS`, or `H:MM:SS` from one hour, for display.
+pub fn clock(seconds: u64) -> str {
+    if seconds >= 3600 { return seek_time(seconds) }
+    let m = seconds / 60
+    let s = two(seconds % 60)
+    "$m:$s"
+}
+
+/// The host of `http://HOST:1400/...`.
+pub fn host_of(location: str) -> str {
+    let parts = location.split("/")
+    if parts.len() < 3 { return "" }
+    parts[2].split(":")[0].clone()
+}
+
+priv fn attr(t: xml.Token, buf: [u8], name: str) -> str {
+    if t.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
+}
+
+/// Reads `ZoneGroupState`. Hidden players (the second half of a stereo pair, surrounds, subs) and
+/// groups with no visible room are left out.
+pub fn parse_topology(doc: str) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    let s = xml.Scanner.new()
+    s.push(doc)
+    s.finish()
+    loop {
+        let step = s.next() catch { _ => break }
+        match step {
+            .Token { token } => {
+                if !(token.kind is .StartTag) && !(token.kind is .EmptyTag) { continue }
+                let buf = s.buffer()
+                if token.named(buf, "ZoneGroup") {
+                    groups.push(Group {
+                        id: attr(token, buf, "ID"), coordinator: attr(token, buf, "Coordinator"), host: "", members: []
+                    })
+                } else if token.named(buf, "ZoneGroupMember") && groups.len() > 0 {
+                    let last = groups.len() - 1
+                    let m = Member {
+                        uuid: attr(token, buf, "UUID"), name: attr(token, buf, "ZoneName"), host: host_of(attr(token, buf, "Location"))
+                    }
+                    if m.uuid == groups[last].coordinator { groups[last].host = m.host.clone() }
+                    if attr(token, buf, "Invisible") != "1" { groups[last].members.push(move m) }
+                }
+            }
+            .NeedMore | .Eof => break
+        }
+    }
+    let shown: Vec<Group> = []
+    for g in groups { if g.members.len() > 0 && !g.host.is_empty() { shown.push(g.clone()) } }
+    shown.sort_by { a, b => a.members[0].name.cmp(b.members[0].name) }
+    shown
+}
+
+/// `Kitchen`, or `Kitchen + 2` for a group, led by the coordinator's room.
+pub fn Group.label(g: Group) -> str {
+    let lead = g.members[0].name.clone()
+    for m in g.members { if m.uuid == g.coordinator { lead = m.name.clone() } }
+    let more = g.members.len() - 1
+    if more == 0 { lead } else { "$lead + $more" }
+}
+
+/// Reads the items and containers of a DIDL-Lite document.
+pub fn parse_didl(doc: str) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let s = xml.Scanner.new()
+    s.push(doc)
+    s.finish()
+    let cur = Item {}
+    let open = false
+    let text = ""
+    loop {
+        let step = s.next() catch { _ => break }
+        match step {
+            .Token { token } => {
+                let buf = s.buffer()
+                match token.kind {
+                    .StartTag => {
+                        text = ""
+                        let folder = token.named(buf, "container")
+                        if folder || token.named(buf, "item") {
+                            cur = Item { id: attr(token, buf, "id"), container: folder }
+                            open = true
+                        } else if open && token.named(buf, "res") {
+                            cur.seconds = parse_time(attr(token, buf, "duration"))
+                        }
+                    }
+                    .Text => text.push(xml.decode(token.content(buf)))
+                    .EndTag => {
+                        if !open { continue }
+                        let name = std.text.from_utf8_slice(token.local(buf)) ?? ""
+                        match name {
+                            "title" => cur.title = text.clone()
+                            "creator" => cur.artist = text.clone()
+                            "album" => cur.album = text.clone()
+                            "albumArtURI" => if cur.art.is_empty() { cur.art = text.clone() }
+                            "res" => cur.uri = text.clone()
+                            "resMD" => cur.meta = text.clone()
+                            "streamContent" => cur.stream = text.clone()
+                            "description" => if cur.artist.is_empty() { cur.artist = text.clone() }
+                            "item" | "container" => { items.push(cur.clone()); open = false }
+                            _ => {}
+                        }
+                        text = ""
+                    }
+                    _ => {}
+                }
+            }
+            .NeedMore | .Eof => break
+        }
+    }
+    items
+}
+
+/// Absolute address of an item's artwork; players serve most of it themselves.
+pub fn art_url(host: str, art: str) -> str {
+    if art.is_empty() { "" } else if art.starts_with("/") { "http://$host:1400$art" } else { art.clone() }
+}
+
+/// How one room sounds. Bass and treble run from -10 to 10.
+@derive(Copy, Eq, Show)
+pub struct Sound { pub bass: i64 = 0, pub treble: i64 = 0, pub loudness: bool = false, pub crossfade: bool = false }
+
+/// One alarm, as the household stores it. `program` and `meta` say what it plays.
+@derive(Eq, Show)
+pub struct Alarm {
+    pub id: str = ""
+    /// `HH:MM:SS`, in the household's own time zone.
+    pub start: str = "07:00:00"
+    pub duration: str = "01:00:00"
+    pub days: str = "DAILY"
+    pub enabled: bool = true
+    pub room: str = ""
+    pub program: str = CHIME
+    pub meta: str = ""
+    pub mode: str = "SHUFFLE_NOREPEAT"
+    pub volume: u64 = 20
+    pub linked: bool = false
+}
+
+/// The speaker's built-in alarm sound.
+pub const CHIME: str = "x-rincon-buzzer:0"
+
+/// Reads `CurrentAlarmList`, earliest first.
+pub fn parse_alarms(doc: str) -> Vec<Alarm> {
+    let out: Vec<Alarm> = []
+    let s = xml.Scanner.new()
+    s.push(doc)
+    s.finish()
+    loop {
+        let step = s.next() catch { _ => break }
+        match step {
+            .Token { token } => {
+                if !(token.kind is .StartTag) && !(token.kind is .EmptyTag) { continue }
+                let buf = s.buffer()
+                if !token.named(buf, "Alarm") { continue }
+                out.push(Alarm {
+                    id: attr(token, buf, "ID"), start: attr(token, buf, "StartTime"), duration: attr(token, buf, "Duration")
+                    days: attr(token, buf, "Recurrence"), enabled: attr(token, buf, "Enabled") == "1", room: attr(token, buf, "RoomUUID")
+                    program: attr(token, buf, "ProgramURI"), meta: attr(token, buf, "ProgramMetaData"), mode: attr(token, buf, "PlayMode")
+                    volume: std.num.parse_u64(attr(token, buf, "Volume")) catch { _ => 0 }, linked: attr(token, buf, "IncludeLinkedZones") == "1"
+                })
+            }
+            .NeedMore | .Eof => break
+        }
+    }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+/// Whether day `d` (0 is Sunday) is in a recurrence such as `DAILY`, `WEEKDAYS` or `ON_135`.
+pub fn day_on(days: str, d: u64) -> bool {
+    match days {
+        "DAILY" => true
+        "WEEKDAYS" => d >= 1 && d <= 5
+        "WEEKENDS" => d == 0 || d == 6
+        _ => days.starts_with("ON_") && days.contains("$d")
+    }
+}
+
+/// The recurrence with day `d` switched. No day left means the alarm rings once.
+pub fn toggle_day(days: str, d: u64) -> str {
+    let picked = ""
+    for i in 0..7u64 { if day_on(days, i) != (i == d) { picked.push("$i") } }
+    match picked {
+        "" => "ONCE"
+        "0123456" => "DAILY"
+        "12345" => "WEEKDAYS"
+        "06" => "WEEKENDS"
+        _ => "ON_$picked"
+    }
+}
+
+/// `Every day`, `Weekdays`, `Mon, Wed`.
+pub fn days_text(days: str) -> str {
+    match days {
+        "DAILY" => return "Every day"
+        "WEEKDAYS" => return "Weekdays"
+        "WEEKENDS" => return "Weekends"
+        "ONCE" => return "Once"
+        _ => {}
+    }
+    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let out = ""
+    for i in 0..7u64 {
+        if !day_on(days, i) { continue }
+        if !out.is_empty() { out.push(", ") }
+        out.push(names[i])
+    }
+    out
+}

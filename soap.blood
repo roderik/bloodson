@@ -1,0 +1,82 @@
+/// Builds the SOAP requests a player accepts on port 1400 and reads its replies. No I/O.
+namespace bloodson.soap
+
+@derive(Copy, Eq, Show)
+pub enum Service { Transport, GroupVolume, Rendering, Topology, Content, Alarms }
+
+/// One named argument of an action, in the order the service declares it.
+pub struct Arg { pub name: str, pub value: str }
+
+pub fn arg(name: str, value: str) -> Arg { Arg { name: name.clone(), value: value.clone() } }
+
+pub fn service_name(s: Service) -> str {
+    match s {
+        .Transport => "AVTransport"
+        .GroupVolume => "GroupRenderingControl"
+        .Rendering => "RenderingControl"
+        .Topology => "ZoneGroupTopology"
+        .Content => "ContentDirectory"
+        .Alarms => "AlarmClock"
+    }
+}
+
+pub fn control_path(s: Service) -> str {
+    let name = service_name(s)
+    match s {
+        .Transport | .GroupVolume | .Rendering => "/MediaRenderer/$name/Control"
+        .Topology | .Alarms => "/$name/Control"
+        .Content => "/MediaServer/$name/Control"
+    }
+}
+
+/// The quoted `SOAPACTION` header value.
+pub fn action_header(s: Service, action: str) -> str {
+    let name = service_name(s)
+    "\"urn:schemas-upnp-org:service:$name:1#$action\""
+}
+
+pub fn envelope(s: Service, action: str, args: Vec<Arg>) -> str {
+    let name = service_name(s)
+    let out = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>")
+    out.push_str("<u:$action xmlns:u=\"urn:schemas-upnp-org:service:$name:1\">")
+    for a in args {
+        out.push_str("<${a.name}>")
+        xml.escape_text(mut out, a.value)
+        out.push_str("</${a.name}>")
+    }
+    out.push_str("</u:$action></s:Body></s:Envelope>")
+    out.to_str() ?? ""
+}
+
+/// Decoded text of the first element whose local name is `tag`. `None` when it is absent or the
+/// document is malformed before it.
+pub fn field(doc: str, tag: str) -> Option<str> {
+    let s = xml.Scanner.new()
+    s.push(doc)
+    s.finish()
+    let inside = false
+    let text = ""
+    loop {
+        let step = s.next() catch { _ => return .None }
+        match step {
+            .Token { token } => {
+                match token.kind {
+                    .StartTag => if token.named(s.buffer(), tag) { inside = true }
+                    .EmptyTag => if token.named(s.buffer(), tag) { return .Some("") }
+                    .EndTag => if inside && token.named(s.buffer(), tag) { return .Some(text) }
+                    .Text => if inside { text.push(xml.decode(token.content(s.buffer()))) }
+                    _ => {}
+                }
+            }
+            .NeedMore | .Eof => return .None
+        }
+    }
+}
+
+/// The UPnP error code of a fault reply.
+pub fn fault_code(doc: str) -> Option<u64> {
+    let .Some(code) = field(doc, "errorCode") else { return .None }
+    let n = std.num.parse_u64(code.trim()) catch { _ => return .None }
+    .Some(n)
+}

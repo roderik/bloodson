@@ -1,0 +1,108 @@
+namespace bloodson.control
+
+priv fn answer(status: u16, body: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.set_default_reply(.Some(.Ok { status, body: std.bytes.of_str(body) }))
+}
+
+priv fn bodies() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() { if r.body is .Text { data } { out.push(data.clone()) } }
+    out
+}
+
+test "volume is capped and keeps the balance between rooms" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        set_volume("10.0.0.11", 250)?
+        let sent = bodies()
+        assert sent.len() == 2
+        assert sent[0].contains("SnapshotGroupVolume")
+        assert sent[1].contains("<DesiredVolume>100</DesiredVolume>")
+    }
+}
+
+test "a stream replaces the source and leaves the queue alone" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        play_item("10.0.0.11", "RINCON_AA01", bloodson.model.Item { uri: "x-rincon-mp3radio://radio.test/live" })?
+        let sent = bodies()
+        assert sent.len() == 2
+        assert sent[0].contains("SetAVTransportURI") && sent[1].contains("u:Play")
+    }
+}
+
+test "a track is added at the end and played from there" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<r><FirstTrackNumberEnqueued>12</FirstTrackNumberEnqueued></r>")
+        play_item("10.0.0.11", "RINCON_AA01", bloodson.model.Item { uri: "x-file-cifs://nas/one.flac" })?
+        let sent = bodies()
+        assert sent[0].contains("<DesiredFirstTrackNumberEnqueued>0<")
+        assert sent[1].contains("x-rincon-queue:RINCON_AA01#0")
+        assert sent[2].contains("<Target>12</Target>")
+    }
+}
+
+test "leaving a group treats 402 as done, and other codes as errors" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(500, "<f><errorCode>402</errorCode></f>")
+        leave("10.0.0.12", "RINCON_AA02", .None)?
+        answer(500, "<f><errorCode>800</errorCode></f>")
+        assert (try leave("10.0.0.12", "RINCON_AA02", .None)).is_err()
+    }
+}
+
+test "the leading room hands over before it leaves" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        leave("10.0.0.11", "RINCON_AA01", .Some("RINCON_AA02"))?
+        assert bodies()[0].contains("<NewCoordinator>RINCON_AA02</NewCoordinator><RejoinGroup>0<")
+    }
+}
+
+test "a track moved down or up lands where it was dropped" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        move_track("10.0.0.11", 2, 5)?
+        move_track("10.0.0.11", 5, 2)?
+        move_track("10.0.0.11", 3, 3)?
+        let sent = bodies()
+        assert sent.len() == 2
+        assert sent[0].contains("<StartingIndex>2</StartingIndex>") && sent[0].contains("<InsertBefore>6</InsertBefore>")
+        assert sent[1].contains("<StartingIndex>5</StartingIndex>") && sent[1].contains("<InsertBefore>2</InsertBefore>")
+    }
+}
+
+test "sound settings stay inside their range" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        set_bass("10.0.0.11", -40)?
+        set_treble("10.0.0.11", 40)?
+        set_room_volume("10.0.0.11", 900)?
+        let sent = bodies()
+        assert sent[0].contains("<DesiredBass>-10<")
+        assert sent[1].contains("<DesiredTreble>10<")
+        assert sent[2].contains("<DesiredVolume>100<")
+    }
+}
+
+test "the sleep timer is set in hours and cleared with nothing" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        sleep_after("10.0.0.11", 5400)?
+        sleep_after("10.0.0.11", 0)?
+        let sent = bodies()
+        assert sent[0].contains("<NewSleepTimerDuration>01:30:00<")
+        assert sent[1].contains("<NewSleepTimerDuration></NewSleepTimerDuration>")
+    }
+}
+
+test "a new alarm is created and a known one updated" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        put_alarm("10.0.0.11", bloodson.model.Alarm { room: "RINCON_AA01" })?
+        put_alarm("10.0.0.11", bloodson.model.Alarm { id: "7", room: "RINCON_AA01", enabled: false })?
+        let sent = bodies()
+        assert sent[0].contains("u:CreateAlarm") && !sent[0].contains("<ID>")
+        assert sent[1].contains("u:UpdateAlarm") && sent[1].contains("<ID>7</ID>") && sent[1].contains("<Enabled>0<")
+    }
+}

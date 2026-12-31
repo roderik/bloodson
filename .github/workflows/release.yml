@@ -1,0 +1,45 @@
+# A tag vX.Y.Z builds, signs and publishes that version. Installed apps pick it up within the hour.
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag matches the version in the code
+        run: grep -q "VERSION: str = \"${TAG#v}\"" version.blood
+      - run: scripts/install-blood.sh
+      - run: ~/.blood/bin/blood check
+      - run: ~/.blood/bin/blood test
+      - name: Package and sign
+        env:
+          SIGN_P12: ${{ secrets.SIGN_P12 }}
+          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/sign.keychain-db"
+          pw="$(openssl rand -hex 16)"
+          trap 'security delete-keychain "$kc" || true; rm -f "$RUNNER_TEMP/sign.p12"' EXIT
+          security create-keychain -p "$pw" "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf '%s' "$SIGN_P12" | base64 -D > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$SIGN_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" > /dev/null
+          signer="$(sed -n 's/.*SIGNER: str = "\(.*\)"/\1/p' update.blood)"
+          SIGN_IDENTITY="$signer" SIGN_KEYCHAIN="$kc" scripts/package.sh
+          codesign --verify --strict -R="identifier \"app.bloodson\" and certificate leaf = H\"$signer\"" dist/Bloodson.app
+      - name: Publish
+        run: gh release create "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --title "Bloodson ${TAG#v}" --generate-notes

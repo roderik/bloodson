@@ -1,0 +1,224 @@
+/// Talks to players: finds them with SSDP and calls their services over HTTP.
+namespace bloodson.player
+
+@derive(Copy)
+pub enum Error {
+    /// The player did not answer.
+    Unreachable
+    /// The player refused the call with this UPnP code (0 when it gave none).
+    Refused { code: u64 }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Unreachable => "The speaker did not answer."
+        .Refused { code } => match code {
+            701 => "That is not possible right now."
+            714 | 800 => "The speaker could not play this source."
+            _ => "The speaker refused the request ($code)."
+        }
+    }
+}
+
+priv const SEARCH: str = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"
+
+/// The player address in an SSDP reply, or `None` for a reply from another kind of device.
+pub fn reply_host(reply: str) -> Option<str> {
+    let ours = false
+    let host = ""
+    for line in reply.lines() {
+        let low = std.text.ascii_lower_str(line)
+        if low.starts_with("st:") && low.contains("device:zoneplayer:") { ours = true }
+        if low.starts_with("location:") { host = bloodson.model.host_of(line[9..line.len()].trim()) }
+    }
+    if ours && !host.is_empty() { .Some(host) } else { .None }
+}
+
+/// Addresses of the players that answer a multicast search within about `wait_ms`. Stops early once
+/// one has answered and 300 ms pass without another: one player is enough to read the topology.
+pub fn discover(wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+    let found: Vec<str> = []
+    let fd = std.sys.bind_udp(.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }) catch { _ => return found }
+    defer { std.sys.Net.close_quiet(move fd) }
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => return found }
+    let group = std.sys.Ipv4Addr.parse("239.255.255.250") catch { _ => return found }
+    let waited: u64 = 0
+    let quiet: u64 = 0
+    while waited < wait_ms {
+        if waited % 1000 == 0 {
+            let _ = std.sys.Net.send_to(fd, .V4 { ip: group, port: 1900 }, SEARCH) ?? 0
+        }
+        let into = std.bytes.Bytes.with_capacity(2048)
+        let got = (try std.sys.Net.recv_from(fd, mut into, 2048)).is_ok()
+        if got {
+            if reply_host(into.to_str() ?? "") is .Some(h) {
+                if !found.contains(h) { found.push(move h); quiet = 0 }
+            }
+            continue
+        }
+        if found.len() > 0 && quiet >= 300 { break }
+        std.tasks.sleep(std.time.millis(50)) catch { _ => break }
+        waited += 50
+        quiet += 50
+    }
+    found
+}
+
+/// The other 253 addresses of the /24 network around `own`; none for loopback and public addresses.
+pub fn neighbors(own: std.sys.Ipv4Addr) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = own.text().split(".")
+    let home = parts[0] == "10" || (parts[0] == "192" && parts[1] == "168")
+        || (parts[0] == "172" && (std.num.parse_u64(parts[1]) catch { _ => 0 }) / 16 == 1)
+    if !home { return out }
+    for i in 1..255u64 {
+        let last = "$i"
+        if last != parts[3] { out.push("${parts[0]}.${parts[1]}.${parts[2]}.$last") }
+    }
+    out
+}
+
+/// Local addresses that accept a connection on the player port. Used when no search reply arrives:
+/// the macOS firewall drops them for programs it does not know, while outgoing connections work.
+pub fn sweep() -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+    let found: Vec<str> = []
+    let mine = std.sys.Net.local_addrs() catch { _ => return found }
+    for own in mine {
+        let hosts = neighbors(own)
+        if hosts.is_empty() { continue }
+        let open = std.sync.Mutex.new<Vec<str>>([])
+        std.tasks.for_n_bounded(hosts.len(), 48) { i =>
+            let ip = std.sys.Ipv4Addr.parse(hosts[i]) catch { _ => return }
+            let wait = std.os.Timespec { sec: 0, nsec: 500_000_000 }
+            let fd = std.sys.Net.connect(.V4 { ip, port: 1400 }, .Some(wait)) catch { _ => return }
+            std.sys.Net.close_quiet(move fd)
+            open.with { mut v => v.push(hosts[i].clone()) }
+        }
+        for h in std.sync.Mutex.into_inner(move open) { found.push(h.clone()) }
+        if found.len() > 0 { break }
+    }
+    found
+}
+
+/// A player that answers, or `None` when there is none on this network.
+pub fn find() -> Option<str> needs { http.Client, std.sys.Net, std.tasks.Tasks } {
+    for h in discover(2_500) { if (try groups(h)).is_ok() { return .Some(h.clone()) } }
+    for h in sweep() { if (try groups(h)).is_ok() { return .Some(h.clone()) } }
+    .None
+}
+
+/// Runs one action on the player at `host` and returns the reply document.
+pub fn call(host: str, s: bloodson.soap.Service, action: str, args: Vec<bloodson.soap.Arg>) -> str needs { http.Client } fails { Error } {
+    let path = bloodson.soap.control_path(s)
+    let req = http.ClientRequest.post("http://$host:1400$path")
+        .with_text_body(bloodson.soap.envelope(s, action, args))
+        .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 5_000, total_ms: 8_000 })
+    req = (move req).with_header("Content-Type", "text/xml; charset=\"utf-8\"") catch { _ => fail .Unreachable }
+    req = (move req).with_header("SOAPACTION", bloodson.soap.action_header(s, action)) catch { _ => fail .Unreachable }
+    let resp = http.Client.execute(req) catch { _ => fail .Unreachable }
+    let doc = std.text.from_utf8_slice(resp.body) catch { _ => fail .Unreachable }
+    if resp.status != 200 { fail .Refused { code: bloodson.soap.fault_code(doc) ?? 0 } }
+    doc
+}
+
+priv fn instance() -> bloodson.soap.Arg { bloodson.soap.arg("InstanceID", "0") }
+
+priv fn number(doc: str, tag: str) -> u64 {
+    let .Some(t) = bloodson.soap.field(doc, tag) else { return 0 }
+    std.num.parse_u64(t.trim()) catch { _ => 0 }
+}
+
+pub fn groups(host: str) -> Vec<bloodson.model.Group> needs { http.Client } fails { Error } {
+    let doc = call(host, .Topology, "GetZoneGroupState", [])?
+    bloodson.model.parse_topology(bloodson.soap.field(doc, "ZoneGroupState") ?? "")
+}
+
+/// What a group is doing now.
+@derive(Eq, Show)
+pub struct Now {
+    pub state: bloodson.model.Playback = .Stopped
+    pub mode: bloodson.model.PlayMode = bloodson.model.PlayMode {}
+    pub track: bloodson.model.Item = bloodson.model.Item {}
+    /// 1-based position in the queue; 0 when the source is not the queue.
+    pub index: u64 = 0
+    pub elapsed: u64 = 0
+    pub volume: u64 = 0
+    pub muted: bool = false
+}
+
+pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
+    let transport = call(host, .Transport, "GetTransportInfo", [instance()])?
+    let position = call(host, .Transport, "GetPositionInfo", [instance()])?
+    let media = call(host, .Transport, "GetMediaInfo", [instance()])?
+    let settings = call(host, .Transport, "GetTransportSettings", [instance()])?
+    let volume = call(host, .GroupVolume, "GetGroupVolume", [instance()])?
+    let mute = call(host, .GroupVolume, "GetGroupMute", [instance()])?
+    let tracks = bloodson.model.parse_didl(bloodson.soap.field(position, "TrackMetaData") ?? "")
+    let track = if tracks.len() > 0 { tracks[0].clone() } else { bloodson.model.Item {} }
+    track.seconds = bloodson.model.parse_time(bloodson.soap.field(position, "TrackDuration") ?? "")
+    let source = bloodson.soap.field(media, "CurrentURI") ?? ""
+    // A radio stream names the station in the media document and the song in the track.
+    let station = bloodson.model.parse_didl(bloodson.soap.field(media, "CurrentURIMetaData") ?? "")
+    if station.len() > 0 && !station[0].title.is_empty() {
+        if !track.stream.is_empty() { track.title = track.stream.clone() }
+        if track.album.is_empty() { track.album = station[0].title.clone() }
+        if track.title.is_empty() { track.title = station[0].title.clone() }
+        if track.art.is_empty() { track.art = station[0].art.clone() }
+    }
+    Now {
+        state: bloodson.model.playback_of(bloodson.soap.field(transport, "CurrentTransportState") ?? "")
+        mode: bloodson.model.PlayMode.parse(bloodson.soap.field(settings, "PlayMode") ?? "")
+        track
+        index: if source.starts_with("x-rincon-queue:") { number(position, "Track") } else { 0 }
+        elapsed: bloodson.model.parse_time(bloodson.soap.field(position, "RelTime") ?? "")
+        volume: number(volume, "CurrentVolume")
+        muted: number(mute, "CurrentMute") == 1
+    }
+}
+
+/// One page of a list, and how long the whole list is.
+pub struct Page { pub items: Vec<bloodson.model.Item>, pub total: u64 }
+
+pub fn browse(host: str, id: str, from: u64, count: u64) -> Page needs { http.Client } fails { Error } {
+    let doc = call(host, .Content, "Browse", [
+        bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("BrowseFlag", "BrowseDirectChildren"), bloodson.soap.arg("Filter", "*"),
+        bloodson.soap.arg("StartingIndex", "$from"), bloodson.soap.arg("RequestedCount", "$count"), bloodson.soap.arg("SortCriteria", ""),
+    ])?
+    Page { items: bloodson.model.parse_didl(bloodson.soap.field(doc, "Result") ?? ""), total: number(doc, "TotalMatches") }
+}
+
+/// The bytes of an artwork address, or none when it cannot be read.
+pub fn art_bytes(url: str) -> Vec<u8> needs { http.Client } {
+    let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 6_000, total_ms: 10_000 })
+    let resp = http.Client.execute(req) catch { _ => return [] }
+    if resp.status == 200 { resp.body } else { [] }
+}
+
+/// Volume of one room, at that room's own address.
+pub fn room_volume(member_host: str) -> u64 needs { http.Client } fails { Error } {
+    number(call(member_host, .Rendering, "GetVolume", [instance(), bloodson.soap.arg("Channel", "Master")])?, "CurrentVolume")
+}
+
+priv fn level(doc: str, tag: str) -> i64 {
+    std.num.parse_i64((bloodson.soap.field(doc, tag) ?? "0").trim()) catch { _ => 0 }
+}
+
+/// Sound settings of the room at `member_host`; crossfade belongs to the group, so it is asked of `host`.
+pub fn sound(host: str, member_host: str) -> bloodson.model.Sound needs { http.Client } fails { Error } {
+    bloodson.model.Sound {
+        bass: level(call(member_host, .Rendering, "GetBass", [instance()])?, "CurrentBass")
+        treble: level(call(member_host, .Rendering, "GetTreble", [instance()])?, "CurrentTreble")
+        loudness: number(call(member_host, .Rendering, "GetLoudness", [instance(), bloodson.soap.arg("Channel", "Master")])?, "CurrentLoudness") == 1
+        crossfade: number(call(host, .Transport, "GetCrossfadeMode", [instance()])?, "CrossfadeMode") == 1
+    }
+}
+
+/// Seconds until the sleep timer stops the music; 0 when it is off.
+pub fn sleep_left(host: str) -> u64 needs { http.Client } fails { Error } {
+    let doc = call(host, .Transport, "GetRemainingSleepTimerDuration", [instance()])?
+    bloodson.model.parse_time(bloodson.soap.field(doc, "RemainingSleepTimerDuration") ?? "")
+}
+
+pub fn alarms(host: str) -> Vec<bloodson.model.Alarm> needs { http.Client } fails { Error } {
+    bloodson.model.parse_alarms(bloodson.soap.field(call(host, .Alarms, "ListAlarms", [])?, "CurrentAlarmList") ?? "")
+}

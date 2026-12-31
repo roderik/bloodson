@@ -1,0 +1,175 @@
+/// Commands that change what a group plays. Each one goes to the coordinator's `host`.
+namespace bloodson.control
+
+priv fn run(host: str, s: bloodson.soap.Service, action: str, move extra: Vec<bloodson.soap.Arg>) needs { http.Client } fails { bloodson.player.Error } {
+    let args: Vec<bloodson.soap.Arg> = [bloodson.soap.arg("InstanceID", "0")]
+    for a in extra { args.push(bloodson.soap.arg(a.name, a.value)) }
+    let _ = bloodson.player.call(host, s, action, args)?
+}
+
+pub fn play(host: str) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "Play", [bloodson.soap.arg("Speed", "1")])?
+}
+
+pub fn pause(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "Pause", [])? }
+
+pub fn next(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "Next", [])? }
+
+pub fn previous(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "Previous", [])? }
+
+pub fn seek(host: str, seconds: u64) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "Seek", [bloodson.soap.arg("Unit", "REL_TIME"), bloodson.soap.arg("Target", bloodson.model.seek_time(seconds))])?
+}
+
+pub fn set_mode(host: str, mode: bloodson.model.PlayMode) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "SetPlayMode", [bloodson.soap.arg("NewPlayMode", mode.word())])?
+}
+
+/// Sets the group volume. The snapshot keeps the balance between rooms.
+pub fn set_volume(host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.min(level, 100)
+    run(host, .GroupVolume, "SnapshotGroupVolume", [])?
+    run(host, .GroupVolume, "SetGroupVolume", [bloodson.soap.arg("DesiredVolume", "$v")])?
+}
+
+pub fn set_mute(host: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .GroupVolume, "SetGroupMute", [bloodson.soap.arg("DesiredMute", if on { "1" } else { "0" })])?
+}
+
+priv fn set_source(host: str, uri: str, meta: str) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "SetAVTransportURI", [bloodson.soap.arg("CurrentURI", uri), bloodson.soap.arg("CurrentURIMetaData", meta)])?
+}
+
+/// Plays the queue from its 1-based `position`.
+pub fn play_queue(host: str, coordinator: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+    set_source(host, "x-rincon-queue:$coordinator#0", "")?
+    run(host, .Transport, "Seek", [bloodson.soap.arg("Unit", "TRACK_NR"), bloodson.soap.arg("Target", "$position")])?
+    play(host)?
+}
+
+/// Sources that play on their own instead of from the queue.
+pub fn is_stream(uri: str) -> bool {
+    for p in ["x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "x-rincon-mp3radio:", "x-rincon-stream:", "hls-radio:"] {
+        if uri.starts_with(p) { return true }
+    }
+    false
+}
+
+/// Plays a favorite, playlist or library entry. Streams replace the source; everything else is
+/// added to the end of the queue and played from there, so the existing queue is kept.
+pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {
+    if is_stream(item.uri) {
+        set_source(host, item.uri, item.meta)?
+        play(host)?
+        return
+    }
+    let first = enqueue(host, item, 0)?
+    play_queue(host, coordinator, first)?
+}
+
+/// Adds an entry to the queue at the 1-based `position`, or at the end for 0. Returns where it landed.
+pub fn enqueue(host: str, item: bloodson.model.Item, position: u64) -> u64 needs { http.Client } fails { bloodson.player.Error } {
+    let doc = bloodson.player.call(host, .Transport, "AddURIToQueue", [
+        bloodson.soap.arg("InstanceID", "0"), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta),
+        bloodson.soap.arg("DesiredFirstTrackNumberEnqueued", "$position"), bloodson.soap.arg("EnqueueAsNext", if position > 0 { "1" } else { "0" }),
+    ])?
+    std.num.parse_u64(bloodson.soap.field(doc, "FirstTrackNumberEnqueued") ?? "1") catch { _ => 1 }
+}
+
+/// Removes the track at the 1-based `position`.
+pub fn remove(host: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "RemoveTrackRangeFromQueue", [
+        bloodson.soap.arg("UpdateID", "0"), bloodson.soap.arg("StartingIndex", "$position"), bloodson.soap.arg("NumberOfTracks", "1"),
+    ])?
+}
+
+/// Moves the track at `from` so that it ends up at `to`; both are 1-based.
+pub fn move_track(host: str, from: u64, to: u64) needs { http.Client } fails { bloodson.player.Error } {
+    if from == to { return }
+    // The player counts positions before the track is taken out.
+    let before = if to > from { to + 1 } else { to }
+    run(host, .Transport, "ReorderTracksInQueue", [
+        bloodson.soap.arg("StartingIndex", "$from"), bloodson.soap.arg("NumberOfTracks", "1"),
+        bloodson.soap.arg("InsertBefore", "$before"), bloodson.soap.arg("UpdateID", "0"),
+    ])?
+}
+
+pub fn clear(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "RemoveAllTracksFromQueue", [])? }
+
+/// Saves the queue as a new playlist.
+pub fn save(host: str, title: str) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "SaveQueue", [bloodson.soap.arg("Title", title), bloodson.soap.arg("ObjectID", "")])?
+}
+
+/// Stops the music after `seconds`; 0 switches the timer off.
+pub fn sleep_after(host: str, seconds: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let t = if seconds == 0 { "" } else { bloodson.model.clock_time(seconds) }
+    run(host, .Transport, "ConfigureSleepTimer", [bloodson.soap.arg("NewSleepTimerDuration", t)])?
+}
+
+pub fn set_crossfade(host: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    run(host, .Transport, "SetCrossfadeMode", [bloodson.soap.arg("CrossfadeMode", flag(on))])?
+}
+
+/// Volume of a single room, at that room's own address.
+pub fn set_room_volume(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.min(level, 100)
+    run(member_host, .Rendering, "SetVolume", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredVolume", "$v")])?
+}
+
+pub fn set_bass(member_host: str, level: i64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.clamp(level, -10, 10)
+    run(member_host, .Rendering, "SetBass", [bloodson.soap.arg("DesiredBass", "$v")])?
+}
+
+pub fn set_treble(member_host: str, level: i64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.clamp(level, -10, 10)
+    run(member_host, .Rendering, "SetTreble", [bloodson.soap.arg("DesiredTreble", "$v")])?
+}
+
+pub fn set_loudness(member_host: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    run(member_host, .Rendering, "SetLoudness", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredLoudness", flag(on))])?
+}
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// Creates the alarm when it has no id yet, and updates it otherwise.
+pub fn put_alarm(host: str, a: bloodson.model.Alarm) needs { http.Client } fails { bloodson.player.Error } {
+    let args: Vec<bloodson.soap.Arg> = []
+    if !a.id.is_empty() { args.push(bloodson.soap.arg("ID", a.id)) }
+    args.push(bloodson.soap.arg("StartLocalTime", a.start))
+    args.push(bloodson.soap.arg("Duration", a.duration))
+    args.push(bloodson.soap.arg("Recurrence", a.days))
+    args.push(bloodson.soap.arg("Enabled", flag(a.enabled)))
+    args.push(bloodson.soap.arg("RoomUUID", a.room))
+    args.push(bloodson.soap.arg("ProgramURI", a.program))
+    args.push(bloodson.soap.arg("ProgramMetaData", a.meta))
+    args.push(bloodson.soap.arg("PlayMode", a.mode))
+    args.push(bloodson.soap.arg("Volume", "${std.num.min(a.volume, 100)}"))
+    args.push(bloodson.soap.arg("IncludeLinkedZones", flag(a.linked)))
+    let _ = bloodson.player.call(host, .Alarms, if a.id.is_empty() { "CreateAlarm" } else { "UpdateAlarm" }, args)?
+}
+
+pub fn drop_alarm(host: str, id: str) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = bloodson.player.call(host, .Alarms, "DestroyAlarm", [bloodson.soap.arg("ID", id)])?
+}
+
+/// Adds the room at `member_host` to the group led by `coordinator`.
+pub fn join(member_host: str, coordinator: str) needs { http.Client } fails { bloodson.player.Error } {
+    set_source(member_host, "x-rincon:$coordinator", "")?
+}
+
+/// Takes a room out of its group. The room that leads hands the group to `heir` first; any other
+/// room joins itself, which current firmware answers with 402 although it obeys.
+pub fn leave(member_host: str, own: str, heir: Option<str>) needs { http.Client } fails { bloodson.player.Error } {
+    if heir is .Some(h) {
+        run(member_host, .Transport, "DelegateGroupCoordinationTo", [bloodson.soap.arg("NewCoordinator", h), bloodson.soap.arg("RejoinGroup", "0")])?
+        return
+    }
+    let r = try set_source(member_host, "x-rincon:$own", "")
+    match r {
+        .Ok(_) => {}
+        .Err(.Refused { code: 402 }) => {}
+        .Err(e) => fail e
+    }
+}

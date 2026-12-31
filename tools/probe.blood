@@ -1,0 +1,22 @@
+/// Prints what the app can read from the local network. Sends no command that changes a player.
+namespace bloodson.tools.probe
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let .Some(entry) = bloodson.player.find() else { std.sys.Stdio.eprintln("no player found"); return 1 }
+        std.sys.Stdio.eprintln("entry player: $entry")
+        let gs = bloodson.player.groups(entry) catch { e => { std.sys.Stdio.eprintln(e.text()); return 1 } }
+        for g in gs {
+            std.sys.Stdio.eprintln("room: ${g.label()} at ${g.host}")
+            let n = bloodson.player.now(g.host) catch { e => { std.sys.Stdio.eprintln(e.text()); continue } }
+            std.sys.Stdio.eprintln("  ${n.track.title} / ${n.track.artist} ${bloodson.model.clock(n.elapsed)} of ${bloodson.model.clock(n.track.seconds)} volume ${n.volume} mode ${n.mode.word()} index ${n.index}")
+            let q = bloodson.player.browse(g.host, "Q:0", 0, 100) catch { e => { std.sys.Stdio.eprintln(e.text()); continue } }
+            std.sys.Stdio.eprintln("  queue: ${q.items.len()} of ${q.total}")
+            let f = bloodson.player.browse(g.host, "FV:2", 0, 100) catch { e => { std.sys.Stdio.eprintln(e.text()); continue } }
+            std.sys.Stdio.eprintln("  favorites: ${f.items.len()} of ${f.total}")
+            let art = bloodson.player.art_bytes(bloodson.model.art_url(g.host, n.track.art))
+            std.sys.Stdio.eprintln("  artwork: ${art.len()} bytes")
+        }
+    }
+    0
+}
