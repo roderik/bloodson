@@ -105,7 +105,13 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             if s.calm() { sh.every("calm", std.time.millis(bloodson.app.TICK_MS * 2), .CalmTick) } else { sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick) }
         },
         |_id, s, mut v| bloodson.view.draw(s, mut v),
-        |mut s, move msg, mut _cmds| bloodson.app.update(mut s, move msg),
+        |mut s, move msg, mut cmds| {
+            let find = msg is .Show(.Search)
+            let was = s.panel
+            bloodson.app.update(mut s, move msg)
+            if find { cmds.focus(bloodson.view.find_id()) }
+            if s.panel == .Save && was != .Save { cmds.focus(bloodson.view.name_id()) }
+        },
     ) {
         if r.has_open_error(.Main) { return 2 }
         // The system may change its appearance at any time, for example at sunset.

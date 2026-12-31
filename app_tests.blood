@@ -10,6 +10,7 @@ priv fn home() -> State {
         bloodson.model.Group { id: "g1", coordinator: "RINCON_1", host: "10.0.0.1", members: [member("1"), member("2")] }
         bloodson.model.Group { id: "g3", coordinator: "RINCON_3", host: "10.0.0.3", members: [member("3")] }
     ] })
+    update(mut s, .PickRoom(0))
     s.outbox.clear()
     s
 }
@@ -111,11 +112,81 @@ test "library folders open and close" {
     assert s.list_id() == "A:"
 }
 
+test "nothing is grouped before it is applied" {
+    let s = home()
+    update(mut s, .EditGroup)
+    update(mut s, .GroupRoom(2))
+    assert s.outbox.is_empty() && s.panel == .Group && s.grouped.len() == 3
+    update(mut s, .ApplyGroup)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Join { .. } && s.panel == .None
+}
+
 test "the leading room names an heir when it leaves" {
     let s = home()
-    update(mut s, .DropRoom(0))
+    update(mut s, .EditGroup)
+    update(mut s, .GroupRoom(0))
+    update(mut s, .ApplyGroup)
     assert s.outbox[0] is .Leave { .. }
     if s.outbox[0] is .Leave { own, heir, .. } { assert own == "RINCON_1" && heir == .Some("RINCON_2") }
+    // The window stays with the music.
+    assert s.coordinator == "RINCON_2" && s.host == "10.0.0.2"
+}
+
+test "a room out of reach is never replaced by another" {
+    let s = home()
+    let other = bloodson.model.Group { id: "g3", coordinator: "RINCON_3", host: "10.0.0.3", members: [member("3")] }
+    hear(mut s, .Rooms { groups: [other.clone()] })
+    assert !s.ready() && s.away == "Room 1 + 1" && s.outbox.is_empty()
+    update(mut s, .PlayPause)
+    assert s.outbox.is_empty()
+    // It is back, now as part of another group.
+    hear(mut s, .Rooms { groups: [bloodson.model.Group { id: "g3", coordinator: "RINCON_3", host: "10.0.0.3", members: [member("3"), member("1")] }] })
+    assert s.coordinator == "RINCON_3" && s.away.is_empty()
+}
+
+test "a room is chosen by hand when there are several" {
+    let s = State {}
+    hear(mut s, .Rooms { groups: [
+        bloodson.model.Group { id: "a", coordinator: "RINCON_1", host: "10.0.0.1", members: [member("1")] }
+        bloodson.model.Group { id: "b", coordinator: "RINCON_3", host: "10.0.0.3", members: [member("3")] }
+    ] })
+    assert !s.ready() && s.outbox.is_empty()
+    update(mut s, .PickRoom(1))
+    assert s.host == "10.0.0.3"
+}
+
+test "a held position is sent once, on release" {
+    let s = home()
+    s.now.track.seconds = 200
+    for r in [0.1f32, 0.2, 0.3] { update(mut s, .Scrub(r)) }
+    assert s.outbox.is_empty()
+    update(mut s, .Seek(0.5))
+    assert s.outbox.len() == 1 && s.outbox[0] is .Seek { seconds: 100 } && s.scrub.is_none()
+}
+
+test "the keys on Now Playing skip what was played already" {
+    let s = bloodson.demo.state("")
+    update(mut s, .PickBy(1))
+    assert s.picked == .Some(3)
+    update(mut s, .PickBy(-1))
+    assert s.picked == .Some(3)
+}
+
+test "a pick does not move to another track" {
+    let s = home()
+    hear(mut s, .List { host: s.host.clone(), id: "Q:0", items: [song("1"), song("2")], total: 2 })
+    update(mut s, .Pick(1))
+    hear(mut s, .List { host: s.host.clone(), id: "Q:0", items: [song("9"), song("1"), song("2")], total: 3 })
+    assert s.picked.is_none()
+}
+
+test "a failed order can be sent again and its message stays" {
+    let s = home()
+    hear(mut s, .Trouble { text: "No answer.", order: .Some(.Next) })
+    for _ in 0..40u64 { update(mut s, .Tick) }
+    assert !s.trouble.is_empty()
+    update(mut s, .Again)
+    assert s.trouble.is_empty() && s.outbox.len() == 1 && s.outbox[0] is .Next
 }
 
 test "seeking a stream does nothing" {
@@ -137,7 +208,7 @@ test "removing a row above the playing track keeps the marker on it" {
     s.now.index = 3
     update(mut s, .RemoveRow(0))
     assert s.items.len() == 2 && s.now.index == 2 && s.items[s.now.index - 1].title == "c"
-    assert s.outbox[0] is .Remove { position: 1 }
+    assert s.outbox[0] is .Remove { position: 1, .. }
 }
 
 test "moving rows keeps the marker on the playing track" {
@@ -195,7 +266,12 @@ test "an alarm moves around midnight" {
     update(mut s, .AlarmBy(60))
     assert s.draft.start == "00:55:00"
     update(mut s, .SaveAlarm)
-    assert s.outbox[0] is .PutAlarm { .. } && s.panel == .None
+    assert s.outbox[0] is .PutAlarm { .. } && s.panel == .Alarm
+    hear(mut s, .Trouble { text: "No answer.", order: .None })
+    assert s.panel == .Alarm && !s.saving
+    update(mut s, .SaveAlarm)
+    hear(mut s, .Alarms { list: [] })
+    assert s.panel == .None
 }
 
 test "sound settings wait until the room has answered" {

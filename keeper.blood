@@ -21,7 +21,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 let done = try bloodson.update.install(version)
                 match done {
                     .Ok(_) => { let _ = out.send(.Replaced); return }
-                    .Err(e) => { let _ = out.send(.Trouble { text: e.text() }) }
+                    .Err(e) => { let _ = out.send(.Trouble { text: e.text(), order: .None }) }
                 }
             }
             .Ok(.Follow { nightly: on }) => {

@@ -18,8 +18,9 @@ pub enum Order {
     Open { id: str }
     /// Adds an entry after the playing track, or at the end of the queue.
     Enqueue { item: bloodson.model.Item, after: u64 }
-    Remove { position: u64 }
-    Move { from: u64, to: u64 }
+    /// `uri` is what the window saw there; another track is left alone.
+    Remove { position: u64, uri: str }
+    Move { from: u64, to: u64, uri: str }
     Clear
     Save { title: str }
     RoomVolume { member_host: str, level: u64 }
@@ -31,6 +32,8 @@ pub enum Order {
     Crossfade { on: bool }
     Sleep { seconds: u64 }
     ListAlarms
+    /// Searches the network for speakers again.
+    Retry
     PutAlarm { alarm: bloodson.model.Alarm }
     DropAlarm { id: str }
     Quit
@@ -60,7 +63,8 @@ pub enum News {
     Replaced
     /// Why updates do not work here. Shown in the About panel only.
     UpdateNote { text: str }
-    Trouble { text: str }
+    /// `order` is what failed, when it can be sent again.
+    Trouble { text: str, order: Option<Order> }
 }
 
 /// Pixels per side: the large cover shows at up to 462 points, the small ones at up to 44.
@@ -146,7 +150,7 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
         if batch[i] is .Quit { return false }
-        obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text() }) }
+        obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(batch[i].clone()) }) }
     }
     true
 }
@@ -175,8 +179,8 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .Leave { member_host, own, heir } => bloodson.control.leave(member_host, own, heir)?
         .Open { id } => { d.list = id.clone(); list(d, out) }
         .Enqueue { item, after } => { let _ = bloodson.control.enqueue(h, item, if after > 0 { after + 1 } else { 0 })?; list(d, out) }
-        .Remove { position } => { bloodson.control.remove(h, position)?; list(d, out) }
-        .Move { from, to } => { bloodson.control.move_track(h, from, to)?; list(d, out) }
+        .Remove { position, uri } => { if !still(d, out, position, uri)? { return }; bloodson.control.remove(h, position)?; list(d, out) }
+        .Move { from, to, uri } => { if !still(d, out, from, uri)? { return }; bloodson.control.move_track(h, from, to)?; list(d, out) }
         .Clear => { bloodson.control.clear(h)?; list(d, out) }
         .Save { title } => bloodson.control.save(h, title)?
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
@@ -189,8 +193,18 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .ListAlarms => tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? })
         .PutAlarm { alarm } => { bloodson.control.put_alarm(d.seed, alarm)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
         .DropAlarm { id } => { bloodson.control.drop_alarm(d.seed, id)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
+        .Retry => { d.seed = ""; d.failures = 0 }
         .Quit => {}
     }
+}
+
+/// Whether the queue still holds `uri` at `position`. Somebody else may have changed it meanwhile.
+priv fn still(d: Desk, out: std.sync.Channel<News>, position: u64, uri: str) -> bool needs { http.Client } fails { bloodson.player.Error } {
+    let there = bloodson.player.browse(d.host, "Q:0", position - 1, 1)?
+    if there.items.len() == 1 && there.items[0].uri == uri { return true }
+    tell(out, .Trouble { text: "The queue was changed elsewhere, so nothing was done. This is the queue as it is now.", order: .None })
+    list(d, out)
+    false
 }
 
 priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
@@ -251,6 +265,6 @@ priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> {
 
 priv fn list(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     if d.host.is_empty() { return }
-    let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text() }); return } }
+    let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text(), order: .Some(.Open { id: d.list.clone() }) }); return } }
     tell(out, .List { host: d.host.clone(), id: d.list.clone(), items: p.items.clone(), total: p.total })
 }

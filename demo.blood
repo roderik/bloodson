@@ -65,24 +65,56 @@ pub fn paint(n: u64, side: u64) -> Vec<u8> {
 /// The cover number in `demo/7`.
 pub fn number(url: str) -> u64 { if url.len() < 6 { return 0 }; std.num.parse_u64(url[5..]) catch { _ => 0 } }
 
-/// Plays the part of the speaker for the orders that change the track.
+/// Plays the part of the speakers.
 pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
     let n = s.items.len()
-    if n == 0 || !s.on_queue() { return }
-    let to = match o {
-        .Next => s.now.index % n
-        .Previous => (s.now.index + n * 2 - 2) % n
-        .PlayQueue { position } => std.num.min(position, n) - 1
-        _ => return
+    match o {
+        .Next => if n > 0 && s.on_queue() { turn(mut s, s.now.index % n) }
+        .Previous => if n > 0 && s.on_queue() { turn(mut s, (s.now.index + n * 2 - 2) % n) }
+        .PlayQueue { position } => if n > 0 { turn(mut s, std.num.min(position, n) - 1) }
+        .Open { id } => {
+            let host = s.host.clone()
+            let items = if id == "Q:0" { queue() } else { shelf(id) }
+            let total = items.len()
+            bloodson.app.hear(mut s, .List { host, id: id.clone(), items, total })
+        }
+        .Select { .. } => { s.now.track = queue()[5].clone(); s.now.index = 6; s.now.state = .Paused; s.queued = 10; s.items = queue(); s.total = 10; s.loading = false }
+        .PutAlarm { alarm } => {
+            let list: Vec<bloodson.model.Alarm> = []
+            let known = false
+            for a in s.alarms { if a.id == alarm.id { list.push(alarm.clone()); known = true } else { list.push(a.clone()) } }
+            if !known { let fresh = alarm.clone(); fresh.id = "${s.alarms.len() + 10}"; list.push(fresh) }
+            bloodson.app.hear(mut s, .Alarms { list })
+        }
+        .DropAlarm { id } => {
+            let list: Vec<bloodson.model.Alarm> = []
+            for a in s.alarms { if a.id != id { list.push(a.clone()) } }
+            bloodson.app.hear(mut s, .Alarms { list })
+        }
+        .Inspect { member_host } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: bloodson.model.Sound { bass: 3, treble: -1, loudness: true } })
+        _ => {}
     }
+}
+
+priv fn turn(mut s: bloodson.app.State, to: u64) {
     s.now.index = to + 1
     s.now.track = s.items[to].clone()
     s.now.state = .Playing
     s.elapsed_ms = 0
 }
 
-pub fn state(page: str) -> bloodson.app.State {
-    let items: Vec<bloodson.model.Item> = [
+priv fn folder(n: u64, title: str) -> bloodson.model.Item { bloodson.model.Item { id: "demo:$title", title: title.clone(), art: "demo/$n", container: true } }
+
+/// What Favorites, Playlists and Library hold.
+priv fn shelf(id: str) -> Vec<bloodson.model.Item> {
+    if id == "SQ:" { return [track(0, "Sunday morning", "42 tracks", "", 0), track(6, "Dinner with friends", "65 tracks", "", 0), track(9, "Late", "28 tracks", "", 0)] }
+    if id == "FV:2" { return [track(5, "Harbor Jazz", "Radio", "", 0), track(1, "Night Garden", "Ines Varo", "", 0), track(3, "Workshop", "Halden", "", 0), track(8, "Soundings", "The Quiet Mile", "", 0)] }
+    if id == "A:" { return [folder(2, "Artists"), folder(4, "Albums"), folder(7, "Genres")] }
+    [track(2, "Low Tide Radio", "The Quiet Mile", "Soundings", 251), track(8, "Kettle Song", "The Quiet Mile", "Soundings", 158)]
+}
+
+priv fn queue() -> Vec<bloodson.model.Item> {
+    [
         track(0, "Paper Lanterns", "North & Pine", "Slow Harbor", 214)
         track(1, "Glasshouse", "Ines Varo", "Night Garden", 187)
         track(2, "Low Tide Radio", "The Quiet Mile", "Soundings", 251)
@@ -94,12 +126,16 @@ pub fn state(page: str) -> bloodson.app.State {
         track(8, "Kettle Song", "The Quiet Mile", "Soundings", 158)
         track(9, "Overcast", "Halden", "Workshop", 241)
     ]
+}
+
+pub fn state(page: str) -> bloodson.app.State {
+    let items = queue()
     let now = bloodson.player.Now {
         state: .Playing, mode: bloodson.model.PlayMode { repeat: .All }, track: items[2].clone(), index: 3, elapsed: 97, volume: 32
     }
     let s = bloodson.app.State {
         searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), queued: items.len(), items
-        apple: "1", alarms_known: true, sound_known: true, sound_name: "Living room"
+        apple: "1", alarms_known: true, sound_known: true, sound_room: "demo1", sound_name: "Living room"
         sound: bloodson.model.Sound { bass: 3, treble: -1, loudness: true }
         levels: [bloodson.worker.Level { uuid: "DEMO_1", volume: 38 }, bloodson.worker.Level { uuid: "DEMO_2", volume: 26 }]
         groups: [
@@ -124,6 +160,10 @@ pub fn state(page: str) -> bloodson.app.State {
         "alarms" => s.section = .Alarms
         "alarm" => { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.panel = .Alarm }
         "sound" => { s.section = .Rooms; s.panel = .Sound }
+        "drop" => { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.panel = .DropAlarm }
+        "group" => { s.section = .Rooms; bloodson.app.update(mut s, .EditGroup); bloodson.app.update(mut s, .GroupRoom(2)); bloodson.app.update(mut s, .GroupRoom(1)) }
+        "away" => { s.away = "Living room + 1"; s.host = ""; let _ = s.groups.remove(0) catch { _ => return s } }
+        "save" => { s.section = .Queue; s.panel = .Save }
         "services" => s.section = .Services
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
         _ => {}

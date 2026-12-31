@@ -1,6 +1,11 @@
-<p align="center"><img src="assets/icon/bloodson.png" width="128" height="128" alt=""></p>
-<h1 align="center">Bloodson</h1>
-<p align="center">A small, native desktop controller for the Sonos speakers on your network.<br>macOS, Linux and Windows. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+# Bloodson
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/header-dark.png">
+  <img src="docs/header-light.png" alt="Bloodson, a desktop remote for Sonos">
+</picture>
+
+A small, native desktop controller for the Sonos speakers on your network. For macOS, Linux and Windows, written in [Blood](https://github.com/anomalyco/blood).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.png">
@@ -31,7 +36,7 @@ Songs, albums and TuneIn stations in one search. Apple Music plays through the a
 
 ### Control every room
 
-A volume for each room, and grouping in one click. The room this window controls is outlined, so you do not turn up the wrong one.
+A volume for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">
