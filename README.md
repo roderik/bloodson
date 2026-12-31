@@ -7,6 +7,8 @@
 
 A small, native desktop controller for the Sonos speakers on your network. For macOS, Linux and Windows, written in [Blood](https://github.com/anomalyco/blood).
 
+**[Website](https://vanderveer.be/bloodson/)** · **[Download](https://github.com/roderik/bloodson/releases/latest)**
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.png">
   <img src="docs/now-light.png" alt="Now Playing: a large cover, the track and its controls, and what comes next">

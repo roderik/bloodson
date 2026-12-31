@@ -1,4 +1,4 @@
-# Publishes site/ and the pictures of the README at https://roderik.github.io/bloodson/.
+# Publishes site/ and the pictures of the README at https://vanderveer.be/bloodson/.
 name: Site
 on:
   push:
