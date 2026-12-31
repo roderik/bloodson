@@ -31,11 +31,15 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `soap.blood`, `model.blood` | Build requests and read replies. No I/O |
 | `player.blood`, `control.blood` | Read from a speaker, and change a speaker |
 | `catalog.blood`, `finder.blood` | Search |
+| `pages.blood`, `pages_view.blood` | Artist and album pages: looking them up, and drawing them |
 | `worker.blood` | The background task that owns speaker traffic |
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |
+| `limits.blood`, `warden.blood`, `limits_view.blood` | Highest volumes and quiet hours: the rules, setting a group within them, and their panel. Every new way to set a volume must go through `limits.allowed` |
+| `history.blood`, `view_history.blood` | The listening history: counting, its file, its page |
 | `herald.blood`, `trust.blood` | Announcements, and the certificate by which a speaker is known |
 | `caster.blood` | The sound of this computer on the speakers |
+| `lyrics.blood` | The words of the playing track: looking them up, their times, the line in view |
 | `terminal.blood` | The command line, and the server for agents (`bloodson mcp`) |
 | `view.blood`, `window.blood`, `look.blood` | Drawing, the main loop, following the system appearance |
 | `symbols.blood`, `media.blood` | Icons on each system, media keys and Now Playing |

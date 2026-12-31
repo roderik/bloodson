@@ -547,3 +547,207 @@ test "the sound of this computer starts and stops with the same button" {
     hear(mut s, .Casting { host: "" })
     assert s.casting.is_empty()
 }
+
+priv fn songs_asked(s: State) -> u64 {
+    let n: u64 = 0
+    for a in s.asks { if a is .Words { .. } { n += 1 } }
+    n
+}
+
+test "lyrics are asked for once per track, and only while they are open" {
+    let s = bloodson.demo.state("")
+    want_words(mut s)
+    assert songs_asked(s) == 0
+    update(mut s, .Lyrics)
+    want_words(mut s)
+    want_words(mut s)
+    assert songs_asked(s) == 1 && s.words.found == .Waiting
+    let host = s.host.clone()
+    let now = s.now.clone()
+    now.track = s.items[4].clone()
+    hear(mut s, .Now { host, now })
+    want_words(mut s)
+    assert songs_asked(s) == 2
+    // The answer for the track before it comes too late.
+    let late = bloodson.lyrics.Song { title: "Low Tide Radio" }
+    assert !hear_changed(mut s, .Words { song: late, reply: .None }) && s.words.found == .Waiting
+    let song = s.words.song.clone()
+    assert hear_changed(mut s, .Words { song, reply: .None }) && s.words.found == .Failed
+    update(mut s, .LyricsAgain)
+    want_words(mut s)
+    assert songs_asked(s) == 3
+    s.asks.clear()
+    s.now.track = s.items[5].clone()
+    update(mut s, .OpenPage(.Artist, .None))
+    want_words(mut s)
+    assert songs_asked(s) == 0
+    update(mut s, .Show(.Rooms))
+    want_words(mut s)
+    assert songs_asked(s) == 0
+}
+
+test "a click on a line plays from there" {
+    let s = bloodson.demo.state("lyrics")
+    s.outbox.clear()
+    let to = s.words.lines[3].at / 1000
+    update(mut s, .SingFrom(3))
+    assert s.elapsed_ms == to * 1000 && s.words.line == 4
+    assert s.outbox.len() == 1
+    let .Seek { seconds } = s.outbox[0] else { assert false; return }
+    assert seconds == to
+    update(mut s, .SingFrom(999))
+    assert s.outbox.len() == 1
+}
+
+priv fn tune_of(n: str) -> bloodson.model.Item { bloodson.model.Item { id: n.clone(), title: "Song $n", artist: "Halden", album: "Workshop", uri: "x-sonosapi-hls-static:song%3a$n?sid=204&flags=8232&sn=3" } }
+
+priv fn disc(n: str) -> bloodson.model.Item { bloodson.model.Item { id: n.clone(), title: "Album $n", artist: "Halden", album: "Album $n", art: "https://art.test/$n", container: true, uri: "x-rincon-cpcontainer:1004206calbum%3a$n?sid=204&flags=8300&sn=3" } }
+
+priv fn on_artist() -> State {
+    let s = home()
+    s.section = .Now
+    s.items = [tune_of("11")]
+    s.now.track = tune_of("11")
+    s.now.index = 1
+    update(mut s, .OpenPage(.Artist, .None))
+    s
+}
+
+test "a page opens from the playing track, and an album from there, with a way back" {
+    let s = on_artist()
+    assert s.asks.len() == 1 && s.asks[0] is .Page { .. }
+    let seek = s.leaves[0].seek.clone()
+    assert seek.near == "11" && seek.artist == "Halden" && s.leaves[0].waiting && s.list_title() == "Artist" && !s.on_now()
+    s.asks.clear()
+    hear(mut s, .Page { page: bloodson.catalog.Page { id: seek.id(), seek: seek.clone(), title: "Halden", songs: [tune_of("12")], albums: [disc("22")], years: ["2019"] } })
+    assert !s.leaves[0].waiting && s.asks.len() == 1 && s.asks[0] is .Covers { .. }
+    update(mut s, .PlayFound(.Top, 0))
+    let .PlayItem { item } = s.outbox[0] else { assert false; return }
+    assert item.id == "12"
+    s.outbox.clear()
+    update(mut s, .ClickFound(.Discs, 0))
+    assert s.path.len() == 2 && s.path[1].id == "page:album:22" && s.leaves.len() == 2
+    update(mut s, .Back)
+    assert s.leaf() == .Some(0) && s.outbox.is_empty()
+    update(mut s, .Back)
+    // The queue is still there and only gets a fresh look.
+    assert s.on_now() && s.items.len() == 1 && s.outbox.len() == 1 && s.outbox[0] is .Open { .. }
+}
+
+test "an album page plays, queues and keeps the whole album" {
+    let s = on_artist()
+    let id = s.path[0].id.clone()
+    hear(mut s, .Page { page: bloodson.catalog.Page { id, artist_number: "7", whole: disc("22"), songs: [tune_of("11")] } })
+    update(mut s, .PlayFound(.Whole, 0))
+    update(mut s, .QueueFound(.Whole, 0, false))
+    assert s.outbox[0] is .PlayItem { .. } && s.outbox[1] is .Enqueue { after: 0, .. }
+    update(mut s, .KeepFound(.Whole, 0))
+    assert s.panel == .Keep && s.keeping.id == "22"
+    update(mut s, .OpenPage(.Artist, .Some((.Whole, 0))))
+    assert s.path[1].id == "page:artist:7"
+}
+
+test "a late page changes nothing on screen, and a silent one can be asked for again" {
+    let s = on_artist()
+    let seek = s.leaves[0].seek.clone()
+    assert !hear_changed(mut s, .Page { page: bloodson.catalog.Page { id: "page:artist:1" } })
+    assert hear_changed(mut s, .Page { page: bloodson.catalog.Page { id: seek.id(), seek: seek.clone(), trouble: "x", silent: true } })
+    s.asks.clear()
+    update(mut s, .PageAgain)
+    assert s.asks.len() == 1 && s.asks[0] is .Page { .. } && s.leaves.len() == 1 && s.leaves[0].waiting
+}
+
+test "a page never goes to a speaker as a list, and a search leaves it" {
+    let s = on_artist()
+    s.stale = true
+    hear(mut s, .Rooms { groups: s.groups.clone() })
+    assert s.outbox.len() == 1 && s.outbox[0] is .Select { .. }
+    update(mut s, .Show(.Search))
+    s.found.songs = [tune_of("11")]
+    update(mut s, .OpenPage(.Album, .Some((.Songs, 0))))
+    assert s.leaf().is_some()
+    update(mut s, .Find("moon"))
+    assert s.leaf().is_none() && s.section == .Search
+}
+
+test "a limit is kept, sent and taken away" {
+    let s = bloodson.demo.state("rooms")
+    update(mut s, .Limit(.New))
+    assert s.panel == .Limit && s.limit_new && s.limit.room == "DEMO_1"
+    update(mut s, .Limit(.Room { room: "DEMO_3" }))
+    update(mut s, .Limit(.Top { ratio: 0.15 }))
+    update(mut s, .Limit(.Save))
+    assert s.panel == .None && s.limits.len() == 1 && s.limits[0].room == "DEMO_3" && s.limits[0].top == 15
+    assert s.outbox[0] is .Limits { .. } && s.keeps[0] is .Limits { .. }
+    update(mut s, .Limit(.Open { room: "DEMO_3" }))
+    assert s.limit.top == 15 && !s.limit_new
+    update(mut s, .Limit(.Drop))
+    assert s.limits.is_empty() && s.outbox.len() == 2 && s.keeps.len() == 2
+}
+
+test "sliders stop at the limit in force" {
+    let s = home()
+    hear(mut s, .Levels { levels: [bloodson.worker.Level { uuid: "RINCON_1", volume: 40 }, bloodson.worker.Level { uuid: "RINCON_2", volume: 20 }] })
+    hear(mut s, .Caps { caps: [bloodson.limits.Cap { room: "RINCON_2", top: 15 }] })
+    update(mut s, .RoomVolume(1, 0.9))
+    assert s.level_of("RINCON_2") == .Some(15) && s.outbox[0] is .RoomVolume { level: 90, .. }
+    update(mut s, .Volume(0.55))
+    // 80 and 15 instead of 80 and 30.
+    assert s.now.volume == 48 && s.outbox[1] is .Volume { level: 55 }
+}
+
+test "an alarm over a limit is kept as it is, with a warning" {
+    let s = bloodson.demo.state("louder")
+    assert s.too_loud(s.draft).contains("Bedroom")
+    update(mut s, .SaveAlarm)
+    let .PutAlarm { alarm } = s.outbox[0] else { assert false; return }
+    assert alarm.volume == 18 && s.undo.text.contains("louder")
+    s.draft.start = "12:00:00"
+    assert s.too_loud(s.draft).is_empty()
+}
+
+test "a note about a limit does not take an undo away" {
+    let s = bloodson.demo.state("undo")
+    hear(mut s, .Held { text: "x" })
+    assert s.undo.can()
+    update(mut s, .UndoOff)
+    hear(mut s, .Held { text: "x" })
+    assert s.undo.text == "x"
+}
+
+test "the history is recorded, shown, cleared and switched off without asking a speaker" {
+    let s = home()
+    let second: u64 = 1_000_000_000
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { state: .Playing, index: 1, track: bloodson.model.Item { title: "a", uri: "u1", seconds: 200 } } })
+    listen(mut s, second, 100)
+    listen(mut s, 61 * second, 160)
+    assert s.asks.is_empty() && s.outbox.is_empty()
+    update(mut s, .Show(.History))
+    // The song that still plays is on the page, too.
+    assert s.loading && s.asks.len() == 1 && s.asks[0] is .History { ask: .Load { from: 0, live: .Some(_) } }
+    s.asks.clear()
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { state: .Playing, index: 2, track: bloodson.model.Item { title: "b", uri: "u2", seconds: 200 } } })
+    listen(mut s, 200 * second, 300)
+    assert s.asks.len() == 2 && s.asks[0] is .History { ask: .Add { .. } } && s.asks[1] is .History { ask: .Load { .. } }
+    s.asks.clear()
+    update(mut s, .ClearHistory)
+    update(mut s, .Record(false))
+    assert s.asks.len() == 2 && s.asks[0] is .History { ask: .Clear } && s.asks[1] is .History { ask: .Record { on: false } }
+    s.asks.clear()
+    listen(mut s, 400 * second, 500)
+    assert s.asks.is_empty() && s.tally.counted().is_none() && s.outbox.is_empty()
+}
+
+test "a play from the history plays again or joins the queue" {
+    let s = bloodson.demo.state("history")
+    update(mut s, .PlayRow(0))
+    update(mut s, .QueueRow(0, false))
+    assert s.outbox.len() == 2 && s.outbox[0] is .PlayItem { .. } && s.outbox[1] is .Enqueue { after: 0, .. }
+    let radio: u64 = 0
+    for i in 0..s.items.len() { if !s.past.rows[i].play.station.is_empty() { radio = i } }
+    update(mut s, .PlayRow(radio))
+    if s.outbox[2] is .PlayItem { item } { assert item.title == "Harbor FM" && item.uri.starts_with("x-rincon-mp3radio:") } else { assert false }
+    update(mut s, .OlderPlays(true))
+    let last = s.asks.len() - 1
+    assert s.asks[last] is .History { ask: .Load { from: 44, .. } }
+}

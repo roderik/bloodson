@@ -1,0 +1,59 @@
+namespace bloodson.warden
+
+priv fn room(n: u64) -> bloodson.model.Member { bloodson.model.Member { uuid: "R$n", name: "Room $n", host: "10.0.0.$n" } }
+
+/// Room `n` has the volume `level`.
+priv fn has(n: u64, level: u64) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.add_route(http.StubRoute.text(.Post, .Url { url: "http://10.0.0.$n:1400/MediaRenderer/RenderingControl/Control" }, 200, "<r><CurrentVolume>$level</CurrentVolume></r>"))
+}
+
+/// What was sent, as `address action volume`, without the questions.
+priv fn sent() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() {
+        let .Text { data } = r.body else { continue }
+        for a in ["SetVolume", "SetGroupVolume", "RampToVolume"] { if data.contains("u:$a ") { out.push("${bloodson.model.host_of(r.url)} $a ${bloodson.soap.field(data, "DesiredVolume") ?? ""}") } }
+    }
+    out
+}
+
+test "without a limit the players move the group themselves, and no room is asked" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str("<ok/>") }))
+        assert set_group("10.0.0.1", [room(1), room(2)], 60, [bloodson.limits.Cap { room: "R9", top: 5 }])?.is_empty()
+        assert sent() == ["10.0.0.1 SetGroupVolume 60"] && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "a limited room never gets more than its limit, not even for a moment" {
+    provide { http.Client.Stub(.empty()) } {
+        has(1, 40)
+        has(2, 20)
+        let caps: Vec<bloodson.limits.Cap> = [bloodson.limits.Cap { room: "R2", top: 15 }]
+        assert set_group("10.0.0.1", [room(1), room(2)], 60, caps)? == [room(2)]
+        assert sent() == ["10.0.0.1 SetVolume 80", "10.0.0.2 SetVolume 15"]
+        http.ClientStubCtrl.clear_requests()
+        // Below the limit nothing is held.
+        assert set_group("10.0.0.1", [room(1), room(2)], 15, caps)?.is_empty()
+        assert sent() == ["10.0.0.1 SetVolume 20", "10.0.0.2 SetVolume 10"]
+    }
+}
+
+test "a room alone is not asked for its volume first" {
+    provide { http.Client.Stub(.empty()) } {
+        has(1, 40)
+        let caps: Vec<bloodson.limits.Cap> = [bloodson.limits.Cap { room: "R1", top: 15 }]
+        assert set_group("10.0.0.1", [room(1)], 60, caps)? == [room(1)] && set_group("10.0.0.1", [room(1)], 10, caps)?.is_empty()
+        assert sent() == ["10.0.0.1 SetVolume 15", "10.0.0.1 SetVolume 10"] && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "a room that does not answer is left alone" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 500, body: [] }))
+        let caps: Vec<bloodson.limits.Cap> = [bloodson.limits.Cap { room: "R2", top: 15 }]
+        assert (try set_group("10.0.0.1", [room(1), room(2)], 60, caps)).is_err() && sent().is_empty()
+        has(1, 30)
+        assert set_group("10.0.0.1", [room(1), room(2)], 60, caps)?.is_empty() && sent() == ["10.0.0.1 SetVolume 60"]
+    }
+}

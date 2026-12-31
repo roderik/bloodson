@@ -4,6 +4,8 @@ namespace bloodson.demo
 
 pub const COVERS: u64 = 10
 
+priv const EVENING: bloodson.limits.Moment = bloodson.limits.Moment { day: 3, minute: 1290 }
+
 priv const SOUND: bloodson.model.Sound = bloodson.model.Sound { bass: 3, treble: -1, loudness: true, night: .Some(false), speech: .Some(true), sub: .Some(true), sub_level: 4, surround: .Some(true) }
 
 priv fn track(n: u64, title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
@@ -121,10 +123,51 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             for a in s.alarms { if a.id != id { list.push(a.clone()) } }
             bloodson.app.hear(mut s, .Alarms { list })
         }
+        // It is always Wednesday evening here.
+        .Limits { all } => { let caps = bloodson.limits.in_force(all, EVENING); bloodson.app.hear(mut s, .Caps { caps }) }
         .Inspect { member_host, .. } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: SOUND })
         _ => {}
     }
 }
+
+/// Plays the part of the lyrics service, with words made up here. One track has none, and one no times.
+pub fn sing(mut s: bloodson.app.State, song: bloodson.lyrics.Song) {
+    let words = ["The harbor hums a quarter tone", "Below the kettle and the rain", "", "I tuned the dial to anywhere", "And heard you call the tide by name", "Low, low, the lamps are swimming home", "Turn the volume down to blue", "A sleepy gull reads out the news to no one in particular but you", "", "Seven boats and none of them in tune", "Seven bells that nearly said hello", "Leave the window open for the moon", "She only knows the songs we do not know", "Low, low, the lamps are swimming home", "Turn the volume down to blue", "", "And when the static learns to swim", "I will be humming next to you"]
+    let reply = bloodson.lyrics.Reply {}
+    let step = std.num.max(song.seconds, 60) * 1000 / (words.len() + 2)
+    for i in 0..words.len() {
+        if song.title == "Copper Wire" { break }
+        reply.plain.push("${words[i]}\n")
+        let ms = step * (i + 1)
+        if song.title != "Kettle Song" { reply.timed.push("[${bloodson.model.clock(ms / 1000)}.${ms % 1000 / 100}] ${words[i]}\n") }
+    }
+    bloodson.app.hear(mut s, .Words { song: song.clone(), reply: .Some(reply) })
+}
+
+/// Plays the part of the listening history: the queue, played again and again in the last weeks.
+pub fn recall(mut s: bloodson.app.State, a: bloodson.history.Ask) {
+    let .Load { from, .. } = a else { return }
+    let all: Vec<bloodson.history.Play> = []
+    let songs = queue()
+    let rooms = ["Living room + 1", "Bedroom", "Workshop"]
+    let at = NOW - 2_400
+    for i in 0..230u64 {
+        let it = songs[(i * i + i / 3) % songs.len()]
+        let art = it.art.clone()
+        if i % 9 == 4 {
+            all.push(bloodson.history.Play { at, heard: 1_260, room: rooms[1].clone(), title: "Tide Tables", artist: "Leni Sava", album: "Harbor FM", art: "demo/7", uri: "demo:fm", station: "x-rincon-mp3radio://demo" })
+        } else {
+            all.push(bloodson.history.Play { at, heard: it.seconds, room: rooms[i / 7 % 3].clone(), title: it.title.clone(), artist: it.artist.clone(), album: it.album.clone(), art, uri: it.uri.clone(), seconds: it.seconds })
+        }
+        // An evening of music, then a pause until another day.
+        at -= if i % 8 == 7 { 70_000 + (i * 977 % 9_000).to_i64() } else { it.seconds.to_i64() + 40 }
+    }
+    let book = bloodson.history.book(move all, from, NOW) { _ => 0 }
+    bloodson.app.hear(mut s, .Past { book })
+}
+
+/// The evening of 31 December 2026, when the demo household is at home.
+priv const NOW: i64 = 1_798_747_200
 
 /// Plays the part of the music services.
 pub fn serve(mut s: bloodson.app.State, a: bloodson.clerk.Ask) {
@@ -147,6 +190,37 @@ priv fn offers() -> Vec<bloodson.services.Service> {
     let names: [(str, bloodson.services.Door); 8] = [("Cedar Radio", .Open), ("Harbor Sessions", .Open), ("Late Tape Archive", .Open), ("Public Wave", .Open), ("Lumen Music", .App), ("Papertrail Podcasts", .App), ("Tidewater", .Code), ("Vinyl Room", .Code)]
     for i in 0..names.len() { out.push(bloodson.services.Service { id: 9001 + i, name: names[i].0.clone(), door: names[i].1 }) }
     out
+}
+
+/// Plays the part of Apple's catalog. `demo/07` is the large copy of cover 7.
+pub fn look_up(mut s: bloodson.app.State, k: bloodson.catalog.Seek) {
+    let p = bloodson.catalog.Page { id: k.id(), seek: k.clone() }
+    let all = queue()
+    if k.kind == .Artist {
+        p.title = k.artist.clone()
+        for it in all { if it.artist == k.artist { p.songs.push(it.clone()) } }
+        let names = [("Low Water", "2026"), ("Nine Small Rooms", "2023"), ("Soundings", "2021"), ("The Long Field (Live)", "2018"), ("First Light, Last Bus", "2015")]
+        for i in 0..names.len() {
+            let it = track(i * 2 % COVERS, names[i].0, k.artist, names[i].0, 0)
+            it.container = true
+            p.albums.push(move it)
+            p.years.push(names[i].1.clone())
+        }
+        p.total = p.albums.len()
+    } else {
+        p.title = k.album.clone()
+        p.artist = k.artist.clone()
+        p.year = "2021"
+        let cover: u64 = 2
+        for it in all { if it.album == k.album { cover = number(it.art) } }
+        let names: [(str, u64); 7] = [("Harbor in June", 204), ("Low Tide Radio", 251), ("Kettle Song", 158), ("Ropewalk", 233), ("What the Ferry Knew", 312), ("Lamp Room", 187), ("Slack Water", 276)]
+        for n in names { p.songs.push(track(cover, n.0, k.artist, k.album, n.1)) }
+        p.art = "demo/0$cover"
+        p.whole = track(cover, k.album, k.artist, k.album, 0)
+        p.whole.id = "whole"
+        p.whole.container = true
+    }
+    bloodson.app.hear(mut s, .Page { page: p })
 }
 
 priv fn turn(mut s: bloodson.app.State, to: u64) {
@@ -245,9 +319,43 @@ pub fn state(page: str) -> bloodson.app.State {
         "scene" => { s.section = .Scenes; bloodson.app.update(mut s, .NewScene); s.name.set("Late evening"); s.scene_item = .Some(0) }
         "cast" => { s.casting = s.host.clone(); s.panel = .Output }
         "announce" => { s.section = .Rooms; bloodson.app.update(mut s, .Announce); s.name.set("Dinner is ready") }
+        "limits" | "limit" | "newlimit" | "louder" => {
+            s.section = .Rooms
+            s.limits = [
+                bloodson.limits.Limit { room: "DEMO_2", top: 30, from: 1260, until: 420 }
+                bloodson.limits.Limit { room: "DEMO_3", top: 15, from: 1170, until: 390, days: "ON_01234" }
+                bloodson.limits.Limit { room: "DEMO_4", top: 40, always: true }
+            ]
+            s.caps = bloodson.limits.in_force(s.limits, EVENING)
+            if page == "limit" { bloodson.app.update(mut s, .Limit(.Open { room: "DEMO_3" })) }
+            if page == "newlimit" { bloodson.app.update(mut s, .Limit(.New)) }
+            if page == "louder" { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.draft.start = "06:15:00"; s.panel = .Alarm }
+        }
         "command" => { bloodson.app.update(mut s, .Command); s.wish.set("harbor in the bedroom at 15") }
+        "lyrics" => {
+            s.words.open = true
+            bloodson.app.want_words(mut s)
+            s.asks.clear()
+            let song = s.words.song.clone()
+            sing(mut s, song)
+            let _ = s.words.follow(s.elapsed_ms)
+        }
+        "artist" | "album" => {
+            let kind: bloodson.catalog.Kind = if page == "artist" { .Artist } else { .Album }
+            bloodson.app.update(mut s, .OpenPage(kind, .None))
+            look_up(mut s, bloodson.catalog.seek_for(kind, s.now.track))
+            s.picked_found = .Some((.Top, 0))
+        }
         "mini" => { s.mini = true; s.menubar = true }
         "services" => s.section = .Services
+        "history" | "history-month" | "history-clear" => {
+            s.section = .History
+            recall(mut s, .Load { from: 0, live: .None })
+            s.picked = .Some(1)
+            s.past_month = page == "history-month"
+            if page == "history-clear" { s.panel = .ClearHistory }
+        }
+        "history-empty" => s.section = .History
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
         _ => {}
     }

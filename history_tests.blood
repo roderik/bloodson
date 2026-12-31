@@ -1,0 +1,244 @@
+namespace bloodson.history
+
+priv const S: u64 = 1_000_000_000
+
+priv fn song(title: str, seconds: u64) -> bloodson.player.Now {
+    bloodson.player.Now { state: .Playing, index: 1, track: bloodson.model.Item { title: title.clone(), artist: "Halden", uri: "x-sonos-http:$title", art: "/getaa?u=$title", seconds } }
+}
+
+/// Looks at `now` at second `at`, with the track at second `spot`.
+priv fn look(mut t: Tally, now: bloodson.player.Now, spot: u64, at: u64) -> Option<Play> { t.look(now, "10.0.0.1", "Kitchen", spot * 1000, at * S, at.to_i64()) }
+
+test "a track counts after 30 seconds, a short one after half" {
+    assert !counts(29_999, 200) && counts(30_000, 200)
+    assert !counts(9_999, 20) && counts(10_000, 20)
+    assert !counts(29_999, 0) && counts(30_000, 0)
+}
+
+test "a play is written once, when it ends" {
+    let t = Tally {}
+    let a = song("Glasshouse", 200)
+    assert look(mut t, a, 0, 100).is_none() && t.counted().is_none()
+    assert look(mut t, a, 29, 129).is_none() && t.counted().is_none()
+    assert look(mut t, a, 31, 131).is_none() && t.counted().is_some()
+    let .Some(p) = look(mut t, song("Saffron", 200), 0, 300) else { assert false; return }
+    assert p.title == "Glasshouse" && p.at == 100 && p.heard == 200 && p.room == "Kitchen" && p.art == "http://10.0.0.1:1400/getaa?u=Glasshouse"
+    assert look(mut t, song("Saffron", 200), 5, 305).is_none()
+}
+
+test "a skipped track does not count" {
+    let t = Tally {}
+    let _ = look(mut t, song("Glasshouse", 200), 0, 0)
+    assert look(mut t, song("Saffron", 200), 0, 20).is_none()
+}
+
+test "the sound of this computer is not a play" {
+    let t = Tally {}
+    let live = song("This computer", 0)
+    live.source = "http://10.0.0.9:5000/abc/live.wav"
+    let _ = look(mut t, live, 0, 0)
+    let _ = look(mut t, live, 90, 90)
+    assert t.counted().is_none()
+}
+
+test "only the time that plays counts" {
+    let t = Tally {}
+    let on = song("Glasshouse", 200)
+    let off = song("Glasshouse", 200)
+    off.state = .Paused
+    let _ = look(mut t, on, 0, 0)
+    let _ = look(mut t, off, 20, 20)
+    let _ = look(mut t, on, 20, 4_000)
+    assert t.heard_ms == 20_000 && t.counted().is_none()
+    let _ = look(mut t, on, 35, 4_015)
+    assert t.counted().is_some()
+}
+
+test "a seek is no listening, and going back to the start is no second play" {
+    let t = Tally {}
+    let a = song("Glasshouse", 200)
+    let _ = look(mut t, a, 0, 0)
+    let _ = look(mut t, a, 150, 5)
+    assert t.heard_ms == 5_000
+    let _ = look(mut t, a, 160, 40)
+    assert t.counted().is_some()
+    assert look(mut t, a, 0, 41).is_none() && t.heard_ms == 41_000
+}
+
+test "a repeated track is played again" {
+    let t = Tally {}
+    let a = song("Glasshouse", 200)
+    let _ = look(mut t, a, 0, 0)
+    let _ = look(mut t, a, 198, 198)
+    assert look(mut t, a, 1, 201).is_some()
+    assert t.counted().is_none() && t.play.at == 201
+}
+
+test "a track that ended unseen did not play beyond its end" {
+    let t = Tally {}
+    let _ = look(mut t, song("Glasshouse", 200), 0, 0)
+    let .Some(p) = look(mut t, song("Saffron", 200), 0, 9_000) else { assert false; return }
+    assert p.heard == 200
+}
+
+test "a room out of reach only pauses the play" {
+    let t = Tally {}
+    let a = song("Glasshouse", 200)
+    let _ = look(mut t, a, 0, 0)
+    assert t.look(a, "", "", 20_000, 20 * S, 20).is_none()
+    assert t.look(bloodson.player.Now {}, "10.0.0.1", "Kitchen", 0, 60 * S, 60).is_none()
+    let _ = look(mut t, a, 60, 60)
+    assert t.heard_ms == 20_000 && t.play.at == 0
+}
+
+test "each song on the radio is a play, and the station is what plays again" {
+    let t = Tally {}
+    let now = bloodson.player.Now { state: .Playing, source: "x-sonosapi-stream:s1?sid=254&flags=8224&sn=0", track: bloodson.model.Item { title: "Vinter", artist: "Leni Sava", album: "Harbor FM", uri: "aac://http://radio.test/a" } }
+    let _ = look(mut t, now, 0, 0)
+    let next = now.clone()
+    next.track.title = "Tide Tables"
+    let .Some(p) = look(mut t, next, 0, 240) else { assert false; return }
+    assert p.title == "Vinter" && p.heard == 240
+    assert look(mut t, now, 0, 250).is_none()
+    let it = p.again()
+    assert it.title == "Harbor FM" && it.uri == now.source && it.meta.contains("audioBroadcast") && it.meta.contains("SA_RINCON65031_<")
+}
+
+test "television sound is no music" {
+    let t = Tally {}
+    let tv = bloodson.player.Now { state: .Playing, track: bloodson.model.Item { title: "TV", uri: "x-sonos-htastream:X:spdif" } }
+    let _ = look(mut t, tv, 0, 0)
+    let _ = look(mut t, tv, 0, 900)
+    assert t.counted().is_none()
+}
+
+test "what was cleared or switched off during a song stays out" {
+    let t = Tally {}
+    let _ = look(mut t, song("Glasshouse", 200), 0, 0)
+    let _ = look(mut t, song("Glasshouse", 200), 60, 60)
+    t.forget()
+    assert look(mut t, song("Saffron", 200), 0, 200).is_none()
+    let _ = look(mut t, song("Saffron", 200), 40, 240)
+    assert t.counted().is_some()
+}
+
+// 2026-12-31 20:00 UTC
+priv const NOW: i64 = 1_798_747_200
+
+priv fn play(at: i64, title: str, artist: str, heard: u64) -> Play { Play { at, heard, title: title.clone(), artist: artist.clone(), uri: "u:$title", seconds: heard, room: "Kitchen" } }
+
+test "days follow the local clock" {
+    let late = NOW + 3 * 3600
+    let all: Vec<Play> = [play(late, "a", "x", 60), play(NOW, "b", "x", 60), play(NOW - 86_400, "c", "x", 60)]
+    let utc = book(all.clone(), 0, late, |_| 0)
+    assert utc.rows[0].day == "Today" && utc.rows[1].day == "Today" && utc.rows[2].day == "Yesterday" && utc.rows[1].time == "20:00"
+    // Two hours ahead, the last one was after midnight.
+    let east = book(all.clone(), 0, late, |_| 7_200)
+    assert east.rows[0].day == "Today" && east.rows[0].time == "01:00" && east.rows[1].day == "Yesterday" && east.rows[1].time == "22:00"
+    assert east.rows[2].day == "Wednesday 30 December 2026"
+}
+
+test "each play has the offset of its own moment" {
+    // Clocks went back one hour at NOW - 1000.
+    let b = book([play(NOW, "a", "x", 60), play(NOW - 2_000, "b", "x", 60)], 0, NOW, |at| if at < NOW - 1_000 { 7_200 } else { 3_600 })
+    assert b.rows[0].time == "21:00" && b.rows[1].time == "21:26"
+}
+
+test "the summary adds up 7 and 30 days" {
+    let all: Vec<Play> = [
+        play(NOW - 100, "Saffron", "Ines Varo", 200), play(NOW - 400, "saffron", "Ines Varo", 200), play(NOW - 86_400, "Overcast", "Halden", 100)
+        play(NOW - 6 * 86_400, "Workshop", "Halden", 300), play(NOW - 7 * 86_400, "Workshop", "Halden", 300), play(NOW - 29 * 86_400, "Old", "Halden", 50), play(NOW - 30 * 86_400, "Older", "Halden", 50)
+    ]
+    let b = book(move all, 0, NOW, |_| 0)
+    assert b.total == 7 && b.week.plays == 4 && b.week.seconds == 800 && b.month.plays == 6 && b.month.seconds == 1_150
+    assert b.week.days == [300, 0, 0, 0, 0, 100, 400] && b.week.names[6] == "Thu" && b.month.days.len() == 30 && b.month.days[0] == 50
+    assert b.week.songs[0].name == "Saffron" && b.week.songs[0].plays == 2 && b.month.artists[0] == Best { name: "Halden", who: "", plays: 4, seconds: 750 }
+}
+
+test "a station without a song is in no list of songs" {
+    let p = play(NOW, "Harbor FM", "", 900)
+    p.album = "Harbor FM"
+    p.station = "x-rincon-mp3radio://a"
+    let b = book([p], 0, NOW, |_| 0)
+    assert b.week.seconds == 900 && b.week.songs.is_empty() && b.week.artists.is_empty()
+}
+
+test "a page holds a part of the plays" {
+    let all: Vec<Play> = []
+    for i in 0..100u64 { all.push(play(NOW - i.to_i64() * 60, "t$i", "x", 60)) }
+    let b = book(all.clone(), PAGE, NOW, |_| 0)
+    assert b.rows.len() == PAGE && b.rows[0].play.title == "t$PAGE" && b.from == PAGE && b.total == 100
+    assert book(all, 500, NOW, |_| 0).from == 0 && book([], 0, NOW, |_| 0).rows.is_empty()
+}
+
+test "time reads as hours and minutes" { assert hours(59) == "0 min" && hours(3_540) == "59 min" && hours(45_600) == "12 h 40 min" }
+
+priv const FILE: str = "/app/history.jsonl"
+
+test "plays come back from the file, and only this account may read it" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer { dir.close_quiet() }
+        let file = "${dir.path()}/new/history.jsonl"
+        let l = Log { file: file.clone() }
+        let a = play(NOW, "Quote \" and\nline", "Müller", 60)
+        l.add(a)
+        l.add(play(NOW + 60, "b", "x", 60))
+        assert parse(std.sys.Fs.read(file)?.view_of()) == [a, play(NOW + 60, "b", "x", 60)]
+        if !(std.os.target() is .Windows) { assert std.sys.Fs.stat(file)?.mode.to_u64() % 512 == 0o600 }
+        l.kept = 1
+        l.slack = 0
+        l.add(play(NOW + 90, "c", "x", 60))
+        assert parse(std.sys.Fs.read(file)?.view_of()).len() == 1
+        if !(std.os.target() is .Windows) { assert std.sys.Fs.stat(file)?.mode.to_u64() % 512 == 0o600 }
+        assert l.clear() && !std.sys.Fs.exists(file)?
+    }
+}
+
+test "the file stays bounded and keeps the newest plays" {
+    provide { std.sys.MemFs } {
+        let l = Log { file: FILE, kept: 10, slack: 5 }
+        for i in 0..40u64 {
+            l.add(play(NOW + i.to_i64(), "t$i", "x", 60))
+            assert l.all().len() <= 15
+        }
+        let all = l.all()
+        assert all[all.len() - 1].title == "t39" && all[0].title == "t${40 - all.len()}"
+    }
+}
+
+test "a damaged line is left out and the next play is whole" {
+    provide { std.sys.MemFs } {
+        let good = line(play(NOW, "a", "x", 60))
+        std.sys.Fs.make_dir_all("/app")?
+        let bytes: Vec<u8> = []
+        for b in std.bytes.of_str(good) { bytes.push(b) }
+        for b in std.bytes.of_str("not json\n") { bytes.push(b) }
+        for b in std.bytes.of_str(good[0..good.len() / 2]) { bytes.push(b) }
+        // Half a character, as a write that broke off leaves it.
+        bytes.push(0xC3)
+        std.sys.Fs.write(FILE, bytes)?
+        let l = Log { file: FILE }
+        assert l.all().len() == 1
+        l.add(play(NOW + 60, "b", "x", 60))
+        let all = l.all()
+        assert all.len() == 2 && all[1].title == "b"
+    }
+}
+
+test "nonsense in a line is damage as well" {
+    assert parse(std.bytes.of_str("{\"at\":9000000000000000000,\"title\":\"a\"}\n{\"at\":-5,\"title\":\"a\"}\n{\"at\":5}\n\n")).is_empty()
+    let old = parse(std.bytes.of_str("{\"at\":5,\"title\":\"a\",\"heard\":99999999999}"))
+    assert old.len() == 1 && old[0].heard == 86_400 && old[0].station.is_empty()
+    assert line(play(NOW, "x".repeat(5_000), "", 1)).is_empty()
+}
+
+test "the switch is remembered" {
+    provide { std.sys.MemFs } {
+        assert records(FILE)
+        bloodson.memory.keep(switch_of(FILE), "off")
+        assert !records(FILE)
+        bloodson.memory.keep(switch_of(FILE), "on")
+        assert records(FILE)
+    }
+}

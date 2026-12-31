@@ -5,6 +5,7 @@ namespace bloodson.cache
 /// How many files each folder keeps; the oldest go first.
 pub const COVERS: u64 = 1500
 pub const PICTURES: u64 = 60
+pub const LYRICS: u64 = 1500
 
 /// What the window showed last.
 @derive(Eq, Show, std.Json)

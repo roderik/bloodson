@@ -1,0 +1,114 @@
+/// Draws the highest volume of rooms: the card on the Rooms page and the panel that edits one.
+namespace bloodson.view
+
+/// The limit in force on a slider that belongs to one room, as a part of the whole.
+priv fn notch(s: bloodson.app.State, uuid: str) -> Option<f32> {
+    if bloodson.limits.cap_of(s.caps, uuid) is .Some(c) { .Some(c.top.to_f32() / 100.0) } else { .None }
+}
+
+/// The same for the volume of the selected group, when it is one room.
+priv fn group_notch(s: bloodson.app.State) -> Option<f32> {
+    let all = s.members()
+    if all.len() == 1 { notch(s, all[0].uuid) } else { .None }
+}
+
+/// What a volume slider says after its name when a limit is in force.
+priv fn notch_words(s: bloodson.app.State, uuid: str) -> str {
+    if bloodson.limits.cap_of(s.caps, uuid) is .Some(c) { ", at most ${c.words()}" } else { "" }
+}
+
+priv fn group_words(s: bloodson.app.State) -> str {
+    let all = s.members()
+    if all.len() == 1 { notch_words(s, all[0].uuid) } else { "" }
+}
+
+/// The rooms with a limit, below the rooms themselves.
+priv fn limits_card(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, w: f32) {
+    v.col("limits", ui.Box { w: .Fixed { pt: w }, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 8.0) }) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            v.text("name", "Quiet hours", v.style(face(14.0, ui.FACE_SEMIBOLD, c.text)))
+            v.describe_heading()
+            v.space()
+            push(mut v, c, "new", "Limit a room…", false, .Limit(.New))
+        }
+        for i in 0..s.limits.len() {
+            let x = s.limits[i]
+            v.col_ix(i, ui.Box {}) { mut v =>
+                hairline(mut v, c, "rule")
+                v.row("row", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                    let on = bloodson.limits.cap_of(s.caps, x.room).is_some()
+                    bloodson.symbols.draw(mut v, "sym", if on { "moon.zzz.fill" } else { "moon.zzz" }, 20.0, 16.0, ui.FACE_MEDIUM, if on { c.lead } else { c.soft })
+                    say(mut v, "name", room_name(s, x.room), 140.0, 13.0, ui.FACE_MEDIUM, c.text)
+                    say(mut v, "what", if on { "${x.words()} · Now" } else { x.words() }, w - 36.0 - 160.0 - 20.0 - 90.0, 13.0, ui.FACE_REGULAR, c.soft)
+                    v.space()
+                    push(mut v, c, "edit", "Edit", false, .Limit(.Open { room: x.room.clone() }))
+                    v.describe_label("Edit the limit of ${room_name(s, x.room)}")
+                }
+            }
+        }
+        v.text("note", if s.limits.is_empty() { "Gives a room a highest volume, always or at set times. Works while Bloodson runs." } else { "Works while Bloodson runs. Other rooms than the ones you control are checked when their time starts." }, v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+        v.spacer("end", .Fill, .Fixed { pt: 8.0 })
+    }
+}
+
+/// The line in the sound panel that leads to the limit of its room.
+priv fn limit_line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    for m in s.members() {
+        if m.host != s.sound_room { continue }
+        v.row("limit", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            let own = bloodson.limits.find(s.limits, m.uuid)
+            say(mut v, "what", if own is .Some(x) { x.words() } else { "No highest volume" }, 236.0, 13.0, ui.FACE_REGULAR, c.text)
+            v.space()
+            push(mut v, c, "set", if own.is_some() { "Change…" } else { "Set limit…" }, false, .Limit(.Open { room: m.uuid.clone() }))
+        }
+    }
+}
+
+priv fn limit_slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, value: str, ratio: f32, step: f32, units: Units, change: f32 -> bloodson.app.Msg) {
+    v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.text_box("label", label, .Fixed { pt: 90.0 }, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+        slider(mut v, c, "slide", "$label $value", ratio, 200.0, step, units) { r => change(r) }
+        v.text_box("num", value, .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
+    }
+}
+
+priv fn limit_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    let x = s.limit
+    if s.limit_new {
+        let all = s.rooms()
+        v.scroll("rooms", ui.Box { h: .Fixed { pt: std.num.min(all.len(), 3).to_f32() * 34.0 + 8.0 }, style: v.style(ui.Style { radius: 10.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.all(4.0) }) }) { mut v =>
+            for m in all { choice(mut v, c, m.uuid, fit(mut v, m.name, 310.0, 13.0, ui.FACE_SEMIBOLD), m.uuid == x.room, .Limit(.Room { room: m.uuid.clone() })) }
+        }
+    }
+    limit_slider(mut v, c, "top", "At most", "${x.top}", x.top.to_f32() / 100.0, 0.01, Units {}) { r => .Limit(.Top { ratio: r }) }
+    v.row("when", ui.Box { justify: .Center, gap: 6.0 }) { mut v =>
+        segment(mut v, c, "times", "Hours", !x.always, .Limit(.Always { on: false }))
+        segment(mut v, c, "always", "Always", x.always, .Limit(.Always { on: true }))
+    }
+    if !x.always {
+        let day = Units { high: 23.75 }
+        let steps = bloodson.limits.STEPS.to_f32()
+        limit_slider(mut v, c, "from", "From", bloodson.limits.clock(x.from), x.from.to_f32() / 15.0 / steps, 1.0 / steps, day) { r => .Limit(.From { ratio: r }) }
+        limit_slider(mut v, c, "until", "Until", bloodson.limits.clock(x.until), x.until.to_f32() / 15.0 / steps, 1.0 / steps, day) { r => .Limit(.Until { ratio: r }) }
+        v.row("days", ui.Box { justify: .Center, gap: 6.0 }) { mut v =>
+            let names = ["S", "M", "T", "W", "T", "F", "S"]
+            let full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+            for k in 0..7u64 {
+                let d = (k + 1) % 7
+                let on = bloodson.model.day_on(x.days, d)
+                let base = if on { c.lead } else { c.group }
+                let st = v.style(ui.Style { corners: .Circle, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, c.text, 0.1)), pad: ui.Insets.xy(0.0, 7.0), text_align: .Some(.Center), ..face(13.0, ui.FACE_SEMIBOLD, if on { c.on_lead } else { c.text }) })
+                v.button_box("d$d", names[d], .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }, st, .Limit(.Day { day: d }))
+                v.describe_label(if on { "Starts on ${full[d]}, on" } else { "Starts on ${full[d]}, off" })
+            }
+        }
+        if x.until <= x.from { v.text_box("next", "Ends on the day after it starts.", .Fill, .Hug, v.style(ui.Style { text_align: .Some(.Center), ..face(12.0, ui.FACE_REGULAR, c.soft) })) }
+    }
+    v.text("note", "Works while Bloodson runs. It then turns the room down slowly when somebody makes it louder elsewhere.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+    v.row("end", ui.Box { gap: 8.0 }) { mut v =>
+        if bloodson.limits.find(s.limits, x.room).is_some() { push(mut v, c, "drop", "Remove limit", false, .Limit(.Drop)) }
+        v.space()
+        push(mut v, c, "no", "Cancel", false, .ClosePanel)
+        push(mut v, c, "yes", "Save", true, .Limit(.Save))
+    }
+}

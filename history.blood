@@ -1,0 +1,367 @@
+/// The listening history: what the chosen room played while Bloodson ran. It is made from what the
+/// window knows already and lives in one file of this computer, one line of JSON per play. Nothing
+/// here talks to a speaker or to a service.
+namespace bloodson.history
+
+/// Plays kept in the file. It may grow by `SLACK` before it is written again without the oldest ones.
+pub const KEPT: u64 = 20_000
+pub const SLACK: u64 = 1_000
+/// Plays on one page of the window; their covers fit in the memory it has for covers.
+pub const PAGE: u64 = 44
+/// Names in each list of the summary.
+pub const TOP: u64 = 5
+
+/// A play counts after this long, or after half of a short track.
+priv const COUNTS_MS: u64 = 30_000
+/// The longest time between two looks that is believed. A computer that slept heard nothing.
+priv const GAP_MS: u64 = 3_600_000
+priv const DAY_S: i64 = 86_400
+/// The longest line that is written, in bytes.
+priv const LINE: u64 = 4_096
+
+@derive(Eq, Show, std.Json)
+pub struct Play {
+    /// When it started, in seconds since 1970.
+    pub at: i64 = 0
+    /// Seconds it really played.
+    pub heard: u64 = 0
+    pub room: str = ""
+    pub title: str = ""
+    pub artist: str = ""
+    /// The album, or the name of the station.
+    pub album: str = ""
+    /// The whole address of the cover, as the pictures on disk are filed under it.
+    pub art: str = ""
+    pub uri: str = ""
+    /// The address of the station. Empty for everything but radio.
+    pub station: str = ""
+    pub seconds: u64 = 0
+}
+
+/// Whether `heard_ms` of a track of `seconds` is enough. Radio has no length.
+pub fn counts(heard_ms: u64, seconds: u64) -> bool { heard_ms >= if seconds == 0 { COUNTS_MS } else { std.num.min(COUNTS_MS, seconds * 500) } }
+
+/// The play going on now.
+pub struct Tally {
+    pub play: Play = Play {}
+    pub heard_ms: u64 = 0
+    /// The clock and the position in the track at the last look, and whether it played then.
+    at_ns: u64 = 0
+    seen_ms: u64 = 0
+    spot_ms: u64 = 0
+    on: bool = false
+    /// Never written, for example because the history was cleared during it.
+    skip: bool = false
+}
+
+/// The play going on, once it counts.
+pub fn Tally.counted(t: Tally) -> Option<Play> {
+    if t.skip || t.play.title.is_empty() || !counts(t.heard_ms, t.play.seconds) { return .None }
+    let out = t.play.clone()
+    out.heard = t.heard_ms / 1000
+    .Some(out)
+}
+
+/// Leaves the play going on out of the history.
+pub fn Tally.forget(mut t: Tally) { t.skip = true }
+
+/// Looks at what plays: `clock_ns` only ever runs forward and measures, `wall_s` is the date. Returns
+/// the play that has just ended, when it counts. `now` without a title, as while a room is out of
+/// reach, only pauses.
+pub fn Tally.look(mut t: Tally, now: bloodson.player.Now, host: str, room: str, elapsed_ms: u64, clock_ns: u64, wall_s: i64) -> Option<Play> {
+    let gone = if t.on && clock_ns > t.at_ns { std.num.min((clock_ns - t.at_ns) / 1_000_000, GAP_MS) } else { 0 }
+    let length = t.play.seconds * 1000
+    // A track that ended while nobody looked did not play beyond its end.
+    if length > 0 { gone = std.num.min(gone, if length > t.spot_ms { length - t.spot_ms } else { 0 }) }
+    t.heard_ms += gone
+    t.spot_ms += gone
+    t.at_ns = clock_ns
+    let x = now.track
+    // The sound of a television or of this computer has an address of its own and is no music.
+    let silent = host.is_empty() || x.title.is_empty() || x.uri.starts_with("x-sonos-htastream:") || x.uri.ends_with("/live.wav") || now.source.ends_with("/live.wav")
+    t.on = !silent && now.state == .Playing
+    if silent { return .None }
+    // The same track from its start again after it came to its end: it repeats.
+    let near_end = length > 0 && t.spot_ms + std.num.min(15_000, length / 4) >= length
+    let again = near_end && elapsed_ms < t.seen_ms && elapsed_ms < length / 2
+    let out: Option<Play> = .None
+    if again || t.play.uri != x.uri || t.play.title != x.title || t.play.artist != x.artist {
+        out = t.counted()
+        t.play = Play { at: wall_s, room: room.clone(), title: x.title.clone(), artist: x.artist.clone(), uri: x.uri.clone() }
+        t.heard_ms = 0
+        t.spot_ms = elapsed_ms
+        t.skip = false
+    } else if elapsed_ms != t.seen_ms { t.spot_ms = elapsed_ms }
+    t.seen_ms = elapsed_ms
+    // These may arrive a little later than the title.
+    t.play.seconds = x.seconds
+    if t.play.album != x.album { t.play.album = x.album.clone() }
+    if t.play.art.is_empty() && !x.art.is_empty() { t.play.art = bloodson.model.art_url(host, x.art) }
+    if x.seconds == 0 && t.play.station != now.source { t.play.station = now.source.clone() }
+    out
+}
+
+/// What plays it again: the track, or for radio the station.
+pub fn Play.again(p: Play) -> bloodson.model.Item {
+    let it = bloodson.model.Item { title: p.title.clone(), artist: p.artist.clone(), album: p.album.clone(), art: p.art.clone(), uri: p.uri.clone(), seconds: p.seconds }
+    if p.station.is_empty() { return it }
+    it.title = if p.album.is_empty() { p.title.clone() } else { p.album.clone() }
+    it.artist = ""
+    it.uri = p.station.clone()
+    it.meta = bloodson.catalog.describe(it, "R:0/0/0", "object.item.audioItem.audioBroadcast", owner(p.station))
+    it
+}
+
+/// The account line that belongs to a station of a service.
+priv fn owner(uri: str) -> str {
+    let .Some((sid, _)) = bloodson.app.account_of(uri) else {
+        return if uri.contains("sid=${bloodson.catalog.TUNEIN}&") { "SA_RINCON${bloodson.catalog.type_of(bloodson.catalog.TUNEIN)}_" } else { "RINCON_AssociatedZPUDN" }
+    }
+    let t = bloodson.catalog.type_of(sid)
+    if sid == bloodson.catalog.TUNEIN { "SA_RINCON${t}_" } else { "SA_RINCON${t}_X_#Svc$t-0-Token" }
+}
+
+// What the page shows
+
+@derive(Eq, Show)
+pub struct Row { pub day: str, pub time: str, pub play: Play }
+
+@derive(Eq, Show)
+pub struct Best { pub name: str, pub who: str, pub plays: u64, pub seconds: u64 }
+
+/// Some days up to today.
+@derive(Eq, Show)
+pub struct Sum {
+    pub seconds: u64 = 0
+    pub plays: u64 = 0
+    /// Seconds per day, the oldest first, and what each day is called.
+    pub days: Vec<u64> = []
+    pub names: Vec<str> = []
+    pub artists: Vec<Best> = []
+    pub songs: Vec<Best> = []
+}
+
+/// One page of the history with its summary.
+@derive(Eq, Show)
+pub struct Book {
+    pub rows: Vec<Row> = []
+    /// The first row is this many plays back.
+    pub from: u64 = 0
+    pub total: u64 = 0
+    pub week: Sum = Sum {}
+    pub month: Sum = Sum {}
+}
+
+/// The day a moment belongs to, counted from 1970, where clocks run `offset` seconds ahead of UTC.
+pub fn day_of(at: i64, offset: i64) -> i64 {
+    let t = at + offset
+    if t >= 0 { t / DAY_S } else { 0 }
+}
+
+/// `Today`, `Yesterday`, `Monday 28 December`, and with its year when that is another one.
+pub fn day_name(day: i64, today: i64) -> str {
+    if day == today { return "Today" }
+    if day + 1 == today { return "Yesterday" }
+    let d = std.time.civil_from_days(std.num.clamp(day, 0, FAR_DAY))
+    let year = if d.year == std.time.civil_from_days(std.num.clamp(today, 0, FAR_DAY)).year { "" } else { " ${d.year}" }
+    "${std.time.weekday_long(std.time.weekday(d))} ${d.day.to_u64()} ${std.time.month_long(d.month)}$year"
+}
+
+/// The year 2500. A date behind it is damage.
+priv const FAR_DAY: i64 = 193_600
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Makes a page from every play, the newest first, starting `from` plays back. `zone` tells how many
+/// seconds the clocks were ahead of UTC at a moment, which changes with summer time.
+pub fn book(move all: Vec<Play>, from: u64, now: i64, zone: i64 -> i64) -> Book {
+    all.sort_by { a, b => b.at.cmp(a.at) }
+    let today = day_of(now, zone(now))
+    let start = if from < all.len() { from } else { 0 }
+    let out = Book { from: start, total: all.len() }
+    for i in start..std.num.min(start + PAGE, all.len()) {
+        let local = all[i].at + zone(all[i].at)
+        out.rows.push(Row { day: day_name(day_of(local, 0), today), time: "${two(local % DAY_S / 3600)}:${two(local / 60 % 60)}", play: all[i].clone() })
+    }
+    let days: Vec<i64> = []
+    // One day more than 30, because a day can last 25 hours.
+    for p in all { if p.at < now - 31 * DAY_S { break }; days.push(day_of(p.at, zone(p.at))) }
+    out.week = sum(all, days, today, 7)
+    out.month = sum(all, days, today, 30)
+    out
+}
+
+/// Adds up the plays of the `n` days that end with `today`. `days` has the day of the newest plays.
+priv fn sum(all: Vec<Play>, days: Vec<i64>, today: i64, n: u64) -> Sum {
+    let out = Sum {}
+    let first = today - n.to_i64() + 1
+    for k in 0..n { out.days.push(0); out.names.push(short_day(first + k.to_i64(), n)) }
+    let artists: Vec<Best> = []
+    let songs: Vec<Best> = []
+    let artist_at = Map.new<str, u64>()
+    let song_at = Map.new<str, u64>()
+    for i in 0..days.len() {
+        if days[i] < first || days[i] > today { continue }
+        let p = all[i]
+        out.plays += 1
+        out.seconds += p.heard
+        out.days[(days[i] - first).to_u64()] += p.heard
+        if !p.artist.is_empty() { add(mut artists, mut artist_at, p.artist.lower(), p.artist, "", p.heard) }
+        // A station that names no song is not a song.
+        if p.station.is_empty() || p.title != p.album { add(mut songs, mut song_at, "${p.title.lower()}\n${p.artist.lower()}", p.title, p.artist, p.heard) }
+    }
+    out.artists = best(move artists)
+    out.songs = best(move songs)
+    out
+}
+
+/// `Mon` in a week, `3 Dec` in a month.
+priv fn short_day(day: i64, n: u64) -> str {
+    let d = std.time.civil_from_days(std.num.clamp(day, 0, FAR_DAY))
+    if n <= 7 { std.time.weekday_short(std.time.weekday(d)) } else { "${d.day.to_u64()} ${std.time.month_short(d.month)}" }
+}
+
+priv fn add(mut list: Vec<Best>, mut at: Map<str, u64>, key: str, name: str, who: str, heard: u64) {
+    if at.lookup(key) is .Some(i) { list[i].plays += 1; list[i].seconds += heard; return }
+    at.insert(key.clone(), list.len())
+    list.push(Best { name: name.clone(), who: who.clone(), plays: 1, seconds: heard })
+}
+
+/// Most plays first, then most time, then by name.
+priv fn best(move list: Vec<Best>) -> Vec<Best> {
+    list.sort_by { a, b => if a.plays != b.plays { b.plays.cmp(a.plays) } else if a.seconds != b.seconds { b.seconds.cmp(a.seconds) } else { a.name.cmp(b.name) } }
+    if list.len() > TOP { list.truncate(TOP) }
+    list
+}
+
+/// `12 h 40 min`, or `40 min`.
+pub fn hours(seconds: u64) -> str {
+    let m = seconds / 60
+    if m < 60 { "$m min" } else { "${m / 60} h ${m % 60} min" }
+}
+
+// The file
+
+/// Whether plays are written down; they are until it is switched off.
+pub fn records(file: str) -> bool needs { std.sys.Fs } { file.is_empty() || (std.sys.Fs.read_text(switch_of(file)) catch { _ => "" }).trim() != "off" }
+
+priv fn switch_of(file: str) -> str { "$file.switch" }
+
+/// The plays in the file, the oldest first. A line that is damaged is left out.
+pub fn parse(bytes: [u8]) -> Vec<Play> {
+    let out: Vec<Play> = []
+    let from: u64 = 0
+    for i in 0..bytes.len() + 1 {
+        if i < bytes.len() && bytes[i] != 10 { continue }
+        let line = bytes[from..i]
+        from = i + 1
+        if line.is_empty() || line.len() > LINE { continue }
+        let p = std.json.decode_bytes<Play>(line) catch { _ => continue }
+        if p.title.is_empty() || p.at < 0 || p.at / DAY_S >= FAR_DAY { continue }
+        p.heard = std.num.min(p.heard, DAY_S.to_u64())
+        out.push(move p)
+    }
+    out
+}
+
+/// One line for the file, or nothing when it would be too long.
+pub fn line(p: Play) -> str {
+    let out = std.json.encode(p)
+    out.push("\n")
+    if out.len() > LINE { "" } else { out }
+}
+
+/// The file and what is known about it without reading it again.
+pub struct Log {
+    pub file: str = ""
+    /// Lines in the file, once it was read.
+    lines: Option<u64> = .None
+    /// The last line has no end, because a write broke off.
+    torn: bool = false
+    /// Tests keep fewer.
+    pub kept: u64 = KEPT
+    pub slack: u64 = SLACK
+}
+
+fn Log.all(l: Log) -> Vec<Play> needs { std.sys.Fs } { parse((std.sys.Fs.read(l.file) catch { _ => return [] }).view_of()) }
+
+/// Writes a play at the end of the file. A failure only means that it is forgotten.
+pub fn Log.add(mut l: Log, p: Play) needs { std.sys.Fs } {
+    let text = line(p)
+    if l.file.is_empty() || text.is_empty() { return }
+    if l.lines.is_none() {
+        let bytes: Vec<u8> = std.sys.Fs.read(l.file) catch { _ => [] }
+        let n: u64 = 0
+        for b in bytes { if b == 10 { n += 1 } }
+        l.torn = !bytes.is_empty() && bytes[bytes.len() - 1] != 10
+        l.lines = .Some(n)
+    }
+    if l.torn { text = "\n$text" }
+    let done = try append(l.file, text)
+    if done is .Err(_) { l.lines = .None; return }
+    l.torn = false
+    let n = (l.lines ?? 0) + 1
+    l.lines = .Some(n)
+    if n > l.kept + l.slack { shorten(mut l) }
+}
+
+/// Only this account may read the file.
+priv const MODE: u32 = 0o600
+
+priv fn append(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.parent(file) catch { _ => "" }
+    if !dir.is_empty() { let _ = try std.sys.Fs.make_dir_all(dir) }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .Append, MODE)?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+/// Writes the file again with the newest plays only, in one step.
+priv fn shorten(mut l: Log) needs { std.sys.Fs } {
+    let all = l.all()
+    let text = ""
+    for i in (if all.len() > l.kept { all.len() - l.kept } else { 0 })..all.len() { text.push(line(all[i])) }
+    let done = try replace(l.file, text)
+    l.lines = if done.is_ok() { .Some(std.num.min(all.len(), l.kept)) } else { .None }
+}
+
+priv fn replace(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(file, MODE)?
+    let wrote = try f.write_all(std.bytes.of_str(text))
+    if wrote is .Err(e) { f.abort(); fail e }
+    f.commit()?
+}
+
+/// Deletes the file. Returns whether it is gone.
+pub fn Log.clear(mut l: Log) -> bool needs { std.sys.Fs } {
+    l.lines = .None
+    l.torn = false
+    if l.file.is_empty() { return true }
+    let _ = try std.sys.Fs.remove(l.file)
+    !(std.sys.Fs.exists(l.file) catch { _ => true })
+}
+
+/// What the window asks of the background task.
+pub enum Ask {
+    /// The page that starts `from` plays back. `live` is the play going on, which is not in the file yet.
+    Load { from: u64, live: Option<Play> }
+    Add { play: Play }
+    Clear
+    Record { on: bool }
+}
+
+pub fn step(mut l: Log, ask: Ask, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys, std.sys.Clock, std.sys.Fs } {
+    match ask {
+        .Add { play } => l.add(play)
+        .Record { on } => bloodson.memory.keep(switch_of(l.file), if on { "on" } else { "off" })
+        .Clear => if !l.clear() { let _ = out.send(.Trouble { text: "The listening history could not be deleted from this computer.", order: .None }); bloodson.wake.WakeSys.ring() }
+        .Load { from, live } => {
+            let all = l.all()
+            if live is .Some(p) { all.push(p.clone()) }
+            let now = std.time.wall_ns() / 1_000_000_000
+            let made = book(move all, from, now) { at => std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 }) catch { _ => 0 } }
+            let _ = out.send(.Past { book: made })
+            bloodson.wake.WakeSys.ring()
+        }
+    }
+}

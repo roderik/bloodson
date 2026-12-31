@@ -3,14 +3,14 @@
 namespace bloodson.app
 
 @derive(Copy, Eq, Show)
-pub enum Section { Now, Rooms, Scenes, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings }
+pub enum Section { Now, Rooms, Scenes, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings, History }
 
 pub fn section_id(s: Section) -> str {
-    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms | .Scenes => "", .Now => "Q:0" }
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms | .Scenes | .History => "", .Now => "Q:0" }
 }
 
 pub fn section_title(s: Section) -> str {
-    match s { .Now => "Now Playing", .Rooms => "Rooms", .Scenes => "Scenes", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings" }
+    match s { .Now => "Now Playing", .Rooms => "Rooms", .Scenes => "Scenes", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings", .History => "History" }
 }
 
 @derive(Eq, Show)
@@ -21,13 +21,14 @@ pub struct Crumb {
     pub item: bloodson.model.Item = bloodson.model.Item {}
 }
 
-/// A group of search results. `More` counts the services that answered.
+/// A group of search results. `More` counts the services that answered. `Top` and `Discs` are the songs
+/// and albums of the artist or album page on screen, and `Whole` is its album as one entry.
 @derive(Copy, Eq, Show)
-pub enum Shelf { Songs, Albums, Stations, More(u64) }
+pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory }
 
 pub enum Msg {
     Tick
@@ -76,6 +77,8 @@ pub enum Msg {
     Announce
     /// Plays the sound of this computer in the chosen group, or stops it.
     Cast
+    /// The highest volume of a room.
+    Limit(bloodson.limits.Edit)
     SayAll(bool)
     SayLevel(f32)
     Say
@@ -146,6 +149,10 @@ pub enum Msg {
     Quit
     /// Searches for these words.
     Find(str)
+    /// Opens the page of the artist or album of an entry, or of the playing track.
+    OpenPage(bloodson.catalog.Kind, Option<(Shelf, u64)>)
+    /// Looks the page on screen up again.
+    PageAgain
     /// Opens the front page of a music service.
     OpenService(u64)
     SignIn(u64)
@@ -172,9 +179,21 @@ pub enum Msg {
     AskRename
     RenameList
     DropList
+    /// Shows the lyrics beside the player, or what comes next. `LyricsAgain` repeats a failed lookup.
+    Lyrics
+    LyricsAgain
+    /// Plays from line `i` of the lyrics.
+    SingFrom(u64)
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
+    /// Turns to the older or the newer plays of the listening history.
+    OlderPlays(bool)
+    /// Sums up 30 days instead of 7.
+    HistoryMonth(bool)
+    /// Writes down what plays, or stops doing so.
+    Record(bool)
+    ClearHistory
 }
 
 /// Player reports are ignored for this many ticks after a change made here, so that a control does
@@ -212,6 +231,8 @@ pub struct State {
     pub elapsed_ms: u64 = 0
     pub section: Section = .Now
     pub path: Vec<Crumb> = []
+    /// The artist and album pages in `path`.
+    pub leaves: Vec<bloodson.catalog.Page> = []
     pub items: Vec<bloodson.model.Item> = []
     pub total: u64 = 0
     /// Tracks in the queue, whatever list is on screen.
@@ -283,6 +304,12 @@ pub struct State {
     /// Whether an announcement goes to every room, and how loud it is.
     pub say_all: bool = false
     pub say_level: u64 = 20
+    /// The highest volumes of rooms, the ones in force now, and the one in the panel. `limit_new` lets
+    /// the panel choose the room.
+    pub limits: Vec<bloodson.limits.Limit> = []
+    pub caps: Vec<bloodson.limits.Cap> = []
+    pub limit: bloodson.limits.Limit = bloodson.limits.Limit {}
+    pub limit_new: bool = false
     pub sleep_ms: u64 = 0
     pub sound_room: str = ""
     pub sound_name: str = ""
@@ -331,6 +358,13 @@ pub struct State {
     pub pixels_side: u64 = 0
     /// Whether the native 1 Hz clock/seek overlay is active so Runner needs no 1 Hz timer.
     pub clock_offloaded: bool = false
+    pub words: bloodson.lyrics.Board = bloodson.lyrics.Board {}
+    /// The play going on, whether plays are written down, their file, and the page on screen.
+    pub tally: bloodson.history.Tally = bloodson.history.Tally {}
+    pub record: bool = true
+    pub history: str = ""
+    pub past: bloodson.history.Book = bloodson.history.Book {}
+    pub past_month: bool = false
 }
 
 /// The list now on screen.
@@ -341,6 +375,16 @@ pub fn State.list_id(s: State) -> str {
 pub fn State.list_title(s: State) -> str {
     if s.path.is_empty() { section_title(s.section) } else { s.path[s.path.len() - 1].title.clone() }
 }
+
+/// Which of `leaves` is on screen, when it is an artist or album page.
+pub fn State.leaf(s: State) -> Option<u64> {
+    if s.path.is_empty() || s.leaves.is_empty() { return .None }
+    for i in 0..s.leaves.len() { if s.leaves[i].id == s.path[s.path.len() - 1].id { return .Some(i) } }
+    .None
+}
+
+/// Whether Now Playing itself is on screen, and not a page opened from it.
+pub fn State.on_now(s: State) -> bool { s.section == .Now && s.path.is_empty() }
 
 /// Whether folders open with one click here.
 pub fn State.browsing(s: State) -> bool { s.section == .Library || s.section == .Services || s.section == .Playlists }
@@ -438,6 +482,23 @@ pub fn turn_cover(mut s: State) {
     s.turn += 1
 }
 
+/// The song whose lyrics are on screen now, when they are.
+pub fn State.singing(s: State) -> Option<bloodson.lyrics.Song> {
+    if !s.words.open || !s.on_now() || s.mini || !s.ready() { return .None }
+    bloodson.lyrics.song_of(s.now.track)
+}
+
+/// Asks for the lyrics on screen, once per song.
+pub fn want_words(mut s: State) {
+    let .Some(song) = s.singing() else { return }
+    if s.words.song == song { return }
+    s.words.song = song.clone()
+    s.words.found = .Waiting
+    s.words.lines = []
+    s.words.line = 0
+    s.asks.push(.Words { song })
+}
+
 /// Asks for the covers of `items`, starting at the playing track.
 priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
     let list: Vec<bloodson.finder.Want> = []
@@ -462,7 +523,12 @@ priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
 }
 
 pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
-    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone(), .More(i) => if i < s.more.len() { s.more[i].items.clone() } else { [] } }
+    if k == .Top || k == .Discs || k == .Whole {
+        let .Some(at) = s.leaf() else { return [] }
+        let p = s.leaves[at]
+        return if k == .Top { p.songs.clone() } else if k == .Discs { p.albums.clone() } else if p.whole.id.is_empty() { [] } else { [p.whole.clone()] }
+    }
+    match k { .Songs => s.found.songs.clone(), .Albums => s.found.albums.clone(), .Stations => s.found.stations.clone(), .More(i) => if i < s.more.len() { s.more[i].items.clone() } else { [] }, _ => [] }
 }
 
 /// Whether half a second between redraws is enough.
@@ -541,6 +607,21 @@ priv fn select(mut s: State, i: u64) {
     let hosts = s.hosts()
                     s.clerks.push(.Meet { hosts })
     send(mut s, .Select { host, coordinator })
+    if s.section == .History { recall(mut s, 0) }
+}
+
+/// Asks for the page of the listening history that starts `from` plays back.
+pub fn recall(mut s: State, from: u64) { let live = s.tally.counted(); s.asks.push(.History { ask: .Load { from, live } }) }
+
+/// Counts the time that plays, from what the window knows already. Called whenever it wakes.
+pub fn listen(mut s: State, clock_ns: u64, wall_s: i64) {
+    if !s.record { return }
+    let was = s.tally.counted().is_some()
+    let (host, room, at) = (s.host.clone(), s.names.clone(), s.elapsed_ms)
+    let ended = s.tally.look(s.now, host, room, at, clock_ns, wall_s)
+    let new = ended.is_some() || !was && s.tally.counted().is_some()
+    if ended is .Some(play) { s.asks.push(.History { ask: .Add { play: play.clone() } }) }
+    if new && s.section == .History && s.past.from == 0 { recall(mut s, 0) }
 }
 
 /// Opens the list of the page. `kept` is true when it is on screen already and only needs a fresh look.
@@ -552,6 +633,60 @@ priv fn open(mut s: State, kept: bool) {
     s.picked = .None
     s.loading = true
     fetch(mut s)
+}
+
+/// Opens an artist or album page over what is on screen.
+priv fn open_page(mut s: State, kind: bloodson.catalog.Kind, from: Option<(Shelf, u64)>) {
+    let it = s.now.track.clone()
+    let number = ""
+    if from is .Some((k, i)) {
+        let list = s.shelf(k)
+        if i >= list.len() { return }
+        it = list[i].clone()
+        if k == .Whole && kind == .Artist { if s.leaf() is .Some(at) { number = s.leaves[at].artist_number.clone() } }
+    }
+    let seek = bloodson.catalog.seek_for(kind, it)
+    if !number.is_empty() { seek.number = number }
+    if seek.number.is_empty() && seek.near.is_empty() && (if kind == .Artist { seek.artist.is_empty() } else { seek.album.is_empty() }) { return }
+    let id = seek.id()
+    let used: Vec<str> = [id.clone()]
+    for c in s.path { used.push(c.id.clone()) }
+    s.leaves.retain { p => used.contains(p.id) }
+    s.path.push(Crumb { id, title: if kind == .Artist { "Artist" } else { "Album" } })
+    s.panel = .None
+    s.picked_found = .None
+    if s.leaf().is_some() { page_covers(mut s) } else { look_up(mut s, seek) }
+}
+
+priv fn look_up(mut s: State, seek: bloodson.catalog.Seek) {
+    let id = seek.id()
+    s.leaves.retain { p => p.id != id }
+    s.leaves.push(bloodson.catalog.Page { id, seek: seek.clone(), waiting: true })
+    let country = s.country.clone()
+    let account = s.apple.clone()
+    s.asks.push(.Page { seek: seek.clone(), country, account })
+}
+
+/// Asks for the covers the page on screen shows and the window does not hold.
+priv fn page_covers(mut s: State) {
+    let .Some(at) = s.leaf() else { return }
+    let p = s.leaves[at].clone()
+    if p.seek.kind == .Album {
+        if !p.art.is_empty() && s.asked.insert(p.art.clone()) { s.asks.push(.Large { url: p.art.clone() }) }
+        return
+    }
+    want(mut s, p.songs)
+    want(mut s, p.albums)
+}
+
+/// Goes back from an artist or album page to what lies under it.
+priv fn page_back(mut s: State) {
+    let _ = s.path.pop() catch { _ => return }
+    s.picked_found = .None
+    if s.leaf().is_some() { page_covers(mut s); return }
+    if s.section == .Search { let f = s.found.clone(); want(mut s, f.songs); want(mut s, f.albums); want(mut s, f.stations); return }
+    let kept = !s.items.is_empty()
+    open(mut s, kept)
 }
 
 /// Asks for the list on screen: from the service it belongs to, or from the player.
@@ -603,6 +738,7 @@ priv fn learn(mut s: State, uri: str) {
     if !s.apple.is_empty() { return }
     if bloodson.catalog.account_in(uri, bloodson.catalog.APPLE) is .Some(sn) {
         s.apple = sn.clone()
+        for i in 0..s.leaves.len() { bloodson.catalog.sign(mut s.leaves[i], sn) }
         // Results found before now carry no account number.
         if !s.searched.is_empty() { ask(mut s) }
     }
@@ -646,8 +782,60 @@ priv fn complain(mut s: State, text: str) {
     s.failed = .None
 }
 
+/// What the group volume becomes when `level` is asked for, with the limits in force.
+priv fn reach(s: State, level: u64) -> u64 {
+    if s.caps.is_empty() { return level }
+    let had: Vec<(str, u64)> = []
+    let all = s.members()
+    for m in all { if all.len() == 1 { had.push((m.uuid.clone(), 0)) } else if s.level_of(m.uuid) is .Some(v) { had.push((m.uuid.clone(), v)) } }
+    if had.len() != all.len() || had.is_empty() { return level }
+    let limited = false
+    for m in all { if bloodson.limits.cap_of(s.caps, m.uuid).is_some() { limited = true } }
+    if limited { bloodson.limits.average(bloodson.limits.shared(s.caps, had, level)) } else { level }
+}
+
+/// What to say when `a` rings louder than its room may be. Nothing when it does not.
+pub fn State.too_loud(s: State, a: bloodson.model.Alarm) -> str {
+    let along: Vec<str> = []
+    if a.linked { for g in s.groups { for m in g.members { if m.uuid == a.room { for x in g.members { along.push(x.uuid.clone()) } } } } }
+    let .Some(x) = bloodson.limits.clash(s.limits, a, along) else { return "" }
+    for m in s.rooms() { if m.uuid == x.room { return "This alarm is louder than ${m.name} may be then (${x.top}). Bloodson turns it down while it runs." } }
+    ""
+}
+
+/// An alarm is kept as it is set; the person only hears that it goes over a limit.
+priv fn warn(mut s: State, a: bloodson.model.Alarm) { if a.enabled && !s.too_loud(a).is_empty() { s.undo = Undo { text: "The alarm is louder than the limit of its room", left: NOTE_TICKS } } }
+
+priv fn limit(mut s: State, e: bloodson.limits.Edit) {
+    match e {
+        .New => {
+            let all = s.rooms()
+            if all.is_empty() { return }
+            // A room without a limit first.
+            let room = all[0].uuid.clone()
+            for i in 0..all.len() { let k = all.len() - 1 - i; if bloodson.limits.find(s.limits, all[k].uuid).is_none() { room = all[k].uuid.clone() } }
+            limit(mut s, .Open { room })
+            s.limit_new = true
+        }
+        .Open { room } => { s.limit = bloodson.limits.find(s.limits, room) ?? bloodson.limits.Limit { room: room.clone() }; s.limit_new = false; s.panel = .Limit }
+        // Another room brings the limit it has.
+        .Room { room } => s.limit = bloodson.limits.find(s.limits, room) ?? bloodson.limits.Limit { room: room.clone(), ..s.limit }
+        .Save => { let all = bloodson.limits.with_limit(s.limits, s.limit); keep_limits(mut s, all) }
+        .Drop => { let all = bloodson.limits.without(s.limits, s.limit.room); keep_limits(mut s, all) }
+        _ => bloodson.limits.change(mut s.limit, e)
+    }
+}
+
+priv fn keep_limits(mut s: State, all: Vec<bloodson.limits.Limit>) {
+    s.limits = all.clone()
+    s.panel = .None
+    s.keeps.push(.Limits { all: all.clone() })
+    // Not through `send`: the worker needs them also before the speakers answer.
+    s.outbox.push(.Limits { all: all.clone() })
+}
+
 priv fn set_volume(mut s: State, level: u64) {
-    s.now.volume = level
+    s.now.volume = reach(s, level)
     s.hold.volume = HOLD
     send(mut s, .Volume { level })
 }
@@ -692,6 +880,37 @@ pub fn update(mut s: State, move msg: Msg) {
         .Menubar(on) => { s.menubar = on; s.keeps.push(.Menubar { on }) }
         .Quit => s.quit = true
         .UndoOff => s.undo = Undo {}
+        .Lyrics => s.words.open = !s.words.open
+        .LyricsAgain => s.words.song = bloodson.lyrics.Song {}
+        .SingFrom(i) => {
+            if !s.ready() || s.words.found != .Timed || i >= s.words.lines.len() || s.now.track.seconds == 0 { return }
+            let to = std.num.min(s.words.lines[i].at / 1000, s.now.track.seconds)
+            s.scrub = .None
+            s.words.line = i + 1
+            s.elapsed_ms = to * 1000
+            s.hold.seek = HOLD
+            send(mut s, .Seek { seconds: to })
+        }
+        .OlderPlays(older) => {
+            let step = bloodson.history.PAGE
+            let from = if older { s.past.from + step } else if s.past.from > step { s.past.from - step } else { 0 }
+            if from < s.past.total { s.picked = .None; recall(mut s, from) }
+        }
+        .HistoryMonth(on) => s.past_month = on
+        .Record(on) => {
+            if on == s.record { return }
+            s.record = on
+            s.tally = bloodson.history.Tally {}
+            s.asks.push(.History { ask: .Record { on } })
+        }
+        .ClearHistory => {
+            s.panel = .None
+            s.past = bloodson.history.Book {}
+            if s.section == .History { s.items = []; s.total = 0; s.picked = .None }
+            // What plays now was heard before, too.
+            s.tally.forget()
+            s.asks.push(.History { ask: .Clear })
+        }
         .Undo => {
             let orders = s.undo.orders.clone()
             let scene = s.undo.scene.clone()
@@ -725,6 +944,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let coordinator = s.coordinator.clone()
             s.casts.push(.Start { host, coordinator, track: s.now.index, trial: false })
         }
+        .Limit(e) => limit(mut s, e)
         .SayAll(all) => s.say_all = all
         .SayLevel(x) => s.say_level = (std.num.clamp(x, 0.0, 1.0) * 100.0).round().to_u64()
         .Say => {
@@ -733,7 +953,8 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = .None
             s.trouble = ""
             let rooms = if s.say_all { s.rooms() } else { s.members() }
-            s.says.push(.Say { text, rooms, volume: .Some(s.say_level) })
+            let limits = s.limits.clone()
+            s.says.push(.Say { text, rooms, volume: .Some(s.say_level), limits })
         }
         .GroupRoom(i) => {
             let all = s.rooms()
@@ -752,6 +973,7 @@ pub fn update(mut s: State, move msg: Msg) {
             match sec {
                 .Services => { s.items = []; s.total = 0; let hosts = s.hosts(); s.clerks.push(.Meet { hosts }) }
                 .Search | .Settings | .Rooms | .Scenes => {}
+                .History => { s.items = []; s.total = 0; s.loading = true; recall(mut s, 0) }
                 .Alarms => send(mut s, .ListAlarms)
                 _ => { let kept = queue && s.on_queue(); open(mut s, kept) }
             }
@@ -773,7 +995,8 @@ pub fn update(mut s: State, move msg: Msg) {
             let again = s.click_left > 0 && s.picked_found == .Some((k, i))
             s.picked_found = .Some((k, i))
             s.click_left = if again { 0 } else { 2 }
-            if again { update(mut s, .PlayFound(k, i)) }
+            // An album on an artist's page opens like a folder.
+            if k == .Discs { open_page(mut s, .Album, .Some((k, i))) } else if again { update(mut s, .PlayFound(k, i)) }
         }
         .Drag(i, rows, drop) => {
             if !s.sortable() || i >= s.items.len() { return }
@@ -784,7 +1007,7 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .DragOff => s.drag = .None
         .Typing(change) => {
-            if s.section != .Search { s.section = .Search; s.path = []; s.panel = .None }
+            if s.section != .Search || !s.path.is_empty() { s.section = .Search; s.path = []; s.panel = .None }
             let _ = s.query.apply_change(change)
             if s.query.value.trim() != s.searched { s.search_wait = 2 }
         }
@@ -814,7 +1037,9 @@ pub fn update(mut s: State, move msg: Msg) {
             let version = s.update.clone()
             s.keeps.push(.Install { version })
         }
-        .Back => if !s.path.is_empty() {
+        .OpenPage(kind, from) => if s.ready() { open_page(mut s, kind, from) }
+        .PageAgain => if s.leaf() is .Some(at) { let seek = s.leaves[at].seek.clone(); look_up(mut s, seek) }
+        .Back => if s.leaf().is_some() { page_back(mut s) } else if !s.path.is_empty() {
             let _ = s.path.pop() catch { _ => return }
             open(mut s, false)
         }
@@ -1019,7 +1244,7 @@ priv fn tune(mut s: State, msg: Msg) {
             let all = s.members()
             if i >= all.len() { return }
             let volume = std.f32.round(std.num.clamp(ratio, 0.0, 1.0) * 100.0).to_u64()
-            for k in 0..s.levels.len() { if s.levels[k].uuid == all[i].uuid { s.levels[k].volume = volume } }
+            for k in 0..s.levels.len() { if s.levels[k].uuid == all[i].uuid { s.levels[k].volume = bloodson.limits.allowed(s.caps, all[i].uuid, volume) } }
             s.hold.levels = HOLD
             send(mut s, .RoomVolume { member_host: all[i].host.clone(), level: volume })
         }
@@ -1112,6 +1337,7 @@ priv fn scene(mut s: State, msg: Msg) {
                 s.loading = true
             }
             send(mut s, .Select { host: lead.host.clone(), coordinator: lead.uuid.clone() })
+            if s.section == .History { recall(mut s, 0) }
             if !x.item.title.is_empty() && playable(mut s, x.item) { send(mut s, .PlayItem { item: x.item.clone() }) }
             s.undo = Undo { text: "“${x.name}” is set", left: NOTE_TICKS }
         }
@@ -1174,14 +1400,15 @@ priv fn alarm(mut s: State, msg: Msg) {
             if i >= s.alarms.len() { return }
             s.alarms[i].enabled = !s.alarms[i].enabled
             let changed = s.alarms[i].clone()
-            send(mut s, .PutAlarm { alarm: changed })
+            send(mut s, .PutAlarm { alarm: changed.clone() })
+            warn(mut s, changed)
         }
         .AlarmBy(minutes) => s.draft.start = shifted(s.draft.start, minutes)
         .AlarmDay(d) => s.draft.days = bloodson.model.toggle_day(s.draft.days, d)
         .AlarmRoom(i) => { let all = s.rooms(); if i < all.len() { s.draft.room = all[i].uuid.clone() } }
         .AlarmVolume(r) => s.draft.volume = std.f32.round(std.num.clamp(r, 0.0, 1.0) * 100.0).to_u64()
         .AlarmLinked => s.draft.linked = !s.draft.linked
-        .SaveAlarm => { if s.saving { return }; s.saving = true; s.trouble = ""; let done = s.draft.clone(); send(mut s, .PutAlarm { alarm: done }) }
+        .SaveAlarm => { if s.saving { return }; s.saving = true; s.trouble = ""; let done = s.draft.clone(); send(mut s, .PutAlarm { alarm: done.clone() }); warn(mut s, done) }
         .DeleteAlarm => {
             s.saving = true
             let id = s.draft.id.clone()
@@ -1329,7 +1556,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
                     s.clerks.push(.Meet { hosts })
                     send(mut s, .Select { host, coordinator })
                     // The page may have changed since the start.
-                    if !s.on_queue() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
+                    if !s.on_queue() && s.leaf().is_none() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
                 }
                 return changed
             }
@@ -1395,6 +1622,22 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         }
         .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
+        .Caps { caps } => { let changed = s.caps != caps; s.caps = caps.clone(); changed }
+        .Held { text } => if s.undo.can() { false } else { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
+        .Past { book } => {
+            if s.section != .History { return false }
+            s.past = book.clone()
+            s.items = []
+            for r in book.rows { s.items.push(r.play.again()) }
+            s.total = book.total
+            s.loading = false
+            if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
+            // Only covers from disk: asking for the others would tell a service what was played.
+            let list: Vec<bloodson.finder.Want> = []
+            for r in book.rows { if !r.play.art.is_empty() && !s.asked.contains(r.play.art) { list.push(bloodson.finder.Want { url: r.play.art.clone() }) } }
+            if !list.is_empty() { s.asks.push(.Shelved { list }) }
+            true
+        }
         .Playlists { list } => { let changed = s.lists != list; s.lists = list.clone(); changed }
         .Casting { host } => { let changed = s.casting != host; s.casting = host.clone(); changed }
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
@@ -1420,6 +1663,17 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             want(mut s, found.stations)
             true
         } else { false }
+        .Page { page } => {
+            for i in 0..s.leaves.len() {
+                if s.leaves[i].id != page.id { continue }
+                s.leaves[i] = page.clone()
+                if !s.apple.is_empty() { let sn = s.apple.clone(); bloodson.catalog.sign(mut s.leaves[i], sn) }
+                if s.leaf() != .Some(i) { return false }
+                page_covers(mut s)
+                return true
+            }
+            false
+        }
         .Services { all, signed, added } => { s.services = all.clone(); s.signed = signed.clone(); s.added = added.clone(); s.changing = 0; true }
         .SignIn { id, code } => if id == 0 || id == s.signing { s.signing = id; s.sign_code = code.clone(); true } else { false }
         .Hits { term, hits } => if term == s.searched { want(mut s, hits.items); s.more.push(hits.clone()); true } else { false }
@@ -1433,6 +1687,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         } else { false }
         .UpdateNote { text } => { let visible = s.update_note != text; s.update_note = text.clone(); visible }
         .Replaced => { s.quit = true; true }
+        .Words { song, reply } => if song == s.words.song { let clock = s.now.track.seconds > 0; s.words.take(reply, clock); s.singing().is_some() } else { false }
         .Art { .. } | .Stand { .. } | .Cover { .. } => false
     }
 }

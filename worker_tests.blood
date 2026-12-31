@@ -1,0 +1,127 @@
+namespace bloodson.worker
+
+/// A clock on the wall that stands still.
+layer At(ns: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv const HOUR: i64 = 3_600_000_000_000
+
+priv fn room(n: u64) -> bloodson.model.Member { bloodson.model.Member { uuid: "R$n", name: "Room $n", host: "10.0.0.$n" } }
+
+/// Two rooms: this window controls the first one. The second may be 20 from 22:00 until 07:00, the first always 30.
+priv fn desk() -> Desk {
+    Desk {
+        host: "10.0.0.1", coordinator: "R1", members: [room(1)]
+        groups: [bloodson.model.Group { id: "1", coordinator: "R1", host: "10.0.0.1", members: [room(1)] }, bloodson.model.Group { id: "2", coordinator: "R2", host: "10.0.0.2", members: [room(2)] }]
+        limits: [bloodson.limits.Limit { room: "R2", top: 20, from: 1320, until: 420 }, bloodson.limits.Limit { room: "R1", top: 30, always: true }]
+    }
+}
+
+priv fn has(n: u64, level: u64) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.add_route(http.StubRoute.text(.Post, .Url { url: "http://10.0.0.$n:1400/MediaRenderer/RenderingControl/Control" }, 200, "<r><CurrentVolume>$level</CurrentVolume></r>"))
+}
+
+priv fn sent() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() {
+        let .Text { data } = r.body else { continue }
+        for a in ["SetVolume", "SetGroupVolume", "RampToVolume"] { if data.contains("u:$a ") { out.push("${bloodson.model.host_of(r.url)} $a ${bloodson.soap.field(data, "DesiredVolume") ?? ""}") } }
+    }
+    out
+}
+
+/// The notes about limits that the window got.
+priv fn notes(out: std.sync.Channel<News>) -> Vec<str> {
+    let all: Vec<str> = []
+    while (out.try_recv()) is .Ok(n) { if n is .Held { text } { all.push(text.clone()) } }
+    all
+}
+
+test "every volume order is held at the limit of its room, and the window hears it once" {
+    let out = std.sync.Channel.unbounded<News>()
+    defer { std.sync.Channel.release(move out) }
+    provide { http.Client.Stub(.empty()), bloodson.wake.WakeSys, At(23 * HOUR) } {
+        has(1, 10)
+        has(2, 10)
+        let d = desk()
+        obey(mut d, out, .Volume { level: 70 })?
+        obey(mut d, out, .RoomVolume { member_host: "10.0.0.2", level: 70 })?
+        obey(mut d, out, .Glide { member_host: "10.0.0.2", level: 70 })?
+        assert sent() == ["10.0.0.1 SetVolume 30", "10.0.0.2 SetVolume 20", "10.0.0.2 RampToVolume 20"]
+        tell_held(mut d, out)
+        assert notes(out) == ["Room 1 and Room 2 go no louder than their limits"]
+        obey(mut d, out, .RoomVolume { member_host: "10.0.0.2", level: 80 })?
+        tell_held(mut d, out)
+        assert notes(out).is_empty()
+        // Below the limit and up again: worth a word.
+        obey(mut d, out, .RoomVolume { member_host: "10.0.0.2", level: 5 })?
+        obey(mut d, out, .RoomVolume { member_host: "10.0.0.2", level: 80 })?
+        tell_held(mut d, out)
+        assert notes(out) == ["Room 2: at most 20 until 07:00"]
+    }
+}
+
+test "outside the quiet time an order goes out as it is" {
+    let out = std.sync.Channel.unbounded<News>()
+    defer { std.sync.Channel.release(move out) }
+    provide { http.Client.Stub(.empty()), bloodson.wake.WakeSys, At(12 * HOUR) } {
+        has(2, 10)
+        let d = desk()
+        obey(mut d, out, .RoomVolume { member_host: "10.0.0.2", level: 70 })?
+        assert sent() == ["10.0.0.2 SetVolume 70"] && d.held.is_empty()
+    }
+}
+
+test "when a quiet time starts a loud room goes down slowly, and is asked once" {
+    let out = std.sync.Channel.unbounded<News>()
+    defer { std.sync.Channel.release(move out) }
+    provide { http.Client.Stub(.empty()) } {
+        has(1, 25)
+        has(2, 45)
+        let d = desk()
+        provide { bloodson.wake.WakeSys, At(21 * HOUR) } { watch(mut d, out) }
+        assert d.caps.len() == 1 && sent().is_empty() && http.ClientStubCtrl.request_count() == 1
+        http.ClientStubCtrl.clear_requests()
+        provide { bloodson.wake.WakeSys, At(21 * HOUR) } { watch(mut d, out) }
+        assert http.ClientStubCtrl.request_count() == 0
+        provide { bloodson.wake.WakeSys, At(22 * HOUR) } { watch(mut d, out); watch(mut d, out) }
+        assert sent() == ["10.0.0.2 RampToVolume 20"] && http.ClientStubCtrl.request_count() == 2
+        assert notes(out) == ["Room 2 goes down to 20 until 07:00"]
+        provide { bloodson.wake.WakeSys, At(7 * HOUR) } { watch(mut d, out) }
+        assert d.caps.len() == 1 && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "a room turned up elsewhere is lowered when its level is read, once per way down" {
+    let out = std.sync.Channel.unbounded<News>()
+    defer { std.sync.Channel.release(move out) }
+    provide { http.Client.Stub(.empty()), bloodson.wake.WakeSys, At(12 * HOUR) } {
+        has(1, 55)
+        let d = desk()
+        levels(mut d, out)
+        levels(mut d, out)
+        assert sent() == ["10.0.0.1 RampToVolume 30"]
+        // It arrived, and somebody turns it up again.
+        ease(mut d, out, "R1", 30)
+        levels(mut d, out)
+        assert sent().len() == 2
+        assert notes(out) == ["Room 1 goes down to 30", "Room 1 goes down to 30"]
+    }
+}
+
+test "without limits nothing is asked, sent or said" {
+    let out = std.sync.Channel.unbounded<News>()
+    defer { std.sync.Channel.release(move out) }
+    provide { http.Client.Stub(.empty()), bloodson.wake.WakeSys, At(23 * HOUR) } {
+        has(1, 55)
+        let d = desk()
+        d.limits.clear()
+        levels(mut d, out)
+        assert sent().is_empty() && notes(out).is_empty() && http.ClientStubCtrl.request_count() == 2
+        assert limited(mut d, "10.0.0.2", 90) == 90
+    }
+}

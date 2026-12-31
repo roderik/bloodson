@@ -26,6 +26,10 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
   <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
 </picture>
 
+### Sing along
+
+The speech bubble on Now Playing swaps what comes next for the lyrics. The line that is sung lights up and stays in view; click a line to play from there. Lyrics without times just scroll. They come from [LRCLIB](https://lrclib.net), a free collection that anyone can add to, and are asked for only while you have them open.
+
 ### Edit playlists and favorites
 
 Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
@@ -48,6 +52,12 @@ Which services you added is kept on the speakers, so every computer with Bloodso
   <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
   <img src="docs/search-light.png" alt="Search results: songs, albums and radio">
 </picture>
+
+### Open an artist or an album
+
+Click the artist or the album under the title on Now Playing, or select a search result and press **Open artist** or **Open album**. An artist's page has the most played songs and the albums, newest first. An album's page has every track in order: play all of it, add it to the queue or keep it in a playlist. Esc goes back.
+
+The pages come from Apple Music's public catalog. Music from other services is looked up there by name, and Bloodson says so when nothing matches. Playing from a page uses the Apple Music account on your speakers.
 
 ### Control every room
 
@@ -99,6 +109,12 @@ Pick **This computer's sound** in the room menu at the bottom left, and every so
 
 macOS asks once for permission to record the sound. On Linux it needs `parec`, from the package `pulseaudio-utils`. Like announcements, it listens for the speaker only while it runs.
 
+### Keep the nights quiet
+
+Give a room a highest volume, always or in quiet hours on the days you choose, under **Quiet hours** on the Rooms page or in the sound settings of a room. The volume slider shows the limit. Everything Bloodson sends keeps to it: sliders, keys, scenes, announcements, the command line and agents. An alarm over the limit is saved as you set it, with a warning.
+
+This works while Bloodson runs. When somebody makes a room you control louder elsewhere, Bloodson turns it down slowly. Other rooms are checked once, when their quiet time starts. When it ends, the volume stays as it is. Limits stay on this computer.
+
 ### Set the whole evening with one click
 
 A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.
@@ -107,6 +123,12 @@ A scene keeps which rooms play together, how loud each one is, and what should p
   <source media="(prefers-color-scheme: dark)" srcset="docs/scenes-dark.png">
   <img src="docs/scenes-light.png" alt="Three scenes with their rooms, volumes and music">
 </picture>
+
+### Look back at what played
+
+**History** lists what played while Bloodson ran, day by day, with the time and the room. Play a song again or add it to the queue. On top are the hours, artists and songs of the last 7 or 30 days. A song counts after 30 seconds, or after half of a short one. On the radio every song is noted, and playing it again starts the station.
+
+Bloodson controls one room or group at a time, so the history has what that room played. It keeps the last 20,000 plays in one file on this computer. Clear it, or switch it off, on the page itself.
 
 ### Keep it small
 
@@ -190,13 +212,17 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 | To | What | When |
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
+| Apple | The number of a track, album or artist, or their names, and your country | You open an artist or album page |
 | TuneIn | Search words | You search |
 | A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
+| LRCLIB | Title, artist, album and length of the playing track | The lyrics are open, once per track. Replies stay on your computer |
 | GitHub | A request for the latest version | Every hour |
+
+The listening history stays on this computer, in a file that only your account can read. Bloodson sends it nowhere, and opening the page asks no service for anything. Searching for a song from it is a search like any other.
 
 ## Good to know
 
-- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, and other models.
+- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: quiet hours, grouping several rooms, home cinema sound, and other models.
 - Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
 - Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.

@@ -38,6 +38,7 @@ pub fn glyph(name: str) -> str {
         "forward.fill" => "\u{e160}"
         "shuffle" => "\u{e15e}"
         "repeat" => "\u{e146}"
+        "clock.arrow.circlepath" => "\u{e1f5}"
         "repeat.1" => "\u{e1fd}"
         "minus.circle" => "\u{e07e}"
         "line.3.horizontal" => "\u{e115}"

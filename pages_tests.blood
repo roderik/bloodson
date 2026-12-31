@@ -1,0 +1,89 @@
+namespace bloodson.catalog
+
+priv const ALBUM: str = "{\"results\":[{\"wrapperType\":\"collection\",\"collectionId\":22,\"artistId\":7,\"collectionName\":\"Workshop\",\"artistName\":\"Halden\",\"releaseDate\":\"2019-03-01T08:00:00Z\",\"artworkUrl100\":\"https://art.test/100x100bb.jpg\"},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":13,\"collectionId\":22,\"trackName\":\"Overcast\",\"artistName\":\"Halden\",\"discNumber\":2,\"trackNumber\":1},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":12,\"collectionId\":22,\"trackName\":\"Pine\",\"artistName\":\"Halden\",\"discNumber\":1,\"trackNumber\":2},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":11,\"collectionId\":22,\"trackName\":\"Copper Wire\",\"artistName\":\"Halden\",\"discNumber\":1,\"trackNumber\":1}]}"
+priv const SONGS: str = "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":7,\"artistName\":\"Halden\"},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":13,\"trackName\":\"Overcast\"},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":14,\"trackName\":\"Overcast (Live)\"},{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":11,\"trackName\":\"Copper Wire\"}]}"
+priv const ALBUMS: str = "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":7,\"artistName\":\"Halden\"},{\"wrapperType\":\"collection\",\"collectionId\":22,\"collectionName\":\"Workshop\",\"releaseDate\":\"2019-03-01T08:00:00Z\"},{\"wrapperType\":\"collection\",\"collectionId\":24,\"collectionName\":\"Sawdust\",\"releaseDate\":\"2024-10-01T07:00:00Z\"},{\"wrapperType\":\"collection\",\"collectionId\":21,\"collectionName\":\"First\",\"releaseDate\":\"2011-01-01T08:00:00Z\"}]}"
+
+priv fn reply(url: str, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on(.Get, .Url { url: url.clone() }, 200, body) }
+
+test "an album page has its tracks in order, across discs" {
+    let p = album_page(Page {}, ALBUM, "3")
+    assert p.title == "Workshop" && p.artist == "Halden" && p.artist_number == "7" && p.year == "2019"
+    assert p.songs.len() == 3 && p.songs[0].id == "11" && p.songs[1].id == "12" && p.songs[2].id == "13"
+    assert p.whole.uri == "x-rincon-cpcontainer:1004206calbum%3a22?sid=204&flags=8300&sn=3" && p.art == "https://art.test/600x600bb.jpg"
+}
+
+test "an artist page has each song once and the newest album first" {
+    let p = artist_page(Page {}, SONGS, ALBUMS, "3")
+    assert p.title == "Halden" && p.songs.len() == 2 && p.songs[0].id == "13" && p.songs[1].id == "11"
+    assert p.albums.len() == 3 && p.albums[0].title == "Sawdust" && p.albums[2].title == "First"
+    assert p.years == ["2024", "2019", "2011"] && p.total == 3
+}
+
+test "a track of the queue leads to its album by number" {
+    let it = bloodson.model.Item { artist: "Halden", album: "Workshop", uri: "x-sonosapi-hls-static:song%3a11?sid=204&flags=8232&sn=3" }
+    let k = seek_for(.Album, it)
+    assert k.near == "11" && k.number == ""
+    provide { http.Client.Stub(.empty()) } {
+        reply(lookup_url("11", "", 0, "US"), "{\"results\":[{\"wrapperType\":\"track\",\"trackId\":11,\"artistId\":7,\"collectionId\":22}]}")
+        reply(lookup_url("22", "song", 200, "US"), ALBUM)
+        let p = page(k, "US", "3")
+        assert p.title == "Workshop" && p.id == k.id() && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "an album in the results names its own number" {
+    let it = bloodson.model.Item { title: "Workshop", artist: "Halden", container: true, uri: "x-rincon-cpcontainer:1004206calbum%3a22?sid=204&flags=8300&sn=3" }
+    assert seek_for(.Album, it).number == "22"
+    let artist = seek_for(.Artist, it)
+    assert artist.number == "" && artist.near == "22" && album_in("x-other:album%3a22?sid=9&sn=1") == ""
+}
+
+test "music of another service is found by name" {
+    provide { http.Client.Stub(.empty()) } {
+        reply(apple_url("Halden", "musicArtist", "US"), "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":5,\"artistName\":\"Halden Trio\"},{\"wrapperType\":\"artist\",\"artistId\":7,\"artistName\":\"HALDEN\"}]}")
+        reply(lookup_url("7", "song", 50, "US"), SONGS)
+        reply(lookup_url("7", "album", 200, "US"), ALBUMS)
+        let p = page(Seek { artist: "Halden feat. Ines Varo" }, "US", "")
+        assert p.title == "Halden" && p.albums.len() == 3 && p.trouble == ""
+    }
+}
+
+test "a number Apple no longer knows falls back to the name" {
+    provide { http.Client.Stub(.empty()) } {
+        reply(lookup_url("99", "", 0, "US"), "{\"results\":[]}")
+        reply(apple_url("Halden Workshop", "album", "US"), ALBUM)
+        reply(lookup_url("22", "song", 200, "US"), ALBUM)
+        assert page(Seek { kind: .Album, near: "99", artist: "Halden", album: "Workshop" }, "US", "").title == "Workshop"
+    }
+}
+
+test "nothing found and no answer are told apart" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str("{\"results\":[]}") }))
+        let none = page(Seek { kind: .Album, artist: "Halden", album: "Workshop" }, "US", "")
+        assert none.trouble == "Nothing found for the album “Workshop” by Halden" && !none.silent
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 503 }))
+        assert page(Seek { artist: "Halden" }, "US", "").silent
+    }
+}
+
+test "only a close match counts" {
+    let artists = "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":5,\"artistName\":\"North\"},{\"wrapperType\":\"artist\",\"artistId\":6,\"artistName\":\"The North and Pine\"}]}"
+    assert closest_artist(artists, "North & Pine") == "6" && closest_artist(artists, "Northern") == "" && closest_artist(artists, "") == ""
+    let albums = "{\"results\":[{\"wrapperType\":\"collection\",\"collectionId\":1,\"artistId\":5,\"artistName\":\"North\",\"collectionName\":\"Soundings\"},{\"wrapperType\":\"collection\",\"collectionId\":2,\"artistId\":7,\"artistName\":\"Halden\",\"collectionName\":\"Soundings (Deluxe Edition)\"}]}"
+    assert closest_album(albums, "Soundings", "Halden") == "2" && closest_album(albums, "Soundings", "Ines Varo") == ""
+    assert closest_album(albums, "Soundings", "") == "1" && closest_album(albums, "Sound", "North") == ""
+}
+
+test "names are compared without capitals and punctuation" {
+    assert plain("The Quiet Mile!") == "quiet mile" && plain("Don’t  Stop") == plain("Don't Stop") && plain("...") == ""
+    assert lead("Halden feat. Ines Varo") == "Halden" && lead("North & Pine") == "North & Pine"
+}
+
+test "entries found early get the account number later" {
+    let p = album_page(Page {}, ALBUM, "")
+    sign(mut p, "4")
+    sign(mut p, "5")
+    assert p.songs[0].uri.ends_with("&sn=4") && p.whole.uri.ends_with("&sn=4")
+}
