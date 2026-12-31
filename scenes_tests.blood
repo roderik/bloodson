@@ -1,0 +1,33 @@
+namespace bloodson.scenes
+
+priv fn room(n: str) -> bloodson.model.Member { bloodson.model.Member { uuid: n.clone(), name: n.clone(), host: "h$n" } }
+
+priv fn group(lead: str, names: Vec<str>) -> bloodson.model.Group {
+    let members: Vec<bloodson.model.Member> = []
+    for n in names { members.push(room(n)) }
+    bloodson.model.Group { id: lead.clone(), coordinator: lead.clone(), host: "h$lead", members }
+}
+
+test "a scene puts the leading room first" {
+    let x = capture("Evening", "B", [room("A"), room("B")], [bloodson.worker.Level { uuid: "A", volume: 12 }])
+    assert x.rooms == ["B", "A"] && x.levels == [.None, .Some(12)]
+}
+
+test "a scene joins who is missing and sends the others off" {
+    let x = Scene { name: "s", rooms: ["A", "C"], levels: [.Some(20), .Some(10)] }
+    let .Some((lead, orders)) = stage(x, [group("A", ["A", "B"]), group("C", ["C"])]) else { assert false; return }
+    assert lead.uuid == "A" && orders.len() == 4
+    assert orders[0] is .RoomVolume { member_host: "hA", level: 20 }
+    assert orders[2] is .Leave { member_host: "hB", .. }
+    assert orders[3] is .Join { member_host: "hC", coordinator: "A" }
+}
+
+test "a scene led by a room that follows another one" {
+    let x = Scene { name: "s", rooms: ["B", "A"], levels: [.None, .None] }
+    let .Some((_, orders)) = stage(x, [group("A", ["A", "B"])]) else { assert false; return }
+    assert orders.len() == 2 && orders[0] is .Leave { member_host: "hB", .. } && orders[1] is .Join { member_host: "hA", coordinator: "B" }
+}
+
+test "a scene with every room out of reach does nothing" {
+    assert stage(Scene { name: "s", rooms: ["Z"], levels: [.None] }, [group("A", ["A"])]).is_none()
+}

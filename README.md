@@ -18,7 +18,7 @@ Bloodson is an independent project. It is not made, endorsed or supported by Son
 
 ### Edit the queue
 
-Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard.
+Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard. Removed something by mistake? Undo it within ten seconds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/queue-dark.png">
@@ -43,9 +43,33 @@ A volume for each room. Tick the rooms that should play together, read what will
   <img src="docs/rooms-light.png" alt="Rooms with their own volume, and buttons to join or leave">
 </picture>
 
+### Type what should happen
+
+Press ⌘K, or Ctrl K, and write it: `jazz in the kitchen at 20`, `bedroom 12`, `sleep 45`. It finds favorites, rooms, scenes, pages and player controls.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/command-dark.png">
+  <img src="docs/command-light.png" alt="The command field, with the words “harbor in the bedroom at 15” understood as playing a favorite">
+</picture>
+
+### Set the whole evening with one click
+
+A scene keeps which rooms play together, how loud each one is, and what should play. Scenes stay on this computer.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/scenes-dark.png">
+  <img src="docs/scenes-light.png" alt="Three scenes with their rooms, volumes and music">
+</picture>
+
+### Keep it small
+
+On a Mac, swap the window for a mini player that stays on top and takes its colours from the cover. The menu bar item plays, pauses and skips.
+
+<img src="docs/mini.png" width="436" alt="The mini player: cover, title, position, controls and volume">
+
 ### Tune the sound, wake up, fall asleep
 
-Bass, treble, loudness and crossfade. Alarms per room and day. A sleep timer.
+Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and subwoofer where a room has them. Alarms per room and day. A sleep timer.
 
 | | |
 |---|---|

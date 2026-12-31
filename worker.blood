@@ -28,7 +28,9 @@ pub enum Order {
     Save { title: str }
     RoomVolume { member_host: str, level: u64 }
     /// Asks for the sound settings of one room.
-    Inspect { member_host: str }
+    Inspect { member_host: str, sub: bool }
+    Extra { member_host: str, extra: bloodson.model.Extra, value: i64 }
+    ListFavorites
     Bass { member_host: str, level: i64 }
     Treble { member_host: str, level: i64 }
     Loudness { member_host: str, on: bool }
@@ -58,6 +60,7 @@ pub enum News {
     Levels { levels: Vec<Level> }
     Sound { member_host: str, sound: bloodson.model.Sound }
     Sleep { left: u64 }
+    Favorites { list: Vec<bloodson.model.Item> }
     Alarms { list: Vec<bloodson.model.Alarm> }
     Found { term: str, found: bloodson.catalog.Found }
     /// A later version is downloaded and verified.
@@ -165,6 +168,7 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             if batch[i] is .Volume { .. } && batch[i + 1] is .Volume { .. } { continue }
             if batch[i] is .Seek { .. } && batch[i + 1] is .Seek { .. } { continue }
             if batch[i] is .RoomVolume { member_host: a, .. } && batch[i + 1] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
+            if batch[i] is .Extra { extra: .SubLevel, .. } && batch[i + 1] is .Extra { extra: .SubLevel, .. } { continue }
             if batch[i] is .Bass { .. } && batch[i + 1] is .Bass { .. } { continue }
             if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
@@ -218,7 +222,9 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         }
         .Save { title } => bloodson.control.save(h, title)?
         .RoomVolume { member_host, level } => bloodson.control.set_room_volume(member_host, level)?
-        .Inspect { member_host } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host)? })
+        .Inspect { member_host, sub } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host, sub)? })
+        .Extra { member_host, extra, value } => bloodson.control.set_extra(member_host, extra, value)?
+        .ListFavorites => tell(out, .Favorites { list: bloodson.player.browse(if h.is_empty() { d.seed.clone() } else { h.clone() }, "FV:2", 0, LIST_MAX)?.items })
         .Bass { member_host, level } => bloodson.control.set_bass(member_host, level)?
         .Treble { member_host, level } => bloodson.control.set_treble(member_host, level)?
         .Loudness { member_host, on } => bloodson.control.set_loudness(member_host, on)?

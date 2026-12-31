@@ -4,6 +4,8 @@ namespace bloodson.demo
 
 pub const COVERS: u64 = 10
 
+priv const SOUND: bloodson.model.Sound = bloodson.model.Sound { bass: 3, treble: -1, loudness: true, night: .Some(false), speech: .Some(true), sub: .Some(true), sub_level: 4, surround: .Some(true) }
+
 priv fn track(n: u64, title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
     bloodson.model.Item { title: title.clone(), artist: artist.clone(), album: album.clone(), seconds, uri: "demo:$title", art: "demo/$n" }
 }
@@ -106,7 +108,7 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             for a in s.alarms { if a.id != id { list.push(a.clone()) } }
             bloodson.app.hear(mut s, .Alarms { list })
         }
-        .Inspect { member_host } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: bloodson.model.Sound { bass: 3, treble: -1, loudness: true } })
+        .Inspect { member_host, .. } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: SOUND })
         _ => {}
     }
 }
@@ -150,8 +152,13 @@ pub fn state(page: str) -> bloodson.app.State {
     }
     let s = bloodson.app.State {
         searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), queued: items.len(), items
-        apple: "1", alarms_known: true, sound_known: true, sound_room: "demo1", sound_name: "Living room"
-        sound: bloodson.model.Sound { bass: 3, treble: -1, loudness: true }
+        names: "Living room and Kitchen", apple: "1", alarms_known: true, sound_known: true, sound_room: "demo1", sound_name: "Living room"
+        sound: SOUND, favorites: shelf("FV:2")
+        scenes: [
+            bloodson.scenes.Scene { name: "Dinner", rooms: ["DEMO_1", "DEMO_2"], levels: [.Some(22), .Some(18)], item: track(5, "Harbor Jazz", "Radio", "", 0) }
+            bloodson.scenes.Scene { name: "Good morning", rooms: ["DEMO_2", "DEMO_3"], levels: [.Some(15), .Some(10)], item: track(3, "Workshop", "Halden", "", 0) }
+            bloodson.scenes.Scene { name: "Whole house", rooms: ["DEMO_1", "DEMO_2", "DEMO_3", "DEMO_4"], levels: [.Some(30), .Some(28), .Some(12), .Some(34)] }
+        ]
         levels: [bloodson.worker.Level { uuid: "DEMO_1", volume: 38 }, bloodson.worker.Level { uuid: "DEMO_2", volume: 26 }]
         groups: [
             bloodson.model.Group { id: "1", coordinator: "DEMO_1", host: "demo1", members: [room(1, "Living room"), room(2, "Kitchen")] }
@@ -180,6 +187,10 @@ pub fn state(page: str) -> bloodson.app.State {
         "away" => { s.away = "Living room + 1"; s.host = ""; let _ = s.groups.remove(0) catch { _ => return s } }
         "save" => { s.section = .Queue; s.panel = .Save }
         "undo" => { s.section = .Queue; bloodson.app.update(mut s, .RemoveRow(4)) }
+        "scenes" => s.section = .Scenes
+        "scene" => { s.section = .Scenes; bloodson.app.update(mut s, .NewScene); s.name.set("Late evening"); s.scene_item = .Some(0) }
+        "command" => { bloodson.app.update(mut s, .Command); s.wish.set("harbor in the bedroom at 15") }
+        "mini" => { s.mini = true; s.menubar = true }
         "services" => s.section = .Services
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
         _ => {}

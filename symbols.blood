@@ -47,6 +47,14 @@ pub fn glyph(name: str) -> str {
         "ellipsis" => "\u{e0b6}"
         "antenna.radiowaves.left.and.right" => "\u{e404}"
         "square.stack.3d.up" => "\u{e529}"
+        "sparkles" => "\u{e412}"
+        "trash" => "\u{e18e}"
+        "plus" => "\u{e13d}"
+        "pip.enter" => "\u{e3af}"
+        "command" => "\u{e09a}"
+        "quote.bubble" => "\u{e349}"
+        "person" => "\u{e19f}"
+        "square.stack" => "\u{e494}"
         _ => ""
     }
 }

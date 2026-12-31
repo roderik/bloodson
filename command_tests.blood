@@ -1,0 +1,29 @@
+namespace bloodson.command
+
+test "typed words are taken apart" {
+    assert read("Jazz in the Kitchen at 20") == Wish { what: "jazz", place: "kitchen", level: .Some(20) }
+    assert read("play harbor in bedroom") == Wish { what: "harbor", place: "bedroom" }
+    assert read("20") == Wish { level: .Some(20) }
+    assert read("volume 35%") == Wish { what: "volume", level: .Some(35) } || read("volume 35%") == Wish { level: .Some(35) }
+    assert read("sleep 45") == Wish { what: "sleep 45" }
+    assert read("play") == Wish { what: "play" }
+    assert read("") == Wish {}
+}
+
+test "a favorite in another room at a volume" {
+    let s = bloodson.demo.state("")
+    let all = rows(s, "harbor in the bedroom at 15")
+    assert all[0].title == "Play Harbor Jazz in Bedroom at 15"
+    assert all[0].acts[0] is .PickRoom(1) && all[0].acts[1] is .Volume(_) && all[0].acts[2] is .PlayFavorite(_)
+}
+
+test "a room with a number sets its volume" {
+    let s = bloodson.demo.state("")
+    let all = rows(s, "workshop 12")
+    assert all[0].title == "Set the volume in Workshop at 12"
+}
+
+test "anything else can be searched for" {
+    let all = rows(bloodson.demo.state(""), "zzz")
+    assert all.len() == 1 && all[0].acts[0] is .Find(_)
+}

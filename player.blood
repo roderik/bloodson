@@ -223,13 +223,27 @@ priv fn level(doc: str, tag: str) -> i64 {
     std.num.parse_i64((bloodson.soap.field(doc, tag) ?? "0").trim()) catch { _ => 0 }
 }
 
-/// Sound settings of the room at `member_host`; crossfade belongs to the group, so it is asked of `host`.
-pub fn sound(host: str, member_host: str) -> bloodson.model.Sound needs { http.Client } fails { Error } {
+/// A home cinema setting, or `None` when the room refuses the question because it has no such thing.
+priv fn extra(member_host: str, e: bloodson.model.Extra) -> Option<i64> needs { http.Client } {
+    let doc = call(member_host, .Rendering, "GetEQ", [instance(), bloodson.soap.arg("EQType", e.word())]) catch { _ => return .None }
+    .Some(level(doc, "CurrentValue"))
+}
+
+priv fn on(v: Option<i64>) -> Option<bool> { if v is .Some(n) { .Some(n != 0) } else { .None } }
+
+/// Sound settings of the room at `member_host`; crossfade belongs to the group, so it is asked of
+/// `host`. Players without a subwoofer still answer for one, so `sub` says whether there is any.
+pub fn sound(host: str, member_host: str, sub: bool) -> bloodson.model.Sound needs { http.Client } fails { Error } {
     bloodson.model.Sound {
         bass: level(call(member_host, .Rendering, "GetBass", [instance()])?, "CurrentBass")
         treble: level(call(member_host, .Rendering, "GetTreble", [instance()])?, "CurrentTreble")
         loudness: number(call(member_host, .Rendering, "GetLoudness", [instance(), bloodson.soap.arg("Channel", "Master")])?, "CurrentLoudness") == 1
         crossfade: number(call(host, .Transport, "GetCrossfadeMode", [instance()])?, "CrossfadeMode") == 1
+        night: on(extra(member_host, .Night))
+        speech: on(extra(member_host, .Speech))
+        surround: on(extra(member_host, .Surround))
+        sub: if sub { on(extra(member_host, .Sub)) } else { .None }
+        sub_level: if sub { extra(member_host, .SubLevel) ?? 0 } else { 0 }
     }
 }
 

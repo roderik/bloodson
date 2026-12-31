@@ -2,7 +2,7 @@
 namespace bloodson.keeper
 
 /// `Follow` changes the channel for good and checks it at once.
-pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Quit }
+pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Scenes { all: Vec<bloodson.scenes.Scene> }, Menubar { on: bool }, Quit }
 
 /// The remembered channel. Without one, a nightly build follows nightlies and a release does not.
 pub fn follows_nightly(file: str) -> bool needs { std.sys.Fs } {
@@ -10,13 +10,19 @@ pub fn follows_nightly(file: str) -> bool needs { std.sys.Fs } {
     match text.trim() { "nightly" => true, "stable" => false, _ => bloodson.version.BUILD > 0 }
 }
 
-/// Looks for updates until told to quit. `file` keeps the channel.
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str) needs { std.sys.Process, std.sys.Fs } {
+/// Whether the menu bar item shows; it does until it is switched off.
+pub fn shows_menubar(file: str) -> bool needs { std.sys.Fs } { file.is_empty() || (std.sys.Fs.read_text(file) catch { _ => "" }).trim() != "off" }
+
+/// Looks for updates until told to quit. `file` keeps the channel, `scenes` the scenes and `menubar`
+/// whether the menu bar item shows.
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str, scenes: str, menubar: str) needs { std.sys.Process, std.sys.Fs } {
     let nightly = follows_nightly(file)
     let wait = bloodson.update.FIRST_CHECK_S
     loop {
         match asks.recv_timeout(wait * 1_000_000_000) {
             .Ok(.Quit) => return
+            .Ok(.Scenes { all }) => { bloodson.scenes.save(scenes, all); continue }
+            .Ok(.Menubar { on }) => { bloodson.memory.keep(menubar, if on { "on" } else { "off" }); continue }
             .Ok(.Install { version }) => {
                 let done = try bloodson.update.install(version)
                 match done {

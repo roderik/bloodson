@@ -3,14 +3,14 @@
 namespace bloodson.app
 
 @derive(Copy, Eq, Show)
-pub enum Section { Now, Rooms, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings }
+pub enum Section { Now, Rooms, Scenes, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings }
 
 pub fn section_id(s: Section) -> str {
-    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms => "", .Now => "Q:0" }
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms | .Scenes => "", .Now => "Q:0" }
 }
 
 pub fn section_title(s: Section) -> str {
-    match s { .Now => "Now Playing", .Rooms => "Rooms", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings" }
+    match s { .Now => "Now Playing", .Rooms => "Rooms", .Scenes => "Scenes", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings" }
 }
 
 @derive(Eq, Show)
@@ -22,7 +22,7 @@ pub enum Shelf { Songs, Albums, Stations }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command }
 
 pub enum Msg {
     Tick
@@ -103,6 +103,30 @@ pub enum Msg {
     /// Follows nightly builds, or stable releases only.
     Nightly(bool)
     InstallUpdate
+    Night
+    Speech
+    Surround
+    Sub
+    SubLevel(f32)
+    NewScene
+    /// The favorite a new scene starts with; none keeps the music.
+    SceneItem(Option<u64>)
+    SaveScene
+    PlayScene(u64)
+    DropScene(u64)
+    PlayFavorite(u64)
+    /// Opens the command field. `Wish` is typing in it, `Do` runs suggestion `i`.
+    Command
+    Wish(ui.FieldChange)
+    WishBy(i64)
+    Do(u64)
+    DoPicked
+    /// Swaps the window for the mini player, or brings the window back.
+    Mini(bool)
+    Menubar(bool)
+    Quit
+    /// Searches for these words.
+    Find(str)
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
@@ -121,7 +145,9 @@ priv fn down(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
 pub const TICK_MS: i64 = 250
 
 /// What just happened, shown for a while. `orders` take it back; without any it only informs.
-pub struct Undo { pub text: str = "", pub orders: Vec<bloodson.worker.Order> = [], pub left: u64 = 0 }
+pub struct Undo { pub text: str = "", pub orders: Vec<bloodson.worker.Order> = [], pub scene: Option<(u64, bloodson.scenes.Scene)> = .None, pub left: u64 = 0 }
+
+pub fn Undo.can(u: Undo) -> bool { u.orders.len() > 0 || u.scene.is_some() }
 
 /// Ticks an undo stays on offer, and a plain note stays readable.
 priv const UNDO_TICKS: u64 = 40
@@ -217,6 +243,19 @@ pub struct State {
     /// An alarm is on its way; its editor closes when the speakers have it.
     pub saving: bool = false
     pub undo: Undo = Undo {}
+    pub scenes: Vec<bloodson.scenes.Scene> = []
+    /// The household's favorites, for scenes and the command field.
+    pub favorites: Vec<bloodson.model.Item> = []
+    pub scene_item: Option<u64> = .None
+    pub wish: ui.TextField = ui.TextField {}
+    pub wish_at: u64 = 0
+    pub mini: bool = false
+    pub menubar: bool = false
+    /// The cover for the mini player, a window of its own, and the pixels to make it from.
+    pub mini_art: ui.ImageId = ui.ImageId.none()
+    pub mini_glow: ui.ImageId = ui.ImageId.none()
+    pub pixels: Vec<u8> = []
+    pub pixels_side: u64 = 0
 }
 
 /// The list now on screen.
@@ -475,10 +514,15 @@ pub fn update(mut s: State, move msg: Msg) {
             s.hold = Holds { play: down(s.hold.play), volume: down(s.hold.volume), mode: down(s.hold.mode), seek: down(s.hold.seek), levels: down(s.hold.levels) }
         }
         .Dismiss => { s.trouble = ""; s.failed = .None }
+        .Mini(on) => { s.mini = on && std.os.target() is .MacOs; s.panel = .None }
+        .Menubar(on) => { s.menubar = on; s.keeps.push(.Menubar { on }) }
+        .Quit => s.quit = true
         .UndoOff => s.undo = Undo {}
         .Undo => {
             let orders = s.undo.orders.clone()
+            let scene = s.undo.scene.clone()
             s.undo = Undo {}
+            if scene is .Some((i, x)) { s.scenes.insert(std.num.min(i, s.scenes.len()), x.clone()) catch { _ => return }; keep_scenes(mut s) }
             if s.ready() { for o in orders { send(mut s, o.clone()) } }
         }
         .Again => {
@@ -506,7 +550,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = .None
             if !s.ready() { return }
             match sec {
-                .Search | .Services | .Settings | .Rooms => {}
+                .Search | .Services | .Settings | .Rooms | .Scenes => {}
                 .Alarms => send(mut s, .ListAlarms)
                 _ => { let kept = queue && s.on_queue(); open(mut s, kept) }
             }
@@ -589,6 +633,10 @@ pub fn update(mut s: State, move msg: Msg) {
             if i < list.len() && s.ready() { enqueue(mut s, list[i], next) }
         }
         .NewAlarm | .EditAlarm(_) | .SwitchAlarm(_) | .AlarmBy(_) | .AlarmDay(_) | .AlarmRoom(_) | .AlarmVolume(_) | .AlarmLinked | .SaveAlarm | .DeleteAlarm => if s.ready() { alarm(mut s, msg) }
+        .NewScene | .SceneItem(_) | .SaveScene | .PlayScene(_) | .DropScene(_) => scene(mut s, msg)
+        .Command | .Wish(_) | .WishBy(_) | .Do(_) | .DoPicked | .Find(_) => wish(mut s, move msg)
+        .PlayFavorite(i) => if i < s.favorites.len() && s.ready() { let item = s.favorites[i].clone(); if playable(mut s, item) { send(mut s, .PlayItem { item }) } }
+        .Night | .Speech | .Surround | .Sub | .SubLevel(_) => if s.ready() && s.sound_known { cinema(mut s, msg) }
         .RoomVolume(_, _) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
         _ => if s.ready() { transport(mut s, msg) }
     }
@@ -664,7 +712,7 @@ priv fn tune(mut s: State, msg: Msg) {
             s.sound_name = all[i].name.clone()
             s.sound_known = false
             s.panel = .Sound
-            send(mut s, .Inspect { member_host: all[i].host.clone() })
+            send(mut s, .Inspect { member_host: all[i].host.clone(), sub: all[i].sub })
         }
         .Bass(r) => if s.sound_known && step_of(r) != s.sound.bass { s.sound.bass = step_of(r); send(mut s, .Bass { member_host, level: step_of(r) }) }
         .Treble(r) => if s.sound_known && step_of(r) != s.sound.treble { s.sound.treble = step_of(r); send(mut s, .Treble { member_host, level: step_of(r) }) }
@@ -674,6 +722,106 @@ priv fn tune(mut s: State, msg: Msg) {
             s.sleep_ms = minutes * 60_000
             s.panel = .None
             send(mut s, .Sleep { seconds: minutes * 60 })
+        }
+        _ => {}
+    }
+}
+
+/// Home cinema settings. Only those the room has can change.
+priv fn cinema(mut s: State, msg: Msg) {
+    let member_host = s.sound_room.clone()
+    match msg {
+        .Night => if s.sound.night is .Some(on) { s.sound.night = .Some(!on); send(mut s, .Extra { member_host, extra: .Night, value: if on { 0 } else { 1 } }) }
+        .Speech => if s.sound.speech is .Some(on) { s.sound.speech = .Some(!on); send(mut s, .Extra { member_host, extra: .Speech, value: if on { 0 } else { 1 } }) }
+        .Surround => if s.sound.surround is .Some(on) { s.sound.surround = .Some(!on); send(mut s, .Extra { member_host, extra: .Surround, value: if on { 0 } else { 1 } }) }
+        .Sub => if s.sound.sub is .Some(on) { s.sound.sub = .Some(!on); send(mut s, .Extra { member_host, extra: .Sub, value: if on { 0 } else { 1 } }) }
+        .SubLevel(r) => {
+            let level = std.f32.round(std.num.clamp(r, 0.0, 1.0) * 30.0).to_i64() - 15
+            if s.sound.sub.is_some() && level != s.sound.sub_level { s.sound.sub_level = level; send(mut s, .Extra { member_host, extra: .SubLevel, value: level }) }
+        }
+        _ => {}
+    }
+}
+
+priv fn keep_scenes(mut s: State) { let all = s.scenes.clone(); s.keeps.push(.Scenes { all }) }
+
+priv fn scene(mut s: State, msg: Msg) {
+    match msg {
+        .NewScene => if s.ready() {
+            s.name = ui.TextField {}
+            s.scene_item = .None
+            s.panel = .Scene
+            send(mut s, .ListFavorites)
+        }
+        .SceneItem(i) => s.scene_item = i
+        .SaveScene => {
+            let name = s.name.value.trim().clone()
+            if name.is_empty() || !s.ready() { return }
+            let fresh = bloodson.scenes.capture(name, s.coordinator, s.members(), s.levels)
+            if s.scene_item is .Some(i) { if i < s.favorites.len() { fresh.item = s.favorites[i].clone() } }
+            s.scenes.push(move fresh)
+            s.panel = .None
+            keep_scenes(mut s)
+        }
+        .DropScene(i) => {
+            let gone = s.scenes.remove(i) catch { _ => return }
+            s.undo = Undo { text: "Removed “${gone.name}”", scene: .Some((i, gone.clone())), left: UNDO_TICKS }
+            keep_scenes(mut s)
+        }
+        .PlayScene(i) => {
+            if i >= s.scenes.len() || s.stale { return }
+            let x = s.scenes[i].clone()
+            let .Some((lead, orders)) = bloodson.scenes.stage(x, s.groups) else { complain(mut s, "None of the rooms in “${x.name}” is in reach."); return }
+            for o in orders { send(mut s, o.clone()) }
+            if lead.uuid != s.coordinator {
+                s.coordinator = lead.uuid.clone()
+                s.host = lead.host.clone()
+                s.away = ""
+                s.names = lead.name.clone()
+                s.now = bloodson.player.Now {}
+                s.items = []
+                s.total = 0
+                s.queued = 0
+                s.levels = []
+                s.loading = true
+            }
+            send(mut s, .Select { host: lead.host.clone(), coordinator: lead.uuid.clone() })
+            if !x.item.title.is_empty() && playable(mut s, x.item) { send(mut s, .PlayItem { item: x.item.clone() }) }
+            s.undo = Undo { text: "“${x.name}” is set", left: NOTE_TICKS }
+        }
+        _ => {}
+    }
+}
+
+/// The command field.
+priv fn wish(mut s: State, move msg: Msg) {
+    match msg {
+        .Command => {
+            if s.panel == .Command { s.panel = .None; return }
+            if s.panel != .None { return }
+            s.wish = ui.TextField {}
+            s.wish_at = 0
+            s.panel = .Command
+            if s.favorites.is_empty() && !s.groups.is_empty() { send(mut s, .ListFavorites) }
+        }
+        .Wish(change) => { let _ = s.wish.apply_change(change); s.wish_at = 0 }
+        .WishBy(step) => {
+            let n = bloodson.command.rows(s, s.wish.value).len().to_i64()
+            if n > 0 { s.wish_at = ((s.wish_at.to_i64() + step + n) % n).to_u64() }
+        }
+        .DoPicked => { let i = s.wish_at; wish(mut s, .Do(i)) }
+        .Do(i) => {
+            let all = bloodson.command.rows(s, s.wish.value)
+            if i >= all.len() { return }
+            s.panel = .None
+            for m in all[i].acts { update(mut s, m.clone()) }
+        }
+        .Find(words) => {
+            s.panel = .None
+            s.section = .Search
+            s.path = []
+            s.query.set(words)
+            ask(mut s)
         }
         _ => {}
     }
@@ -895,6 +1043,7 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
         }
         .Cleared { items, track, play } => if !items.is_empty() { offer(mut s, "Cleared ${items.len()} tracks", [.Restore { items: items.clone(), at: 0, track, play }]) }
         .Note { text } => s.undo = Undo { text: text.clone(), left: NOTE_TICKS }
+        .Favorites { list } => s.favorites = list.clone()
         .Levels { levels } => if s.hold.levels == 0 { s.levels = levels.clone() }
         .Sound { member_host, sound } => if member_host == s.sound_room { s.sound = sound; s.sound_known = true }
         .Sleep { left } => s.sleep_ms = left * 1000

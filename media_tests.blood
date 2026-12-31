@@ -20,3 +20,11 @@ test "nothing is shown without a track" {
 }
 
 test "only a jump in time is reported" { assert !jumped(1000, 1250) && jumped(5000, 1000) && jumped(1000, 9000) }
+
+test "a quarter picture averages" {
+    let side: u64 = 8
+    let big: Vec<u8> = []
+    for i in 0..side * side { let v: u8 = if i % 2 == 0 { 0 } else { 200 }; for _ in 0..4u64 { big.push(v) } }
+    let small = bloodson.quarter(big, side)
+    assert small.len() == 16 && small[0] == 100 && bloodson.quarter(big, 9).is_empty()
+}

@@ -33,6 +33,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `catalog.blood`, `finder.blood` | Search |
 | `worker.blood` | The background task that owns speaker traffic |
 | `app.blood` | State, and how messages and news change it |
+| `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |
 | `view.blood`, `window.blood`, `look.blood` | Drawing, the main loop, following the system appearance |
 | `symbols.blood`, `media.blood` | Icons on each system, media keys and Now Playing |
 | `cache.blood`, `memory.blood` | Covers, the last view and settings on disk |

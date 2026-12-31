@@ -1,0 +1,109 @@
+/// The command field: a few typed words become things to do, such as `jazz in the kitchen at 20`.
+namespace bloodson.command
+
+/// One suggestion. Its messages run in order.
+pub struct Row { pub symbol: str, pub title: str, pub hint: str, pub acts: Vec<bloodson.app.Msg> }
+
+/// Typed words taken apart: what, where and how loud.
+@derive(Eq, Show)
+pub struct Wish { pub what: str = "", pub place: str = "", pub level: Option<u64> = .None }
+
+/// How many suggestions show at most.
+pub const SHOWN: u64 = 7
+
+priv fn small(text: str) -> str { text.lower() }
+
+/// `jazz in the kitchen at 20` is jazz, kitchen, 20. `kitchen 20` leaves the place for `rows` to see.
+pub fn read(text: str) -> Wish {
+    let words: Vec<str> = []
+    for w in small(text).split(" ") { if !w.trim().is_empty() { words.push(w.trim().clone()) } }
+    let out = Wish {}
+    if words.len() > 0 {
+        let last = words[words.len() - 1].replace("%", "")
+        let number: Option<u64> = try std.num.parse_u64(last)
+        if number is .Some(n) {
+            if n <= 100 && (words.len() == 1 || words[0] != "sleep") {
+                out.level = .Some(n)
+                let _ = words.pop() catch { _ => return out }
+                if words.len() > 0 && (words[words.len() - 1] == "at" || words[words.len() - 1] == "volume" || words[words.len() - 1] == "to") { let _ = words.pop() catch { _ => return out } }
+            }
+        }
+    }
+    let cut = words.len()
+    for i in 0..words.len() { if words[i] == "in" && i + 1 < words.len() { cut = i } }
+    for i in 0..words.len() {
+        if i < cut { if i > 0 || words[i] != "play" || words.len() == 1 { if !out.what.is_empty() { out.what.push(" ") }; out.what.push(words[i]) } }
+        else if i > cut && !(i == cut + 1 && words[i] == "the" && i + 1 < words.len()) { if !out.place.is_empty() { out.place.push(" ") }; out.place.push(words[i]) }
+    }
+    out
+}
+
+/// The group that `place` names, by the start of a room's name first and then by any part of it.
+priv fn where_is(s: bloodson.app.State, place: str) -> Option<u64> {
+    if place.is_empty() { return .None }
+    for i in 0..s.groups.len() { for m in s.groups[i].members { if small(m.name).starts_with(place) { return .Some(i) } } }
+    for i in 0..s.groups.len() { for m in s.groups[i].members { if small(m.name).contains(place) { return .Some(i) } } }
+    .None
+}
+
+priv fn row(symbol: str, title: str, hint: str, move acts: Vec<bloodson.app.Msg>) -> Row { Row { symbol: symbol.clone(), title: title.clone(), hint: hint.clone(), acts: move acts } }
+
+/// The suggestions for what is typed, best first.
+pub fn rows(s: bloodson.app.State, text: str) -> Vec<Row> {
+    let w = read(text)
+    let out: Vec<Row> = []
+    let what = w.what.clone()
+    let room = where_is(s, w.place)
+    if !w.place.is_empty() && room.is_none() { what = small(text.trim()) }
+    // `kitchen 20`: the only words name a room.
+    if room.is_none() && w.level.is_some() && !what.is_empty() { room = where_is(s, what); if room.is_some() { what = "" } }
+    let tail = ""
+    if room is .Some(i) { tail.push(" in ${s.groups[i].label()}") }
+    if w.level is .Some(n) { tail.push(" at $n") }
+    if what.is_empty() {
+        if w.level is .Some(n) { out.push(row("speaker.wave.2.fill", "Set the volume$tail", "Volume", around(s, room, w.level, .None))) }
+        else if room is .Some(i) { out.push(row("hifispeaker.fill", "Control ${s.groups[i].label()}", "Room", [.PickRoom(i), .ClosePanel])) }
+    }
+    let plain = room.is_none() && w.level.is_none()
+    for i in 0..s.scenes.len() {
+        if plain && hit(s.scenes[i].name, what) { out.push(row("sparkles", s.scenes[i].name, "Scene", [.PlayScene(i), .ClosePanel])) }
+    }
+    if !what.is_empty() {
+        for i in 0..s.favorites.len() {
+            if hit(s.favorites[i].title, what) { out.push(row("star", "Play ${s.favorites[i].title}$tail", "Favorite", around(s, room, w.level, .Some(i)))) }
+        }
+    }
+    if plain {
+        let on = s.now.state == .Playing || s.now.state == .Busy
+        if s.ready() {
+            if hit("play pause stop", what) { out.push(row(if on { "pause.fill" } else { "play.fill" }, if on { "Pause" } else { "Play" }, "Player", [.PlayPause, .ClosePanel])) }
+            if hit("next track skip", what) { out.push(row("forward.fill", "Next track", "Player", [.Next, .ClosePanel])) }
+            if hit("previous track back", what) { out.push(row("backward.fill", "Previous track", "Player", [.Previous, .ClosePanel])) }
+            if hit("shuffle", what) { out.push(row("shuffle", if s.now.mode.shuffle { "Turn shuffle off" } else { "Shuffle" }, "Player", [.Shuffle, .ClosePanel])) }
+            if hit("mute unmute", what) { out.push(row("speaker.slash.fill", if s.now.muted { "Unmute" } else { "Mute" }, "Player", [.Mute, .ClosePanel])) }
+            if what.starts_with("sleep") {
+                let n = std.num.parse_u64(what.replace("sleep", "").trim()) catch { _ => 30 }
+                if n > 0 && n <= 720 { out.push(row("moon.zzz.fill", "Stop the music after $n minutes", "Sleep timer", [.SleepAfter(n), .ClosePanel])) }
+            }
+        }
+        for i in 0..s.groups.len() { if !s.is_current(s.groups[i]) && hit(s.groups[i].label(), what) { out.push(row("hifispeaker.fill", "Control ${s.groups[i].label()}", "Room", [.PickRoom(i), .ClosePanel])) } }
+        let pages: [(bloodson.app.Section, str); 10] = [(.Now, "waveform"), (.Queue, "list.bullet"), (.Favorites, "star"), (.Playlists, "music.note.list"), (.Library, "books.vertical"), (.Rooms, "hifispeaker.2"), (.Scenes, "sparkles"), (.Alarms, "alarm"), (.Services, "link"), (.Settings, "gearshape")]
+        for p in pages { let title = bloodson.app.section_title(p.0); if hit(title, what) { out.push(row(p.1, "Go to $title", "Page", [.Show(p.0)])) } }
+    }
+    if out.len() > SHOWN - 1 { out.truncate(SHOWN - 1) }
+    if !what.is_empty() { out.push(row("magnifyingglass", "Search for “$what”", "Apple Music and radio", [.Find(what.clone())])) }
+    out
+}
+
+/// Whether `what` starts a word of `name`. Nothing typed matches everything.
+priv fn hit(name: str, what: str) -> bool { let n = small(name); what.is_empty() || n.starts_with(what) || n.contains(" $what") }
+
+priv fn around(s: bloodson.app.State, room: Option<u64>, level: Option<u64>, favorite: Option<u64>) -> Vec<bloodson.app.Msg> {
+    let out: Vec<bloodson.app.Msg> = []
+    if room is .Some(i) { if !s.is_current(s.groups[i]) { out.push(.PickRoom(i)) } }
+    // Quiet first, so that new music never starts at the old volume.
+    if level is .Some(n) { out.push(.Volume(n.to_f32() / 100.0)) }
+    if favorite is .Some(i) { out.push(.PlayFavorite(i)) }
+    out.push(.ClosePanel)
+    out
+}

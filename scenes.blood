@@ -1,0 +1,69 @@
+/// Scenes: rooms, their volumes and, when wanted, a favorite to start, kept under one name. They live
+/// in a file of this computer; the speakers know nothing about them.
+namespace bloodson.scenes
+
+@derive(Eq, Show, std.Json)
+pub struct Scene {
+    pub name: str = ""
+    /// The first room leads the group.
+    pub rooms: Vec<str> = []
+    /// One volume per room; nothing where it was not known.
+    pub levels: Vec<Option<u64>> = []
+    /// What starts playing. Without a title the rooms keep the music of the first one.
+    pub item: bloodson.model.Item = bloodson.model.Item {}
+}
+
+pub fn load(file: str) -> Vec<Scene> needs { std.sys.Fs } {
+    if file.is_empty() { return [] }
+    let text = std.sys.Fs.read_text(file) catch { _ => return [] }
+    let all = std.json.decode<Vec<Scene>>(text) catch { _ => return [] }
+    all.retain { x => !x.name.is_empty() && !x.rooms.is_empty() && x.rooms.len() == x.levels.len() }
+    all
+}
+
+pub fn save(file: str, all: Vec<Scene>) needs { std.sys.Fs } { bloodson.memory.keep(file, std.json.encode(all)) }
+
+/// The rooms and volumes of the group led by `coordinator`, as a scene.
+pub fn capture(name: str, coordinator: str, members: Vec<bloodson.model.Member>, levels: Vec<bloodson.worker.Level>) -> Scene {
+    let out = Scene { name: name.clone() }
+    for lead in [true, false] {
+        for m in members {
+            if (m.uuid == coordinator) != lead { continue }
+            let level: Option<u64> = .None
+            for l in levels { if l.uuid == m.uuid { level = .Some(l.volume) } }
+            out.rooms.push(m.uuid.clone())
+            out.levels.push(level)
+        }
+    }
+    out
+}
+
+/// The orders that set the rooms up, and the room that leads. Rooms out of reach are left out; with
+/// none in reach there is nothing to do. Volumes go down before anything plays.
+pub fn stage(x: Scene, groups: Vec<bloodson.model.Group>) -> Option<(bloodson.model.Member, Vec<bloodson.worker.Order>)> {
+    let here: Vec<bloodson.model.Member> = []
+    let out: Vec<bloodson.worker.Order> = []
+    for i in 0..x.rooms.len() {
+        for g in groups { for m in g.members {
+            if m.uuid != x.rooms[i] { continue }
+            here.push(m.clone())
+            if x.levels[i] is .Some(level) { out.push(.RoomVolume { member_host: m.host.clone(), level }) }
+        } }
+    }
+    if here.is_empty() { return .None }
+    let lead = here[0].clone()
+    let along: Vec<str> = []
+    for g in groups {
+        let inside = false
+        for m in g.members { if m.uuid == lead.uuid { inside = true } }
+        if !inside { continue }
+        // A room that follows another one steps out first and starts a group of its own.
+        if g.coordinator != lead.uuid { out.push(.Leave { member_host: lead.host.clone(), own: lead.uuid.clone(), heir: .None }); continue }
+        for m in g.members {
+            if m.uuid == lead.uuid { continue }
+            if x.rooms.contains(m.uuid) { along.push(m.uuid.clone()) } else { out.push(.Leave { member_host: m.host.clone(), own: m.uuid.clone(), heir: .None }) }
+        }
+    }
+    for m in here { if m.uuid != lead.uuid && !along.contains(m.uuid) { out.push(.Join { member_host: m.host.clone(), coordinator: lead.uuid.clone() }) } }
+    .Some((lead, out))
+}

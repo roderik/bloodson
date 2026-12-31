@@ -17,7 +17,7 @@ pub fn main() -> u8 {
             if i + 2 < args.len() { bloodson.look.LookSys.pose(if args[i + 2] == "dark" { 2 } else { 1 }) }
             return window(bloodson.demo.state(if i + 1 < args.len() { args[i + 1].clone() } else { "" }), .None, symbol_file)
         }
-        let (file, channel) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel") } else { ("", "") }
+        let (file, channel, scenes, menubar) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel", "$dir/scenes.json", "$dir/menubar") } else { ("", "", "", "") }
         let cache = bloodson.memory.cache_folder()
         let lines = Lines {
             orders: std.sync.Channel.unbounded<bloodson.worker.Order>(), asks: std.sync.Channel.unbounded<bloodson.finder.Ask>()
@@ -27,8 +27,8 @@ pub fn main() -> u8 {
         scope {
             let worker = fork { bloodson.worker.run(lines.orders, lines.news, file, cache) }
             let finder = fork { bloodson.finder.run(lines.asks, lines.news, cache) }
-            let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news, channel) }
-            let s = bloodson.app.State { country: bloodson.look.country(), nightly: bloodson.keeper.follows_nightly(channel) }
+            let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news, channel, scenes, menubar) }
+            let s = bloodson.app.State { country: bloodson.look.country(), nightly: bloodson.keeper.follows_nightly(channel), scenes: bloodson.scenes.load(scenes), menubar: bloodson.keeper.shows_menubar(menubar) }
             if bloodson.cache.recall(cache) is .Some(last) { bloodson.app.resume(mut s, last) }
             code = window(move s, .Some(lines), symbol_file)
             let _ = lines.orders.send(.Quit)

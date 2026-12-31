@@ -143,6 +143,10 @@ pub fn set_loudness(member_host: str, on: bool) needs { http.Client } fails { bl
     run(member_host, .Rendering, "SetLoudness", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredLoudness", flag(on))])?
 }
 
+pub fn set_extra(member_host: str, e: bloodson.model.Extra, value: i64) needs { http.Client } fails { bloodson.player.Error } {
+    run(member_host, .Rendering, "SetEQ", [bloodson.soap.arg("EQType", e.word()), bloodson.soap.arg("DesiredValue", "$value")])?
+}
+
 priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
 
 /// Creates the alarm when it has no id yet, and updates it otherwise.

@@ -2,7 +2,13 @@
 namespace bloodson.model
 
 @derive(Eq, Show, std.Json)
-pub struct Member { pub uuid: str, pub name: str, pub host: str }
+pub struct Member {
+    pub uuid: str
+    pub name: str
+    pub host: str
+    /// Whether a subwoofer belongs to the room.
+    pub sub: bool = false
+}
 
 /// Rooms that play together. Playback and group volume calls go to `host`, the coordinator.
 @derive(Eq, Show, std.Json)
@@ -133,6 +139,7 @@ pub fn parse_topology(doc: str) -> Vec<Group> {
                     let last = groups.len() - 1
                     let m = Member {
                         uuid: attr(token, buf, "UUID"), name: attr(token, buf, "ZoneName"), host: host_of(attr(token, buf, "Location"))
+                        sub: attr(token, buf, "HTSatChanMapSet").contains(":SW") || attr(token, buf, "ChannelMapSet").contains(":SW")
                     }
                     if m.uuid == groups[last].coordinator { groups[last].host = m.host.clone() }
                     if attr(token, buf, "Invisible") != "1" { groups[last].members.push(move m) }
@@ -214,7 +221,28 @@ pub fn art_url(host: str, art: str) -> str {
 
 /// How one room sounds. Bass and treble run from -10 to 10.
 @derive(Copy, Eq, Show)
-pub struct Sound { pub bass: i64 = 0, pub treble: i64 = 0, pub loudness: bool = false, pub crossfade: bool = false }
+pub struct Sound {
+    pub bass: i64 = 0
+    pub treble: i64 = 0
+    pub loudness: bool = false
+    pub crossfade: bool = false
+    /// Home cinema settings; `None` where the room does not have them.
+    pub night: Option<bool> = .None
+    pub speech: Option<bool> = .None
+    pub surround: Option<bool> = .None
+    pub sub: Option<bool> = .None
+    /// From -15 to 15.
+    pub sub_level: i64 = 0
+}
+
+/// A home cinema setting.
+@derive(Copy, Eq, Show)
+pub enum Extra { Night, Speech, Surround, Sub, SubLevel }
+
+/// The name a player knows it by.
+pub fn Extra.word(e: Extra) -> str {
+    match e { .Night => "NightMode", .Speech => "DialogLevel", .Surround => "SurroundEnable", .Sub => "SubEnable", .SubLevel => "SubGain" }
+}
 
 /// One alarm, as the household stores it. `program` and `meta` say what it plays.
 @derive(Eq, Show)

@@ -10,11 +10,18 @@ static uint32_t waiting_n;
 static double seek_to;
 static MPMediaItemArtwork *cover;
 
+void bloodson_menubar_text(NSString *text, BOOL on);
+
 static MPRemoteCommandHandlerStatus ask(uint32_t what) {
     if (waiting_n == WAITING) return MPRemoteCommandHandlerStatusCommandFailed;
     waiting[waiting_n++] = what;
+    // Wakes the window's loop, which otherwise looks here twice a second.
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+    if (wake) [NSApp postEvent:wake atStart:NO];
     return MPRemoteCommandHandlerStatusSuccess;
 }
+
+void bloodson_media_ask(uint32_t what) { (void)ask(what); }
 
 static void hook_up(void) {
     static dispatch_once_t once;
@@ -42,6 +49,8 @@ void bloodson_media_show(const uint8_t *title, uint64_t title_n, const uint8_t *
                          const uint8_t *album, uint64_t album_n, uint64_t length, uint64_t at, uint32_t state) {
     @autoreleasepool {
         MPNowPlayingInfoCenter *c = [MPNowPlayingInfoCenter defaultCenter];
+        NSString *name = words(title, title_n), *who = words(artist, artist_n);
+        bloodson_menubar_text(state == 0 ? @"" : who.length > 0 ? [NSString stringWithFormat:@"%@ – %@", name, who] : name, state == 1);
         if (state == 0) {
             c.nowPlayingInfo = nil;
             c.playbackState = MPNowPlayingPlaybackStateStopped;
@@ -80,7 +89,8 @@ void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) {
     }
 }
 
-// The oldest request, or 0: 1 play, 2 pause, 3 switch, 4 next, 5 previous, 6 go to a position.
+// The oldest request, or 0: 1 play, 2 pause, 3 switch, 4 next, 5 previous, 6 go to a position,
+// 7 mini player, 8 window, 9 quit.
 uint32_t bloodson_media_take(void) {
     if (waiting_n == 0) return 0;
     uint32_t first = waiting[0];

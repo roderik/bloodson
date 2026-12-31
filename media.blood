@@ -8,6 +8,10 @@ pub extern service MediaSys {
     fn cover(rgba: [u8], side: u64) = "bloodson_media_cover"
     fn take() -> u32 = "bloodson_media_take"
     fn position() -> u64 = "bloodson_media_position"
+    /// Shows (1) or removes (0) the menu bar item.
+    fn menubar(on: u32) = "bloodson_menubar"
+    /// Lets the mini player be moved by its cover and words.
+    fn mini() = "bloodson_mini"
 }
 
 /// What was last shown, to tell the system only about changes.
@@ -36,6 +40,9 @@ pub fn message(what: u32, position: u64, n: bloodson.player.Now) -> Option<blood
         4 => .Some(.Next)
         5 => .Some(.Previous)
         6 => if n.track.seconds > 0 { .Some(.Seek(position.to_f32() / n.track.seconds.to_f32())) } else { .None }
+        7 => .Some(.Mini(true))
+        8 => .Some(.Mini(false))
+        9 => .Some(.Quit)
         _ => .None
     }
 }

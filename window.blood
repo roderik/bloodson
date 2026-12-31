@@ -1,7 +1,7 @@
 /// The main loop: one window, fed by the worker's news.
 namespace bloodson
 
-@derive(Copy, Eq) enum Win { Main }
+@derive(Copy, Eq) enum Win { Main, Mini }
 
 /// The channels between the window and its background tasks.
 struct Lines {
@@ -23,6 +23,68 @@ priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.ap
     old = s.art
     s.art = fresh
     s.art_url = url.clone()
+    s.pixels = quarter(rgba, side)
+    s.pixels_side = side / 4
+    if s.mini { show_mini(mut r, mut s) }
+}
+
+/// Every fourth part of a picture in both directions, averaged: enough for the mini player.
+pub fn quarter(rgba: Vec<u8>, side: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let small = side / 4
+    if small == 0 || rgba.len() != side * side * 4 { return out }
+    for y in 0..small { for x in 0..small { for k in 0..4u64 {
+        let sum: u64 = 0
+        for dy in 0..4u64 { for dx in 0..4u64 { sum += rgba[((y * 4 + dy) * side + x * 4 + dx) * 4 + k].to_u64() } }
+        out.push((sum / 16).to_u8())
+    } } }
+    out
+}
+
+/// The colours of a cover without its shapes, dark enough for white words: a backdrop.
+pub fn glow(rgba: Vec<u8>, side: u64) -> Vec<u8> {
+    let cells: u64 = 8
+    let step = side / cells
+    if step == 0 || rgba.len() != side * side * 4 { return [] }
+    let sums: Vec<f32> = []
+    for cy in 0..cells { for cx in 0..cells { for k in 0..3u64 {
+        let sum: u64 = 0
+        for y in 0..step { for x in 0..step { sum += rgba[((cy * step + y) * side + cx * step + x) * 4 + k].to_u64() } }
+        sums.push(sum.to_f32() / (step * step).to_f32())
+    } } }
+    let out: Vec<u8> = []
+    for cy in 0..cells { for cx in 0..cells {
+        // Neighbours flow into each other.
+        let mix = [0.0f32, 0.0f32, 0.0f32]
+        let n: f32 = 0.0
+        for y in if cy > 0 { cy - 1 } else { 0 }..std.num.min(cy + 2, cells) { for x in if cx > 0 { cx - 1 } else { 0 }..std.num.min(cx + 2, cells) {
+            for k in 0..3u64 { mix[k] += sums[(y * cells + x) * 3 + k] }
+            n += 1.0
+        } }
+        let grey = (mix[0] + mix[1] + mix[2]) / 3.0 / n
+        for k in 0..3u64 { out.push(std.num.clamp((grey + (mix[k] / n - grey) * 1.35) * 0.42, 0.0, 255.0).to_u8()) }
+        out.push(255)
+    } }
+    bloodson.finder.enlarged(out, cells, 24)
+}
+
+/// Gives the mini player its own copy of the cover.
+priv fn show_mini(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { ui.WindowHost } {
+    let old = s.mini_art
+    let old_glow = s.mini_glow
+    let fresh = ui.ImageId.none()
+    let behind = ui.ImageId.none()
+    let _ = r.with_window(.Mini) { mut w =>
+        if !old.is_none() { w.release_image(old) }
+        if !old_glow.is_none() { w.release_image(old_glow) }
+        if s.pixels.is_empty() { return }
+        fresh = w.upload_image(s.pixels.view_of(), s.pixels_side, s.pixels_side)
+        let soft = glow(s.pixels, s.pixels_side)
+        if !soft.is_empty() { behind = w.upload_image(soft.view_of(), 192, 192) }
+    }
+    s.mini_art = fresh
+    s.mini_glow = behind
+    r.invalidate(.Mini)
 }
 
 /// Never draws a picture that was released.
@@ -91,57 +153,71 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     let shown = bloodson.media.Card {}
     let at: u64 = 0
     let old_art = ui.ImageId.none()
+    let small = false
+    let barred = false
     while r.next(
         mut s,
         |s, mut sh| {
             let spec = ui.app.WindowSpec {
                 kind: .Standard {
                     initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 560.0 })
-                    toolbar: .Unified { sidebar_w: bloodson.view.RAIL_W }
+                    toolbar: .Unified { sidebar_w: bloodson.view.RAIL_W }, visible: !s.mini
                 }
                 theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 4096
             }
             sh.window_with(.Main, "Bloodson", spec)
+            if s.mini {
+                let small = ui.app.WindowSpec {
+                    kind: .FloatingPanel { size: ui.Size { w: bloodson.view.MINI_W, h: bloodson.view.MINI_H }, close: .Close }
+                    theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 1024
+                }
+                sh.window_with(.Mini, "Bloodson mini player", small)
+                sh.on_close(.Mini(false))
+            }
             if s.calm() { sh.every("calm", std.time.millis(bloodson.app.TICK_MS * 2), .CalmTick) } else { sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick) }
         },
-        |_id, s, mut v| bloodson.view.draw(s, mut v),
+        |id, s, mut v| if id == .Mini { bloodson.view.mini(s, mut v) } else { bloodson.view.draw(s, mut v) },
         |mut s, move msg, mut cmds| {
             let find = msg is .Show(.Search)
             let was = s.panel
             bloodson.app.update(mut s, move msg)
             if find { cmds.focus(bloodson.view.find_id()) }
-            if s.panel == .Save && was != .Save { cmds.focus(bloodson.view.name_id()) }
+            if (s.panel == .Save || s.panel == .Scene) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+            if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
         },
     ) {
         if r.has_open_error(.Main) { return 2 }
         // The system may change its appearance at any time, for example at sunset.
         let look = bloodson.look.read()
-        if look != s.look { s.look = look; set_glass(mut r, mut s); r.invalidate(.Main) }
+        if look != s.look { s.look = look; set_glass(mut r, mut s); r.invalidate_all() }
         if first {
             first = false
             set_glass(mut r, mut s)
             if lines is .None { dress(mut r, mut s) }
-            r.invalidate(.Main)
+            r.invalidate_all()
         }
         if s.quit { return 0 }
+        if s.menubar != barred { barred = s.menubar; bloodson.media.MediaSys.menubar(if barred { 1 } else { 0 }) }
+        if s.mini && !small && r.is_open(.Mini) { small = true; bloodson.media.MediaSys.mini(); show_mini(mut r, mut s) }
+        if !s.mini && small { small = false; s.mini_art = ui.ImageId.none(); s.mini_glow = ui.ImageId.none(); r.invalidate_all() }
+        loop {
+            let what = bloodson.media.MediaSys.take()
+            if what == 0 { break }
+            if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate_all() }
+        }
         if lines is .Some(l) {
-            loop {
-                let what = bloodson.media.MediaSys.take()
-                if what == 0 { break }
-                if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate(.Main) }
-            }
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.keeps.send(k.clone()) }
         }
         if lines is .None {
-            for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate(.Main) }
+            for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
             bloodson.app.turn_cover(mut s)
             if s.art_url != s.now.track.art {
                 let url = s.now.track.art.clone()
                 show_art(mut r, mut s, mut old_art, url, 640, bloodson.demo.paint(bloodson.demo.number(url), 640))
                 bloodson.app.turn_cover(mut s)
-                r.invalidate(.Main)
+                r.invalidate_all()
             }
         }
         s.outbox.clear()
@@ -164,7 +240,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             heard = true
         }
         bloodson.app.turn_cover(mut s)
-        if heard { r.invalidate(.Main) }
+        if heard { r.invalidate_all() }
         announce(s, mut shown, mut at)
     }
     0
