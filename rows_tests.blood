@@ -1,0 +1,89 @@
+namespace bloodson.app
+
+priv fn deliver(mut s: State) {
+    assert s.outbox.len() == 1
+    let order = s.outbox.pop() catch { _ => return }
+    bloodson.demo.obey(mut s, order)
+}
+
+test "selection removal works downwards and one undo restores both lists" {
+    for page in ["queue", "playlist"] {
+        let s = bloodson.demo.state(page)
+        let before = s.items.clone()
+        update(mut s, .Pick(1))
+        update(mut s, .Extend(4, true, false))
+        update(mut s, .Extend(2, false, true))
+        update(mut s, .RemovePicked)
+        let .Batch { steps, .. } = s.outbox[0] else { assert false; return }
+        assert steps.len() == 3 && steps[0] is .Remove(4, _) && steps[1] is .Remove(3, _) && steps[2] is .Remove(1, _)
+        deliver(mut s)
+        assert s.items.len() + 3 == before.len() && s.undo.can()
+        update(mut s, .Undo)
+        deliver(mut s)
+        assert s.items == before && !s.undo.can()
+    }
+}
+
+test "selection moves preserve order and undo even above the first picked row" {
+    for page in ["queue", "playlist"] {
+        for up in [true, false] {
+            let s = bloodson.demo.state(page)
+            let before = s.items.clone()
+            update(mut s, .Pick(1))
+            update(mut s, .Extend(3, false, true))
+            update(mut s, .MoveRow(1, if up { 0 } else { 4 }))
+            deliver(mut s)
+            let at: u64 = if up { 0 } else { 3 }
+            assert s.items[at] == before[1] && s.items[at + 1] == before[3]
+            update(mut s, .Undo)
+            deliver(mut s)
+            assert s.items == before
+        }
+    }
+    let s = bloodson.demo.state("selection")
+    let before = s.items.clone()
+    update(mut s, .NudgePicked(-1))
+    deliver(mut s)
+    assert s.items[0] == before[1] && s.items[2] == before[3] && s.items[3] == before[0]
+    update(mut s, .Undo)
+    deliver(mut s)
+    assert s.items == before
+}
+
+test "selection appends in order with one guarded undo" {
+    let s = bloodson.demo.state("selection")
+    update(mut s, .KeepPicked)
+    assert s.panel == .Keep && s.to_keep.len() == 3
+    s.outbox.clear()
+    update(mut s, .KeepIn(0))
+    let .Append { items, .. } = s.outbox[0] else { assert false; return }
+    assert items[0] == s.items[1] && items[2] == s.items[3]
+    deliver(mut s)
+    update(mut s, .Undo)
+    let .Batch { steps, .. } = s.outbox[0] else { assert false; return }
+    assert steps.len() == 3 && steps[0] is .Remove(7, _) && steps[2] is .Remove(5, _)
+}
+
+test "selection never follows an external edit to different tracks" {
+    let s = bloodson.demo.state("selection")
+    let items = s.items.clone()
+    items[1].uri = "demo:replacement"
+    let host = s.host.clone()
+    let total = items.len()
+    hear(mut s, .List { host, id: "Q:0", items, total })
+    assert s.selection.rows.is_empty() && s.selection.anchor.is_none()
+}
+
+test "selection can start one playlist or cancel without keeping a stale batch" {
+    let s = bloodson.demo.state("selection")
+    update(mut s, .KeepPicked)
+    update(mut s, .ClosePanel)
+    assert s.to_keep.is_empty()
+    update(mut s, .KeepPicked)
+    s.name.set("Three songs")
+    s.outbox.clear()
+    update(mut s, .KeepNew)
+    assert s.outbox.len() == 1
+    let .Append { id, name, items } = s.outbox[0] else { assert false; return }
+    assert id.is_empty() && name == "Three songs" && items.len() == 3 && s.panel == .None
+}

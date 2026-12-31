@@ -34,6 +34,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `catalog.blood`, `finder.blood` | Search |
 | `pages.blood`, `pages_view.blood` | Artist and album pages: looking them up, and drawing them |
 | `worker.blood` | The background task that owns speaker traffic |
+| `rows.blood`, `batches.blood` | Select tracks and apply checked edits with one undo |
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |
 | `limits.blood`, `warden.blood`, `limits_view.blood` | Highest volumes and quiet hours: the rules, setting a group within them, and their panel. Every new way to set a volume must go through `limits.allowed` |

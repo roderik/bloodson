@@ -150,7 +150,16 @@ pub fn new_list(host: str, title: str, item: bloodson.model.Item) -> str needs {
 
 /// Adds an entry to the playlist `id` at the 0-based `at`, or at the end.
 pub fn add_to_list(host: str, id: str, item: bloodson.model.Item, at: Option<u64>) needs { http.Client } fails { bloodson.player.Error } {
-    let version = bloodson.player.browse(host, id, 0, 1)?.version
+    add_at_version(host, id, item, at, bloodson.player.browse(host, id, 0, 1)?.version)?
+}
+
+pub fn append_to_list(host: str, id: str, item: bloodson.model.Item) -> u64 needs { http.Client } fails { bloodson.player.Error } {
+    let page = bloodson.player.browse(host, id, 0, 1)?
+    add_at_version(host, id, item, .None, page.version)?
+    page.total
+}
+
+priv fn add_at_version(host: str, id: str, item: bloodson.model.Item, at: Option<u64>, version: u64) needs { http.Client } fails { bloodson.player.Error } {
     run(host, .Transport, "AddURIToSavedQueue", [
         bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("UpdateID", "$version"), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta)
         bloodson.soap.arg("AddAtIndex", if at is .Some(n) { "$n" } else { LAST.clone() }),

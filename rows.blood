@@ -1,0 +1,90 @@
+/// Selection belongs to positions in one snapshot of the queue or a saved playlist.
+namespace bloodson.app
+
+pub struct Selection {
+    pub anchor: Option<u64> = .None
+    pub rows: Vec<u64> = []
+}
+
+fn extend(mut s: State, i: u64, range: bool, add: bool) {
+    if !s.sortable() || i >= s.items.len() { return }
+    s.click_left = 0
+    let anchor = s.selection.anchor ?? (s.picked ?? i)
+    let rows = s.selection.rows.clone()
+    if rows.is_empty() && s.picked is .Some(at) { rows.push(at) }
+    if range {
+        if !add { rows.clear() }
+        for j in std.num.min(anchor, i)..=std.num.max(anchor, i) {
+            if !rows.contains(j) { rows.push(j) }
+        }
+    } else if rows.contains(i) { rows.retain { j => j != i } }
+    else { rows.push(i) }
+    rows.sort()
+    s.picked = if rows.is_empty() { .None } else if rows.contains(i) { .Some(i) } else { .Some(rows[rows.len() - 1]) }
+    s.selection = Selection { anchor: if range { .Some(anchor) } else { s.picked }, rows }
+}
+
+/// Work downwards. Each higher row already inserted above the next source pushes it down one.
+/// The gap is just before the last inserted row, so songs keep their original order.
+fn move_rows(s: State, gap: u64) -> Vec<bloodson.worker.Step> {
+    let rows = s.selection.rows
+    let steps: Vec<bloodson.worker.Step> = []
+    let before = gap
+    for k in 0..rows.len() {
+        let i = rows[rows.len() - 1 - k]
+        let at = if i >= gap { i + k } else { i }
+        if at < before { before -= 1 }
+        if at != before { steps.push(.Move(at, before, s.items[i].uri.clone())) }
+    }
+    steps
+}
+
+/// Option-arrow shifts each selected run one place, keeping the gaps between runs.
+fn shift_rows(s: State, up: bool) -> Vec<bloodson.worker.Step> {
+    let rows = s.selection.rows
+    let steps: Vec<bloodson.worker.Step> = []
+    if rows.is_empty() || (if up { rows[0] == 0 } else { rows[rows.len() - 1] + 1 >= s.items.len() }) { return steps }
+    let end = rows.len()
+    while end > 0 {
+        let start = end - 1
+        while start > 0 && rows[start - 1] + 1 == rows[start] { start -= 1 }
+        for k in start..end {
+            let i = rows[end - 1 - (k - start)]
+            if up { steps.push(.Move(rows[end - 1], rows[start] - 1, s.items[i].uri.clone())) }
+            else { steps.push(.Move(i, i + 1, s.items[i].uri.clone())) }
+        }
+        end = start
+    }
+    steps
+}
+
+fn remove_rows(s: State) -> Vec<bloodson.worker.Step> {
+    let steps: Vec<bloodson.worker.Step> = []
+    for i in s.selection.rows { steps.push(.Remove(i, s.items[i].clone())) }
+    steps.reverse()
+    steps
+}
+
+fn change_rows(mut s: State, move steps: Vec<bloodson.worker.Step>, verb: str) {
+    if steps.is_empty() || !s.sortable() || s.stale { return }
+    let id = s.list_id()
+    let text = "$verb ${s.selection.rows.len()} tracks"
+    send(mut s, .Batch { id, steps: move steps, text })
+    s.selection = Selection {}
+    s.picked = .None
+}
+
+fn keep_rows(mut s: State) {
+    if !s.sortable() || s.selection.rows.len() < 2 { return }
+    let items: Vec<bloodson.model.Item> = []
+    for i in s.selection.rows {
+        let item = s.items[i].clone()
+        if !playable(mut s, item) { return }
+        if bloodson.control.is_stream(item.uri) { complain(mut s, "Radio cannot be added to a playlist."); return }
+        items.push(item)
+    }
+    s.to_keep = move items
+    s.name = ui.TextField {}
+    s.panel = .Keep
+    send(mut s, .ListPlaylists)
+}

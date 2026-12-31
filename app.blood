@@ -32,6 +32,8 @@ pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Grou
 
 pub enum Msg {
     From(ui.Id, Msg)
+    Extend(u64, bool, bool)
+    KeepPicked
     Tick
     /// Two ticks in one, while nothing on screen needs the finer step.
     CalmTick
@@ -279,6 +281,8 @@ pub struct State {
     pub glass: bool = false
     /// The picked list row, 0-based.
     pub picked: Option<u64> = .None
+    pub selection: Selection = Selection {}
+    pub to_keep: Vec<bloodson.model.Item> = []
     pub name: ui.TextField = ui.TextField {}
     pub query: ui.TextField = ui.TextField {}
     /// Ticks left before the typed words are searched.
@@ -572,7 +576,7 @@ pub fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
 }
 
 /// Sends an order. What went wrong before no longer matters then.
-priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.trouble = ""; s.outbox.push(move o) } }
+fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.trouble = ""; s.outbox.push(move o) } }
 
 /// Starts from what the last run showed, so that the window is not empty while the speakers answer.
 pub fn resume(mut s: State, last: bloodson.cache.Last) {
@@ -620,6 +624,8 @@ priv fn select(mut s: State, i: u64) {
     s.names = s.groups[i].label()
     s.scrub = .None
     s.picked = .None
+    s.selection = Selection {}
+    s.to_keep.clear()
     s.trouble = ""
     s.failed = .None
     s.undo = Undo {}
@@ -648,6 +654,8 @@ pub fn listen(mut s: State, clock_ns: u64, wall_s: i64) {
 
 /// Opens the list of the page. `kept` is true when it is on screen already and only needs a fresh look.
 priv fn open(mut s: State, kept: bool) {
+    s.selection = Selection {}
+    s.drag = .None
     if s.section == .Services && s.path.is_empty() { s.items = []; s.total = 0; s.picked = .None; s.loading = false; return }
     if kept { fetch(mut s); return }
     s.items = []
@@ -731,7 +739,7 @@ priv fn play_row(mut s: State, i: u64) {
 }
 
 /// Says why an entry cannot be played, when it cannot.
-priv fn playable(mut s: State, item: bloodson.model.Item) -> bool {
+fn playable(mut s: State, item: bloodson.model.Item) -> bool {
     if item.uri.is_empty() && item.container && s.section == .Services { complain(mut s, "This folder can only be opened."); return false }
     if item.uri.is_empty() {
         complain(mut s, "This entry is a shortcut to a service page and cannot be played directly.")
@@ -799,7 +807,7 @@ priv fn ask(mut s: State) {
     if s.finding { s.asks.push(.Search { term, country, account }) }
 }
 
-priv fn complain(mut s: State, text: str) {
+fn complain(mut s: State, text: str) {
     s.trouble = text.clone()
     s.failed = .None
 }
@@ -998,6 +1006,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .PickRoom(i) => if i < s.groups.len() && !s.is_current(s.groups[i]) { select(mut s, i) }
         .Show(sec) => {
             let queue = s.on_queue() && !s.items.is_empty() && !s.loading
+            s.selection = Selection {}
             s.section = sec
             s.path = []
             s.picked = .None
@@ -1012,12 +1021,15 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .Look(l) => s.look = l
-        .ClosePanel => s.panel = .None
+        .ClosePanel => { s.panel = .None; s.to_keep.clear() }
         .Toggle(p) => {
             s.panel = if s.panel == p { .None } else { p }
             if p == .Save { s.name = ui.TextField {} }
         }
+        .Extend(i, range, add) => extend(mut s, i, range, add)
+        .KeepPicked => if s.ready() { keep_rows(mut s) }
         .Click(i) => {
+            s.selection = Selection {}
             if i >= s.items.len() { return }
             let again = s.click_left > 0 && s.picked == .Some(i)
             s.picked = .Some(i)
@@ -1034,6 +1046,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Drag(i, rows, drop) => {
             if !s.sortable() || i >= s.items.len() { return }
             let to = std.num.clamp(i.to_i64() + rows, 0, s.items.len().to_i64() - 1).to_u64()
+            if !s.selection.rows.contains(i) { s.selection = Selection {} }
             s.picked = .Some(i)
             s.click_left = 0
             s.drag = if drop { .None } else { .Some((i, to)) }
@@ -1046,8 +1059,9 @@ pub fn update(mut s: State, move msg: Msg) {
             if s.query.value.trim() != s.searched { s.search_wait = 2 }
         }
         .Naming(change) => { let _ = s.name.apply_change(change) }
-        .Pick(i) => if i < s.items.len() { s.picked = .Some(i) }
+        .Pick(i) => if i < s.items.len() { s.selection = Selection {}; s.picked = .Some(i) }
         .PickBy(step) => {
+            s.selection = Selection {}
             if s.items.is_empty() { return }
             let last = s.items.len().to_i64() - 1
             // Now Playing lists only what comes next.
@@ -1141,6 +1155,20 @@ pub fn update(mut s: State, move msg: Msg) {
 
 /// Changes to the queue. The list changes at once; the worker then reads it back.
 priv fn edit(mut s: State, msg: Msg) {
+    if s.selection.rows.len() > 1 && s.sortable() {
+        match msg {
+            .RemovePicked => { let steps = remove_rows(s); change_rows(mut s, steps, "Removed"); return }
+            .MoveRow(from, to) => {
+                if from == to || to >= s.items.len() { return }
+                let steps = move_rows(s, if from < to { to + 1 } else { to })
+                change_rows(mut s, steps, "Moved")
+                return
+            }
+            .NudgePicked(step) => { let steps = shift_rows(s, step < 0); change_rows(mut s, steps, "Moved"); return }
+            _ => {}
+        }
+    }
+    s.selection = Selection {}
     match msg {
         .RemovePicked => if s.picked is .Some(i) { edit(mut s, .RemoveRow(i)) }
         .RemoveRow(i) => {
@@ -1219,13 +1247,15 @@ priv fn keeping(mut s: State, msg: Msg) {
         .KeepIn(i) => if s.panel == .Keep && i < s.lists.len() {
             s.panel = .None
             let (id, name, item) = (s.lists[i].id.clone(), s.lists[i].title.clone(), s.keeping.clone())
+            if !s.to_keep.is_empty() { let items = std.mem.take(mut s.to_keep); send(mut s, .Append { id, name, items }); return }
             send(mut s, .KeepIn { id, name, item })
         }
         .KeepNew => {
             let name = s.name.value.trim().clone()
-            if s.panel != .Keep || name.is_empty() || bloodson.control.is_stream(s.keeping.uri) { return }
+            if s.panel != .Keep || name.is_empty() || (s.to_keep.is_empty() && bloodson.control.is_stream(s.keeping.uri)) { return }
             s.panel = .None
             let item = s.keeping.clone()
+            if !s.to_keep.is_empty() { let items = std.mem.take(mut s.to_keep); send(mut s, .Append { id: "", name, items }); return }
             send(mut s, .KeepIn { id: "", name, item })
         }
         .Star => {
@@ -1262,6 +1292,7 @@ priv fn keeping(mut s: State, msg: Msg) {
 
 priv fn hold(mut s: State, it: bloodson.model.Item) {
     if !playable(mut s, it) { return }
+    s.to_keep.clear()
     s.keeping = it.clone()
     s.name = ui.TextField {}
     s.panel = .Keep
@@ -1669,7 +1700,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             if s.picked is .Some(i) {
                 if i >= items.len() || i >= s.items.len() || items[i].uri != s.items[i].uri || items[i].title != s.items[i].title { s.picked = .None; s.click_left = 0; visible = true }
             }
-            if changed { s.drag = .None }
+            if changed { s.drag = .None; s.selection = Selection {} }
             s.items = items.clone()
             s.total = total
             if id == "Q:0" { s.queued = total }
@@ -1691,6 +1722,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         .Tail { tail } => { bloodson.endless.seen(mut s, tail); false }
         .Similar { tail, items } => bloodson.endless.found(mut s, tail, items)
         .Extended { fill } => bloodson.endless.added(mut s, fill)
+        .Edited { host, text, undo } => if host == s.host { offer(mut s, text, [undo.clone()]); true } else { false }
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
         .Caps { caps } => { let changed = s.caps != caps; s.caps = caps.clone(); changed }
         .Held { text } => if s.undo.can() { false } else { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }

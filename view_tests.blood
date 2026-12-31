@@ -312,3 +312,18 @@ test "a wheel over a draggable row scrolls without editing" {
     let .Some(moved) = scene.rect_of(id) else { assert false; return }
     assert moved.y < r.y && s.drag.is_none() && s.outbox.is_empty()
 }
+
+test "row modifiers extend or toggle without also playing" {
+    for mod in [1u32, 2u32, 8u32] {
+        let s = bloodson.demo.state("queue")
+        let scene = frame(s, 1080.0, 720.0)
+        let id = root().child("detail").child("body").index(1).child("rows").index(1)
+        let .Some(r) = scene.rect_of(id) else { assert false; return }
+        for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+            let ev = ui.engine.HostEvent { kind, mods: mod, a: ((r.x + 120.0) * 16.0).to_i32(), b: ((r.y + 20.0) * 16.0).to_i32(), t_ns: 10 }
+            let _ = ui.engine.dispatch_host_event_with(ev, mut scene, mut s, draw) { mut s, move msg, move cmds => bloodson.dispatch(mut s, move msg, mut cmds); move cmds }
+        }
+        assert s.selection.rows.len() == if mod == 2 { 4 } else { 2 }
+        assert s.outbox.is_empty() && s.click_left == 0
+    }
+}

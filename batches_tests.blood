@@ -1,0 +1,15 @@
+namespace bloodson.worker
+
+test "selection changes recheck every address and stop before a stale edit" {
+    provide { http.Client.Stub(.empty()) } {
+        let body = "<r><Result>&lt;DIDL-Lite&gt;&lt;item&gt;&lt;res&gt;demo:one&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</Result><TotalMatches>1</TotalMatches><UpdateID>17</UpdateID></r>"
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str(body) }))
+        for id in ["Q:0", "SQ:1"] {
+            http.ClientStubCtrl.clear_requests()
+            assert apply_step("demo", id, .Move(3, 1, "demo:one"))?
+            assert !apply_step("demo", id, .Remove(1, bloodson.model.Item { uri: "demo:other" }))?
+            assert http.ClientStubCtrl.request_count() == 3
+        }
+        assert !unchanged("demo", "SQ:1", [.Insert(0, bloodson.model.Item { uri: "demo:other" })])?
+    }
+}

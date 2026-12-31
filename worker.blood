@@ -21,6 +21,9 @@ pub enum Order {
     /// `uri` is what the window saw there; another track is left alone.
     Remove { position: u64, uri: str }
     Move { from: u64, to: u64, uri: str }
+    Batch { id: str, steps: Vec<Step>, text: str }
+    Append { id: str, name: str, items: Vec<bloodson.model.Item> }
+    UndoNew { id: str, added: Vec<Step> }
     Clear
     /// Reads the queue, to find songs that go on from it.
     Tail { host: str }
@@ -129,6 +132,7 @@ pub enum News {
     Extended { fill: bloodson.endless.Fill }
     /// Something worked that the window does not show by itself.
     Note { text: str }
+    Edited { host: str, text: str, undo: Order }
     /// `order` is what failed, when it can be sent again.
     Trouble { text: str, order: Option<Order> }
     /// The limits in force now.
@@ -223,7 +227,7 @@ priv fn drop_copy(mut d: Desk) needs { http.Client } {
     d.copy = ""
 }
 
-priv fn tell(out: std.sync.Channel<News>, move n: News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
+fn tell(out: std.sync.Channel<News>, move n: News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
 /// Half a second, the shortest time between two fallback questions.
 priv const BEAT: u64 = 500_000_000
@@ -513,6 +517,12 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         }
         .Remove { position, uri } => { if !still(mut d, out, position, uri)? { return }; bloodson.control.remove(h, position)?; list(mut d, out) }
         .Move { from, to, uri } => { if !still(mut d, out, from, uri)? { return }; bloodson.control.move_track(h, from, to)?; list(mut d, out) }
+        .Batch { id, steps, text } => batch(mut d, out, id, steps, text)
+        .Append { id, name, items } => append_rows(mut d, out, id, name, items)
+        .UndoNew { id, added } => {
+            if unchanged(h, id, added)? { bloodson.control.drop_playlist(h, id)?; lists(d, out)? }
+            else { tell(out, .Trouble { text: "The new playlist has changed. It was left alone.", order: .None }) }
+        }
         .Clear => {
             // A copy on the player goes back at once and exactly. Adding the entries one by one takes most of a second each.
             let count = bloodson.player.browse(h, "Q:0", 0, 1)?.total
@@ -613,7 +623,7 @@ priv fn favorites(d: Desk, out: std.sync.Channel<News>) needs { http.Client, blo
 }
 
 /// The household's playlists, without the copy of a cleared queue.
-priv fn lists(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
+fn lists(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
     let all = bloodson.player.browse(d.host, "SQ:", 0, LIST_MAX)?.items
     all.retain { p => p.id != d.copy }
     tell(out, .Playlists { list: move all })
@@ -836,7 +846,7 @@ priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> needs { bloodson.pic.PicSys
     bloodson.pic.scale(bytes, side)
 }
 
-priv fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
+fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     if d.host.is_empty() { return }
     let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text(), order: .Some(.Open { id: d.list.clone() }) }); return } }
     if d.list == "Q:0" { d.version = p.version }

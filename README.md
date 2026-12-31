@@ -20,7 +20,7 @@ Bloodson is an independent project. It is not made, endorsed or supported by Son
 
 ### Edit the queue
 
-Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard. Removed a track, or cleared the whole queue? ⌘Z brings it back within ten seconds, in the same order and at the same track.
+Play, move, remove, play next, clear, or save the queue as a playlist. Drag anywhere on a track, or use the keyboard. Removed a track, or cleared the whole queue? ⌘Z brings it back within ten seconds, in the same order and at the same track.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/queue-dark.png">
@@ -36,6 +36,8 @@ The speech bubble on Now Playing swaps what comes next for the lyrics. The line 
 Switch on **Keep playing** on the Queue page. When fewer than three tracks are left, Bloodson adds about ten Apple Music songs: some by the artists at the end of your queue, some from the same genre, and none twice. A note says what was added, and ⌘Z takes it out again. It works only while Bloodson runs, waits while repeat is on, and needs Apple Music on your speakers.
 
 ### Edit playlists and favorites
+
+In the queue or an open playlist, Shift-click a range or Cmd-click individual tracks (Ctrl on Linux and Windows). Drag them together, move them with Option ↑ ↓, remove them or add them to a playlist. One Cmd Z takes the change back. Try it with `--demo selection`.
 
 Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the track or the radio station that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
 
@@ -203,9 +205,9 @@ On Linux and Windows, use Ctrl for Cmd and Alt for Option.
 | Cmd ← → | Previous, next |
 | Cmd ↑ ↓ | Volume |
 | ↑ ↓, Return | Pick a track, play it |
-| Option ↑ ↓ | Move the picked track |
-| Delete | Remove the picked track |
-| Cmd Z | Undo the last change to the queue |
+| Option ↑ ↓ | Move selected tracks |
+| Delete | Remove selected tracks |
+| Cmd Z | Undo the last change to the queue or playlist |
 | Cmd K | Type what should happen |
 | Cmd F | Search |
 | Cmd 1 to 9 | The pages, from Now Playing to Services |
