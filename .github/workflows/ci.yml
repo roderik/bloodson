@@ -4,6 +4,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Words and pictures do not make another app.
+    paths-ignore: ["**.md", docs/**, site/**, film/**, Casks/**]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,11 +17,18 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       number: ${{ github.run_number }}
+      sign: ${{ github.ref == 'refs/heads/main' }}
+    secrets:
+      SIGN_P12: ${{ secrets.SIGN_P12 }}
+      SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+      NOTARY_P8: ${{ secrets.NOTARY_P8 }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
   nightly:
     needs: build
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
@@ -28,17 +37,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          number: ${{ github.run_number }}
-      - name: Package and sign
-        env:
-          SIGN_P12: ${{ secrets.SIGN_P12 }}
-          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
-          NOTARY_P8: ${{ secrets.NOTARY_P8 }}
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
-        run: scripts/sign-and-package.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -47,11 +45,11 @@ jobs:
       - name: Sign the archives for the updater
         env:
           SIGN_UPDATE: ${{ secrets.SIGN_UPDATE }}
-        run: scripts/sign-archives.sh "$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
+        run: scripts/sign-archives.sh "$(basename dist/*-macos-arm64.zip -macos-arm64.zip | cut -d- -f2-)"
       - name: Publish, and keep the last ten
         run: |
           set -euo pipefail
-          version="$(plutil -extract CFBundleShortVersionString raw dist/Bloodson.app/Contents/Info.plist)"
+          version="$(basename dist/*-macos-arm64.zip -macos-arm64.zip | cut -d- -f2-)"
           gh release create "v$version" dist/*.zip dist/*.tar.gz dist/*.sha256 dist/*.sig --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "Nightly $version" --notes "Built from $GITHUB_SHA."
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \

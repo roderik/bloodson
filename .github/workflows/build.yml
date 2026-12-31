@@ -1,4 +1,4 @@
-# Checks and tests on every system, and packages Linux and Windows. macOS is packaged where it is signed.
+# Checks, tests and packages on every system. One Mac job does it all, because Macs are scarce at GitHub. It signs only with `sign`.
 name: Build
 on:
   workflow_call:
@@ -6,6 +6,15 @@ on:
       number:
         type: string
         default: "0"
+      sign:
+        type: boolean
+        default: false
+    secrets:
+      SIGN_P12:
+      SIGN_P12_PASSWORD:
+      NOTARY_P8:
+      NOTARY_KEY_ID:
+      NOTARY_ISSUER:
 permissions:
   contents: read
 jobs:
@@ -35,6 +44,15 @@ jobs:
       - run: ~/.blood/bin/blood test
       - if: matrix.package
         run: ${{ matrix.package }}
+      - name: Package, sign and notarize for macOS
+        if: runner.os == 'macOS' && inputs.sign
+        env:
+          SIGN_P12: ${{ secrets.SIGN_P12 }}
+          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+          NOTARY_P8: ${{ secrets.NOTARY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/sign-and-package.sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: scripts/picture-windows.ps1
@@ -44,7 +62,7 @@ jobs:
           name: picture-windows
           path: dist/windows-demo.png
           retention-days: 3
-      - if: matrix.package
+      - if: matrix.package || inputs.sign
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
