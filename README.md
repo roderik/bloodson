@@ -35,7 +35,7 @@ The Services page lists what your speakers support, in three kinds:
 
 | Kind | Examples | What you do |
 |---|---|---|
-| Open to everyone | SomaFM, NTS, Radio France, Hype Machine, Relisten | Press **Add**. The service is then on your speakers, for every app, and in the search. You can also play from it first |
+| Open to everyone | SomaFM, Radio France, Hype Machine, Relisten | Press **Add**. The service is then on your speakers, for every app, and in the search. You can also play from it first |
 | With your own account | Spotify, TIDAL, Deezer | Add it once in the Sonos app, because speakers take such accounts only from there. What you saved from it then plays here. To search it, sign in on its own page; Bloodson forgets that sign-in when it closes |
 | Closed to other apps | YouTube Music, SoundCloud, Sonos Radio | Saved items play from Favorites and Playlists |
 
