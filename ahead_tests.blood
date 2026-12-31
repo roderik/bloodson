@@ -1,0 +1,25 @@
+namespace bloodson.app
+
+test "prepare only the next distinct queue cover, even while browsing" {
+    let s = bloodson.demo.state("")
+    let items = s.items.clone()
+    remember_queue(mut s.ahead, items, items.len())
+    s.section = .Rooms
+    assert next_picture(mut s) is .Some(.Ahead { url: "demo/3", .. })
+    assert next_picture(mut s).is_none()
+    s.now.index = 4
+    assert next_picture(mut s).is_none()
+    s.now.track = items[3].clone()
+    s.now.mode.shuffle = true
+    assert next_picture(mut s).is_none()
+    s.now.mode.shuffle = false
+    s.now.mode.repeat = .One
+    assert next_picture(mut s).is_none()
+    s.now.mode.repeat = .All
+    s.now.index = items.len()
+    s.now.track = items[items.len() - 1].clone()
+    s.ahead.total += 1
+    assert next_picture(mut s).is_none()
+    s.ahead.total -= 1
+    assert next_picture(mut s) is .Some(.Ahead { url: "demo/0", .. })
+}

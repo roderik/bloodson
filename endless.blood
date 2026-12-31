@@ -1,0 +1,250 @@
+/// "Keep playing": adds songs that fit when the queue runs low. The worker reads the queue and adds to it,
+/// the finder looks songs up, and the window decides between these steps. Songs are added one by one, so
+/// that a pause or a volume change never waits for all of them.
+namespace bloodson.endless
+
+/// With fewer tracks than this after the playing one, the queue runs low.
+pub const LOW: u64 = 3
+/// Songs added at a time.
+pub const BATCH: u64 = 10
+/// How many tracks at the end of the queue say what fits.
+pub const LAST: u64 = 5
+/// Songs in a row by one artist.
+priv const IN_A_ROW: u64 = 2
+
+pub const NEEDS: str = "Off: needs Apple Music on your speakers. Play one song from it first."
+
+/// A queue as the worker found it. `version` changes with every edit; without tracks nothing is added.
+pub struct Tail {
+    pub host: str
+    pub version: u64 = 0
+    pub total: u64 = 0
+    pub last: Vec<bloodson.model.Item> = []
+    /// What is in the queue, in the words of `keys`.
+    pub taken: Vec<str> = []
+}
+
+/// Songs on their way into the queue. The first of `done` is at the 1-based `first`.
+pub struct Fill {
+    pub host: str
+    pub version: u64
+    pub first: u64 = 0
+    pub done: Vec<bloodson.model.Item> = []
+    pub rest: Vec<bloodson.model.Item> = []
+    /// How many the speakers did not take.
+    pub refused: u64 = 0
+}
+
+// What fits
+
+/// The first name of several: `Halden & Ines Varo` is Halden.
+priv fn lead(artist: str) -> str {
+    let out = artist.lower().trim().clone()
+    for mark in [", ", " & ", " feat", " ft."] { let at = out.find(mark) catch { _ => continue }; if at > 0 { out = out[0..at].clone() } }
+    out
+}
+
+/// A song by its catalog number, and by its name without `(Remastered)` and the like, because one song is
+/// on many albums.
+pub fn keys(it: bloodson.model.Item) -> Vec<str> {
+    let title = it.title.lower().trim().clone()
+    for mark in [" (", " [", " - "] { let at = title.find(mark) catch { _ => continue }; if at > 0 { title = title[0..at].clone() } }
+    let out: Vec<str> = ["$title|${lead(it.artist)}"]
+    let song = bloodson.catalog.song_in(it.uri)
+    if !song.is_empty() { out.push("#$song") }
+    out
+}
+
+/// The songs in turns by artist.
+priv fn spread(list: Vec<bloodson.model.Item>) -> Vec<bloodson.model.Item> {
+    let names: Vec<str> = []
+    for it in list { let a = lead(it.artist); if !names.contains(a) { names.push(a) } }
+    let piles: Vec<Vec<bloodson.model.Item>> = []
+    for n in names {
+        let pile: Vec<bloodson.model.Item> = []
+        for it in list { if lead(it.artist) == n { pile.push(it.clone()) } }
+        piles.push(move pile)
+    }
+    let out: Vec<bloodson.model.Item> = []
+    let round: u64 = 0
+    while out.len() < list.len() {
+        for p in piles { if round < p.len() { out.push(p[round].clone()) } }
+        round += 1
+    }
+    out
+}
+
+/// Up to `BATCH` songs, in turns from the same artists (`near`) and from the same genre (`alike`). None that
+/// is `taken`, and no artist more than twice in a row, counted from the `last` tracks of the queue on.
+pub fn pick(near: Vec<bloodson.model.Item>, alike: Vec<bloodson.model.Item>, last: Vec<bloodson.model.Item>, taken: Vec<str>) -> Vec<bloodson.model.Item> {
+    let used = taken.clone()
+    let lists: Vec<Vec<bloodson.model.Item>> = [spread(near), spread(alike)]
+    let who = ""
+    let row: u64 = 0
+    for it in last { let a = lead(it.artist); if a == who { row += 1 } else { who = a; row = 1 } }
+    let out: Vec<bloodson.model.Item> = []
+    let turn: u64 = 0
+    while out.len() < BATCH {
+        let found: Option<(u64, u64)> = .None
+        for k in 0..2u64 {
+            let j = (turn + k) % 2
+            for i in 0..lists[j].len() {
+                let it = lists[j][i]
+                if row >= IN_A_ROW && lead(it.artist) == who { continue }
+                let known = false
+                for key in keys(it) { if used.contains(key) { known = true } }
+                if known { continue }
+                found = .Some((j, i))
+                break
+            }
+            if found.is_some() { break }
+        }
+        let .Some((j, i)) = found else { break }
+        let it = lists[j].remove(i) catch { _ => break }
+        for key in keys(it) { used.push(key.clone()) }
+        let a = lead(it.artist)
+        if a == who { row += 1 } else { who = a; row = 1 }
+        out.push(move it)
+        turn = j + 1
+    }
+    out
+}
+
+/// Looks up songs that go on from `last`.
+pub fn look(last: Vec<bloodson.model.Item>, country: str, sn: str, taken: Vec<str>) -> Vec<bloodson.model.Item> needs { http.Client } {
+    let (near, alike) = bloodson.catalog.related(last, country, sn)
+    pick(near, alike, last, taken)
+}
+
+// For the worker
+
+/// Reads the whole queue. A queue that is edited meanwhile comes back without tracks.
+pub fn read(host: str) -> Tail needs { http.Client } fails { bloodson.player.Error } {
+    let out = Tail { host: host.clone() }
+    let from: u64 = 0
+    loop {
+        let p = bloodson.player.browse(host, "Q:0", from, bloodson.worker.LIST_MAX)?
+        if from == 0 { out.version = p.version; out.total = p.total } else if p.version != out.version { return Tail { host: host.clone() } }
+        for it in p.items {
+            for key in keys(it) { out.taken.push(key.clone()) }
+            out.last.push(it.clone())
+        }
+        if out.last.len() > LAST { out.last = out.last[out.last.len() - LAST..out.last.len()].to_vec() }
+        from += p.items.len()
+        if p.items.is_empty() || from >= p.total { break }
+    }
+    out
+}
+
+/// Adds the next song at the end of the queue. Stops, with nothing left in `rest`, when the queue is not the
+/// one the songs were chosen for any more.
+pub fn add(f: Fill) -> Fill needs { http.Client } {
+    let out = f.clone()
+    let there = bloodson.player.queue_version(f.host) catch { _ => { out.rest.clear(); return out } }
+    if there != f.version { out.rest.clear(); return out }
+    let it = out.rest.remove(0) catch { _ => return out }
+    let r = try bloodson.control.enqueue(f.host, it, 0)
+    match r {
+        .Ok(at) => {
+            if out.done.is_empty() { out.first = at }
+            // Somebody added something in the same moment.
+            if at != out.first + out.done.len() { out.rest.clear(); return out }
+            out.done.push(it.clone())
+            out.version = bloodson.player.queue_version(f.host) catch { _ => { out.rest.clear(); return out } }
+        }
+        // This one is not to be had here; the next one may be.
+        .Err(.Refused { .. }) => out.refused += 1
+        .Err(_) => out.rest.clear()
+    }
+    out
+}
+
+priv fn same(a: bloodson.model.Item, b: bloodson.model.Item) -> bool {
+    let song = bloodson.catalog.song_in(a.uri)
+    a.uri == b.uri || (!song.is_empty() && song == bloodson.catalog.song_in(b.uri))
+}
+
+/// Takes added songs out again. Does nothing and returns false when they are not all where they were put.
+pub fn take_back(host: str, first: u64, songs: Vec<bloodson.model.Item>) -> bool needs { http.Client } fails { bloodson.player.Error } {
+    if first == 0 || songs.is_empty() { return false }
+    let there = bloodson.player.browse(host, "Q:0", first - 1, songs.len())?.items
+    if there.len() != songs.len() { return false }
+    for i in 0..songs.len() { if !same(there[i], songs[i]) { return false } }
+    bloodson.control.remove(host, first, songs.len())?
+    true
+}
+
+// For the window
+
+/// Whether the switch is on and can work.
+pub fn on(s: bloodson.app.State) -> bool { s.endless && !s.apple.is_empty() }
+
+/// What stands beside the switch.
+pub fn words(s: bloodson.app.State) -> str {
+    if s.apple.is_empty() { return NEEDS.clone() }
+    if on(s) && s.now.mode.repeat != .Off { return "Waits while repeat is on. Works only while Bloodson runs." }
+    "Adds songs that fit before the queue ends. Works only while Bloodson runs."
+}
+
+/// Whether songs may go into the queue of the selected room.
+priv fn open(s: bloodson.app.State) -> bool { on(s) && s.ready() && !s.stale && s.now.index > 0 && s.now.mode.repeat == .Off }
+
+/// Whether the queue that plays runs low.
+pub fn low(s: bloodson.app.State) -> bool {
+    let plays = s.now.state == .Playing || s.now.state == .Busy
+    open(s) && plays && s.now.count >= s.now.index && s.now.count - s.now.index < LOW
+}
+
+/// Starts a refill when the queue runs low: one at a time, and one for each track that plays.
+pub fn watch(mut s: bloodson.app.State) {
+    if s.filling || !low(s) { return }
+    let track = "${s.coordinator} ${s.now.track.uri}"
+    if s.filled_for == track { return }
+    s.filled_for = track
+    s.filling = true
+    s.outbox.push(.Tail { host: s.host.clone() })
+}
+
+/// Ends a refill. Another track may play by now.
+priv fn finish(mut s: bloodson.app.State) { s.filling = false; watch(mut s) }
+
+/// The queue is read: asks for songs that fit.
+pub fn seen(mut s: bloodson.app.State, tail: Tail) {
+    if tail.host == s.host && tail.total > 0 { s.now.count = tail.total }
+    if tail.host != s.host || tail.total == 0 || !low(s) { finish(mut s); return }
+    let skip = tail.taken.clone()
+    skip.append_cloned(s.given)
+    s.asks.push(.Similar { tail: tail.clone(), country: s.country.clone(), account: s.apple.clone(), skip })
+}
+
+/// Songs are found: adds the first one, if they are still wanted. Returns whether the window changed.
+pub fn found(mut s: bloodson.app.State, tail: Tail, items: Vec<bloodson.model.Item>) -> bool {
+    if tail.host != s.host || !low(s) { finish(mut s); return false }
+    if items.is_empty() { finish(mut s); return note(mut s, "Found no songs to keep playing") }
+    s.outbox.push(.Extend { fill: Fill { host: tail.host.clone(), version: tail.version, rest: items.clone() } })
+    false
+}
+
+/// One song is in the queue, or was not taken. Goes on with the next, or says what was added.
+pub fn added(mut s: bloodson.app.State, fill: Fill) -> bool {
+    for it in fill.done { for key in keys(it) { if !s.given.contains(key) { s.given.push(key.clone()) } } }
+    let here = fill.host == s.host
+    if here && !fill.done.is_empty() { s.now.count = fill.first + fill.done.len() - 1; s.queued = s.now.count }
+    if here && open(s) && !fill.rest.is_empty() { s.outbox.push(.Extend { fill: fill.clone() }); return false }
+    finish(mut s)
+    if !here { return false }
+    if fill.done.is_empty() { return if fill.refused > 0 { note(mut s, "Your speakers did not take the songs to keep playing") } else { false } }
+    bloodson.app.offer(mut s, summary(fill.done), [.TakeBack { first: fill.first, songs: fill.done.clone() }])
+    true
+}
+
+priv fn note(mut s: bloodson.app.State, text: str) -> bool { bloodson.app.hear(mut s, .Note { text: text.clone() }); true }
+
+/// `Added 10 songs by Halden, Ines Varo and others`.
+pub fn summary(songs: Vec<bloodson.model.Item>) -> str {
+    if songs.len() == 1 { return "Added “${songs[0].title}” by ${songs[0].artist}" }
+    let names: Vec<str> = []
+    for it in songs { if !names.contains(it.artist) { names.push(it.artist.clone()) } }
+    let who = if names.is_empty() { "" } else if names.len() == 1 { names[0].clone() } else if names.len() == 2 { "${names[0]} and ${names[1]}" } else { "${names[0]}, ${names[1]} and others" }
+    "Added ${songs.len()} songs by $who"
+}

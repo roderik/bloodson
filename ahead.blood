@@ -1,0 +1,29 @@
+/// The queue may no longer be on screen when playback moves on.
+namespace bloodson.app
+
+pub struct Ahead {
+    pub queue: Vec<(str, str)> = []
+    pub total: u64 = 0
+    pub requested: str = ""
+}
+
+fn remember_queue(mut a: Ahead, items: Vec<bloodson.model.Item>, total: u64) {
+    a.queue.clear()
+    for it in items { a.queue.push((it.uri.clone(), it.art.clone())) }
+    a.total = total
+}
+
+/// Never guess a shuffled track, wrap a truncated queue or use an old queue position.
+pub fn next_picture(mut s: State) -> Option<bloodson.finder.Ask> {
+    let n = s.now.index
+    if s.stale || !s.ready() || s.now.state != .Playing || n == 0 || n > s.ahead.queue.len()
+        || s.now.mode.shuffle || s.now.mode.repeat == .One { return .None }
+    let (uri, _) = s.ahead.queue[n - 1]
+    if uri != s.now.track.uri { return .None }
+    let next = if n < s.ahead.queue.len() { n } else if s.now.mode.repeat == .All && n == s.ahead.total { 0 } else { return .None }
+    let (_, art) = s.ahead.queue[next]
+    let url = bloodson.model.art_url(s.host, art)
+    if url.is_empty() || url == bloodson.model.art_url(s.host, s.now.track.art) || url == s.ahead.requested { return .None }
+    s.ahead.requested = url.clone()
+    .Some(.Ahead { host: s.host.clone(), url })
+}

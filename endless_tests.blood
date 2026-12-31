@@ -1,0 +1,264 @@
+namespace bloodson.endless
+
+priv fn song(n: u64, title: str, artist: str) -> bloodson.model.Item {
+    bloodson.model.Item { id: "$n", title: title.clone(), artist: artist.clone(), uri: "x-sonosapi-hls-static:song%3a$n?sid=204&flags=8232&sn=3", meta: "<d/>" }
+}
+
+priv fn songs(from: u64, count: u64, artist: str) -> Vec<bloodson.model.Item> {
+    let out: Vec<bloodson.model.Item> = []
+    for i in from..from + count { out.push(song(i, "Song $i", artist)) }
+    out
+}
+
+priv fn names(list: Vec<bloodson.model.Item>) -> Vec<str> {
+    let out: Vec<str> = []
+    for it in list { out.push(it.artist.clone()) }
+    out
+}
+
+// What fits
+
+test "songs come in turns from the same artists and the same genre" {
+    let near = songs(1, 20, "Halden")
+    near.append_cloned(songs(31, 20, "Ines Varo"))
+    let list = pick(near, songs(61, 20, "Tomas Reel"), [song(99, "x", "Leni Sava")], [])
+    assert list.len() == BATCH
+    assert names(list[0..4].to_vec()) == ["Halden", "Tomas Reel", "Ines Varo", "Tomas Reel"]
+}
+
+test "no artist plays more than twice in a row, counted from the queue on" {
+    let last: Vec<bloodson.model.Item> = [song(90, "a", "Halden"), song(91, "b", "Halden & Friends")]
+    assert pick(songs(1, 9, "Halden"), [], last, []).is_empty()
+    let list = pick(songs(1, 9, "Halden"), songs(20, 1, "Ines Varo"), last, [])
+    assert names(list) == ["Ines Varo", "Halden", "Halden"]
+}
+
+test "a song that is taken is not chosen, also from another album" {
+    let taken = keys(song(1, "Copper Wire", "Halden"))
+    let offered: Vec<bloodson.model.Item> = [song(1, "Copper Wire", "Halden"), song(2, "Copper Wire (Remastered 2011)", "Halden & Friends"), song(3, "Overcast", "Halden"), song(4, "Overcast [Live]", "Halden")]
+    let list = pick(offered, offered, [], taken)
+    assert list.len() == 1 && list[0].id == "3"
+}
+
+test "a name in brackets is still a name" {
+    assert keys(song(1, "(Slow) Harbor", "Halden"))[0] == "(slow) harbor|halden"
+    assert keys(bloodson.model.Item { title: "x", uri: "x-file-cifs://nas/x.mp3" }).len() == 1
+}
+
+test "the note says how many songs and by whom" {
+    assert summary([song(1, "Overcast", "Halden")]) == "Added “Overcast” by Halden"
+    assert summary(songs(1, 3, "Halden")) == "Added 3 songs by Halden"
+    assert summary([song(1, "a", "A"), song(2, "b", "B")]) == "Added 2 songs by A and B"
+    assert summary([song(1, "a", "A"), song(2, "b", "B"), song(3, "c", "C")]) == "Added 3 songs by A, B and others"
+}
+
+// The worker's part
+
+priv fn queue_answers(body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on_post(bloodson.soap.control_path(.Content), 200, body) }
+priv fn player_answers(status: u16, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on_post(bloodson.soap.control_path(.Transport), status, body) }
+
+priv fn posted(action: str) -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() { if r.body is .Text { data } { if data.contains("<u:$action ") { out.push(data.clone()) } } }
+    out
+}
+
+priv fn page(list: Vec<bloodson.model.Item>, total: u64, version: u64) -> str {
+    let doc = "<DIDL-Lite>"
+    for it in list { doc.push("<item id=\"Q\"><dc:title>${it.title}</dc:title><dc:creator>${it.artist}</dc:creator><res>${bloodson.catalog.escaped(it.uri)}</res></item>") }
+    doc.push("</DIDL-Lite>")
+    "<r><Result>${bloodson.catalog.escaped(doc)}</Result><TotalMatches>$total</TotalMatches><UpdateID>$version</UpdateID></r>"
+}
+
+test "the end of the queue is read, and all that is in it" {
+    provide { http.Client.Stub(.empty()) } {
+        queue_answers(page(songs(1, 7, "Halden"), 7, 12))
+        let t = read("10.0.0.11")?
+        assert t.total == 7 && t.version == 12 && t.last.len() == LAST && t.last[4].title == "Song 7"
+        assert t.taken.contains("song 1|halden") && t.taken.contains("#1") && t.taken.len() == 14
+        assert posted("Browse").len() == 1
+    }
+}
+
+test "songs are added one at a time at the end" {
+    provide { http.Client.Stub(.empty()) } {
+        queue_answers("<r><UpdateID>12</UpdateID></r>")
+        player_answers(200, "<r><FirstTrackNumberEnqueued>8</FirstTrackNumberEnqueued></r>")
+        let f = add(Fill { host: "10.0.0.11", version: 12, rest: songs(1, 3, "Halden") })
+        assert f.first == 8 && f.done.len() == 1 && f.rest.len() == 2 && f.version == 12
+        let sent = posted("AddURIToQueue")
+        assert sent.len() == 1 && sent[0].contains("song%3a1?") && sent[0].contains("<DesiredFirstTrackNumberEnqueued>0<")
+        // The next one lands at 8 as well, so somebody else is at work.
+        f = add(f)
+        assert f.done.len() == 1 && f.rest.is_empty()
+    }
+}
+
+test "nothing is added to a queue that was changed meanwhile" {
+    provide { http.Client.Stub(.empty()) } {
+        queue_answers("<r><UpdateID>13</UpdateID></r>")
+        let f = add(Fill { host: "10.0.0.11", version: 12, rest: songs(1, 3, "Halden") })
+        assert f.done.is_empty() && f.rest.is_empty() && posted("AddURIToQueue").is_empty()
+    }
+}
+
+test "a song that the speakers refuse is left out" {
+    provide { http.Client.Stub(.empty()) } {
+        queue_answers("<r><UpdateID>12</UpdateID></r>")
+        player_answers(500, "<f><errorCode>800</errorCode></f>")
+        let f = add(Fill { host: "10.0.0.11", version: 12, rest: songs(1, 3, "Halden") })
+        assert f.done.is_empty() && f.rest.len() == 2 && f.refused == 1
+    }
+}
+
+test "added songs are taken out together, but only when they are still there" {
+    provide { http.Client.Stub(.empty()) } {
+        queue_answers(page(songs(1, 2, "Halden"), 9, 12))
+        player_answers(200, "<ok/>")
+        assert take_back("10.0.0.11", 8, songs(1, 2, "Halden"))?
+        let sent = posted("RemoveTrackRangeFromQueue")
+        assert sent.len() == 1 && sent[0].contains("<StartingIndex>8<") && sent[0].contains("<NumberOfTracks>2<")
+        assert !take_back("10.0.0.11", 8, songs(5, 2, "Halden"))? && !take_back("10.0.0.11", 8, songs(1, 3, "Halden"))? && !take_back("10.0.0.11", 0, [])?
+        assert posted("RemoveTrackRangeFromQueue").len() == 1
+    }
+}
+
+// The window's part
+
+/// A room at track 8 of 10, with the switch on.
+priv fn room() -> bloodson.app.State {
+    let s = bloodson.app.State { endless: true, apple: "3", country: "US" }
+    bloodson.app.hear(mut s, .Rooms { groups: [bloodson.model.Group { id: "g", coordinator: "RINCON_1", host: "10.0.0.1", members: [bloodson.model.Member { uuid: "RINCON_1", name: "Kitchen", host: "10.0.0.1" }] }] })
+    s.outbox.clear()
+    s
+}
+
+priv fn report(mut s: bloodson.app.State, n: u64, count: u64) {
+    bloodson.app.hear(mut s, .Now { host: s.host.clone(), now: bloodson.player.Now { state: .Playing, track: song(n, "Now $n", "Halden"), index: n, count } })
+}
+
+priv fn tail(count: u64) -> Tail { Tail { host: "10.0.0.1", version: 4, total: count, last: songs(1, 2, "Halden"), taken: ["#1"] } }
+
+test "a queue that runs low is refilled, with a note and a way back" {
+    let s = room()
+    report(mut s, 7, 10)
+    assert s.outbox.is_empty()
+    report(mut s, 8, 10)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Tail { host: "10.0.0.1" }
+    s.outbox.clear()
+    s.given = ["#77"]
+    bloodson.app.hear(mut s, .Tail { tail: tail(10) })
+    let .Similar { skip, account, .. } = s.asks[s.asks.len() - 1] else { assert false; return }
+    assert skip == ["#1", "#77"] && account == "3"
+    bloodson.app.hear(mut s, .Similar { tail: tail(10), items: songs(20, 2, "Ines Varo") })
+    let .Extend { fill } = s.outbox[0] else { assert false; return }
+    assert fill.version == 4 && fill.rest.len() == 2 && s.undo.text == ""
+    s.outbox.clear()
+    bloodson.app.hear(mut s, .Extended { fill: Fill { host: "10.0.0.1", version: 5, first: 11, done: songs(20, 1, "Ines Varo"), rest: songs(21, 1, "Ines Varo") } })
+    assert s.outbox.len() == 1 && s.outbox[0] is .Extend { .. } && s.filling
+    s.outbox.clear()
+    bloodson.app.hear(mut s, .Extended { fill: Fill { host: "10.0.0.1", version: 6, first: 11, done: songs(20, 2, "Ines Varo") } })
+    assert !s.filling && s.outbox.is_empty() && s.now.count == 12 && s.queued == 12
+    assert s.undo.text == "Added 2 songs by Ines Varo" && s.undo.can()
+    assert s.given.contains("#20") && s.given.contains("song 21|ines varo")
+    bloodson.app.update(mut s, .Undo)
+    assert s.outbox[0] is .TakeBack { first: 11, .. }
+    // What was taken out does not come back.
+    assert s.given.contains("#20")
+}
+
+test "nothing is asked while the switch is off or nothing can be added" {
+    for k in 0..7u64 {
+        let s = room()
+        let now = bloodson.player.Now { state: .Playing, track: song(9, "Now", "Halden"), index: 9, count: 10 }
+        match k {
+            0 => s.endless = false
+            1 => s.apple = ""
+            2 => now.mode.repeat = .All
+            3 => now.mode.repeat = .One
+            4 => { now.index = 0; now.count = 0 }
+            5 => now.state = .Paused
+            _ => now.count = 12
+        }
+        // The address of an Apple Music track would show the account.
+        if k == 1 { now.track.uri = "x-file-cifs://nas/x.mp3" }
+        bloodson.app.hear(mut s, .Now { host: "10.0.0.1", now })
+        assert s.outbox.is_empty() && !s.filling
+    }
+}
+
+test "one refill at a time, and one for each track" {
+    let s = room()
+    report(mut s, 8, 10)
+    report(mut s, 9, 10)
+    assert s.outbox.len() == 1
+    // Track 9 plays when the first one fails, so it gets its own.
+    bloodson.app.hear(mut s, .Tail { tail: Tail { host: "10.0.0.1" } })
+    assert s.outbox.len() == 2 && s.filling
+    bloodson.app.hear(mut s, .Tail { tail: Tail { host: "10.0.0.1" } })
+    report(mut s, 9, 10)
+    bloodson.app.update(mut s, .Endless(false))
+    bloodson.app.update(mut s, .Endless(true))
+    assert s.outbox.len() == 2 && !s.filling
+}
+
+test "songs that are found too late are dropped" {
+    for k in 0..4u64 {
+        let s = room()
+        report(mut s, 9, 10)
+        s.outbox.clear()
+        match k {
+            0 => bloodson.app.update(mut s, .Endless(false))
+            1 => s.now.mode.repeat = .All
+            2 => s.now.count = 30
+            _ => s.host = "10.0.0.2"
+        }
+        bloodson.app.hear(mut s, .Similar { tail: tail(10), items: songs(20, 2, "Ines Varo") })
+        assert s.outbox.is_empty() && !s.filling && s.undo.text == ""
+    }
+}
+
+test "switching off stops the songs that are not in the queue yet" {
+    let s = room()
+    report(mut s, 9, 10)
+    bloodson.app.update(mut s, .Endless(false))
+    s.outbox.clear()
+    bloodson.app.hear(mut s, .Extended { fill: Fill { host: "10.0.0.1", version: 5, first: 11, done: songs(20, 1, "Ines Varo"), rest: songs(21, 5, "Ines Varo") } })
+    assert s.outbox.is_empty() && !s.filling && s.undo.text == "Added “Song 20” by Ines Varo"
+}
+
+test "the window says when no songs were found or taken, and is quiet when the queue was changed" {
+    let s = room()
+    report(mut s, 9, 10)
+    bloodson.app.hear(mut s, .Similar { tail: tail(10), items: [] })
+    assert s.undo.text == "Found no songs to keep playing" && !s.undo.can()
+    s = room()
+    bloodson.app.hear(mut s, .Extended { fill: Fill { host: "10.0.0.1", version: 5, refused: 2 } })
+    assert s.undo.text == "Your speakers did not take the songs to keep playing"
+    s = room()
+    bloodson.app.hear(mut s, .Extended { fill: Fill { host: "10.0.0.1", version: 5 } })
+    assert s.undo.text == ""
+}
+
+test "the switch is kept, starts at once, and explains why it is off" {
+    let s = room()
+    s.endless = false
+    report(mut s, 9, 10)
+    bloodson.app.update(mut s, .Endless(true))
+    assert s.keeps[0] is .Endless { on: true } && s.outbox.len() == 1 && words(s).contains("only while Bloodson runs")
+    s.now.mode.repeat = .All
+    assert words(s).starts_with("Waits while repeat is on")
+    s = bloodson.app.State {}
+    bloodson.app.update(mut s, .Endless(true))
+    assert !s.endless && s.keeps.is_empty() && s.trouble == NEEDS && words(s) == NEEDS
+}
+
+test "the switch is off until it is switched on, and stays as it was" {
+    provide { std.sys.MemFs() } {
+        assert !bloodson.keeper.keeps_playing("") && !bloodson.keeper.keeps_playing("/app/endless")
+        bloodson.memory.keep("/app/endless", "on")
+        assert bloodson.keeper.keeps_playing("/app/endless")
+        bloodson.memory.keep("/app/endless", "off")
+        assert !bloodson.keeper.keeps_playing("/app/endless")
+    }
+}

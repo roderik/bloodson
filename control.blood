@@ -64,6 +64,10 @@ pub fn is_stream(uri: str) -> bool {
     false
 }
 
+/// Whether a group plays a radio station. A line-in is a stream too, and a TV has an address of its own,
+/// but neither is something to come back to.
+pub fn is_station(uri: str) -> bool { is_stream(uri) && !uri.starts_with("x-rincon-stream:") }
+
 /// Plays a favorite, playlist or library entry. Streams replace the source; everything else is
 /// added to the end of the queue and played from there, so the existing queue is kept.
 pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {
@@ -102,10 +106,10 @@ pub fn stand_at(host: str, coordinator: str, position: u64) needs { http.Client 
     run(host, .Transport, "Seek", [bloodson.soap.arg("Unit", "TRACK_NR"), bloodson.soap.arg("Target", "$position")])?
 }
 
-/// Removes the track at the 1-based `position`.
-pub fn remove(host: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+/// Removes the track at the 1-based `position`, or `count` tracks from there on.
+pub fn remove(host: str, position: u64, count: u64 = 1) needs { http.Client } fails { bloodson.player.Error } {
     run(host, .Transport, "RemoveTrackRangeFromQueue", [
-        bloodson.soap.arg("UpdateID", "0"), bloodson.soap.arg("StartingIndex", "$position"), bloodson.soap.arg("NumberOfTracks", "1"),
+        bloodson.soap.arg("UpdateID", "0"), bloodson.soap.arg("StartingIndex", "$position"), bloodson.soap.arg("NumberOfTracks", "$count"),
     ])?
 }
 
@@ -146,7 +150,16 @@ pub fn new_list(host: str, title: str, item: bloodson.model.Item) -> str needs {
 
 /// Adds an entry to the playlist `id` at the 0-based `at`, or at the end.
 pub fn add_to_list(host: str, id: str, item: bloodson.model.Item, at: Option<u64>) needs { http.Client } fails { bloodson.player.Error } {
-    let version = bloodson.player.browse(host, id, 0, 1)?.version
+    add_at_version(host, id, item, at, bloodson.player.browse(host, id, 0, 1)?.version)?
+}
+
+pub fn append_to_list(host: str, id: str, item: bloodson.model.Item) -> u64 needs { http.Client } fails { bloodson.player.Error } {
+    let page = bloodson.player.browse(host, id, 0, 1)?
+    add_at_version(host, id, item, .None, page.version)?
+    page.total
+}
+
+priv fn add_at_version(host: str, id: str, item: bloodson.model.Item, at: Option<u64>, version: u64) needs { http.Client } fails { bloodson.player.Error } {
     run(host, .Transport, "AddURIToSavedQueue", [
         bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("UpdateID", "$version"), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta)
         bloodson.soap.arg("AddAtIndex", if at is .Some(n) { "$n" } else { LAST.clone() }),

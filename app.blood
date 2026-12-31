@@ -28,9 +28,12 @@ pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory, Speaker }
 
 pub enum Msg {
+    From(ui.Id, Msg)
+    Extend(u64, bool, bool)
+    KeepPicked
     Tick
     /// Two ticks in one, while nothing on screen needs the finer step.
     CalmTick
@@ -50,6 +53,8 @@ pub enum Msg {
     Next
     Previous
     Seek(f32)
+    Slide(Msg)
+    FlushVolume
     Volume(f32)
     VolumeBy(i64)
     Mute
@@ -111,6 +116,12 @@ pub enum Msg {
     Treble(f32)
     Loudness
     Crossfade
+    /// Opens the settings of the speaker whose sound is on screen.
+    OpenSpeaker
+    RenameRoom
+    Light
+    Touch
+    LineIn
     NewAlarm
     EditAlarm(u64)
     SwitchAlarm(u64)
@@ -146,6 +157,8 @@ pub enum Msg {
     /// Swaps the window for the mini player, or brings the window back.
     Mini(bool)
     Menubar(bool)
+    /// Whether songs are added when the queue runs low.
+    Endless(bool)
     Quit
     /// Searches for these words.
     Find(str)
@@ -237,6 +250,7 @@ pub struct State {
     pub total: u64 = 0
     /// Tracks in the queue, whatever list is on screen.
     pub queued: u64 = 0
+    pub ahead: Ahead = Ahead {}
     pub loading: bool = true
     /// The last large cover that arrived, and the address it belongs to.
     pub art: ui.ImageId = ui.ImageId.none()
@@ -254,7 +268,9 @@ pub struct State {
     pub keeps: Vec<bloodson.keeper.Ask> = []
     pub look: bloodson.look.Look = bloodson.look.Look {}
     pub panel: Panel = .None
+    pub opener: ui.Id = ui.Id.none()
     pub levels: Vec<bloodson.worker.Level> = []
+    pub volume_drag: VolumeDrag = VolumeDrag {}
     /// The picked search result.
     pub picked_found: Option<(Shelf, u64)> = .None
     /// Ticks left in which a second click counts as a double click.
@@ -269,6 +285,8 @@ pub struct State {
     pub glass: bool = false
     /// The picked list row, 0-based.
     pub picked: Option<u64> = .None
+    pub selection: Selection = Selection {}
+    pub to_keep: Vec<bloodson.model.Item> = []
     pub name: ui.TextField = ui.TextField {}
     pub query: ui.TextField = ui.TextField {}
     /// Ticks left before the typed words are searched.
@@ -315,6 +333,9 @@ pub struct State {
     pub sound_name: str = ""
     pub sound: bloodson.model.Sound = bloodson.model.Sound {}
     pub sound_known: bool = false
+    /// The speaker in `sound_room` itself.
+    pub speaker: bloodson.speaker.Speaker = bloodson.speaker.Speaker {}
+    pub speaker_known: bool = false
     pub alarms: Vec<bloodson.model.Alarm> = []
     pub alarms_known: bool = false
     pub draft: bloodson.model.Alarm = bloodson.model.Alarm {}
@@ -351,6 +372,12 @@ pub struct State {
     pub wish_at: u64 = 0
     pub mini: bool = false
     pub menubar: bool = false
+    /// Keeps the queue going (`endless.blood`): the switch, whether songs are on their way, the track they
+    /// were last asked for, and every song added since the start.
+    pub endless: bool = false
+    pub filling: bool = false
+    pub filled_for: str = ""
+    pub given: Vec<str> = []
     /// The cover for the mini player, a window of its own, and the pixels to make it from.
     pub mini_art: ui.ImageId = ui.ImageId.none()
     pub mini_glow: ui.ImageId = ui.ImageId.none()
@@ -400,6 +427,9 @@ pub fn State.starred(s: State, uri: str) -> str {
     for f in s.favorites { if !uri.is_empty() && f.uri == uri { return f.id.clone() } }
     ""
 }
+
+/// Whether what plays can be kept: a track of the queue, or a radio station.
+pub fn State.keepable(s: State) -> bool { s.now.index > 0 || !s.now.station.uri.is_empty() }
 
 /// The account number of service `id` on the speakers, once an address has shown it.
 pub fn State.account(s: State, id: u64) -> str {
@@ -544,13 +574,13 @@ pub fn State.playing_row(s: State) -> u64 {
     if s.on_queue() { s.now.index } else { 0 }
 }
 
-priv fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
+pub fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
     if s.stale { return }
     s.undo = Undo { text: text.clone(), orders: move orders, left: UNDO_TICKS }
 }
 
 /// Sends an order. What went wrong before no longer matters then.
-priv fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale { s.trouble = ""; s.outbox.push(move o) } }
+fn send(mut s: State, move o: bloodson.worker.Order) { if !s.stale && !hold_volume(mut s, o) { s.trouble = ""; s.outbox.push(move o) } }
 
 /// Starts from what the last run showed, so that the window is not empty while the speakers answer.
 pub fn resume(mut s: State, last: bloodson.cache.Last) {
@@ -589,15 +619,18 @@ priv fn select(mut s: State, i: u64) {
     s.levels = []
     s.sleep_ms = 0
     s.sound_known = false
-    if s.panel == .Sound { s.panel = .None }
+    if s.panel == .Sound || s.panel == .Speaker { s.panel = .None }
     s.now = bloodson.player.Now {}
     s.queued = 0
+    s.ahead = Ahead {}
     s.elapsed_ms = 0
     s.hold = Holds {}
     s.away = ""
     s.names = s.groups[i].label()
     s.scrub = .None
     s.picked = .None
+    s.selection = Selection {}
+    s.to_keep.clear()
     s.trouble = ""
     s.failed = .None
     s.undo = Undo {}
@@ -626,6 +659,8 @@ pub fn listen(mut s: State, clock_ns: u64, wall_s: i64) {
 
 /// Opens the list of the page. `kept` is true when it is on screen already and only needs a fresh look.
 priv fn open(mut s: State, kept: bool) {
+    s.selection = Selection {}
+    s.drag = .None
     if s.section == .Services && s.path.is_empty() { s.items = []; s.total = 0; s.picked = .None; s.loading = false; return }
     if kept { fetch(mut s); return }
     s.items = []
@@ -709,7 +744,7 @@ priv fn play_row(mut s: State, i: u64) {
 }
 
 /// Says why an entry cannot be played, when it cannot.
-priv fn playable(mut s: State, item: bloodson.model.Item) -> bool {
+fn playable(mut s: State, item: bloodson.model.Item) -> bool {
     if item.uri.is_empty() && item.container && s.section == .Services { complain(mut s, "This folder can only be opened."); return false }
     if item.uri.is_empty() {
         complain(mut s, "This entry is a shortcut to a service page and cannot be played directly.")
@@ -777,7 +812,7 @@ priv fn ask(mut s: State) {
     if s.finding { s.asks.push(.Search { term, country, account }) }
 }
 
-priv fn complain(mut s: State, text: str) {
+fn complain(mut s: State, text: str) {
     s.trouble = text.clone()
     s.failed = .None
 }
@@ -842,6 +877,11 @@ priv fn set_volume(mut s: State, level: u64) {
 
 pub fn update(mut s: State, move msg: Msg) {
     match msg {
+        .From(id, action) => {
+            let was = s.panel
+            update(mut s, action.clone())
+            if was == .None && s.panel != .None { s.opener = id }
+        }
         .Wake => {}
         .SecondTick => {
             if s.now.state == .Playing {
@@ -878,6 +918,12 @@ pub fn update(mut s: State, move msg: Msg) {
         .Dismiss => { s.trouble = ""; s.failed = .None }
         .Mini(on) => { s.mini = on && std.os.target() is .MacOs; s.panel = .None }
         .Menubar(on) => { s.menubar = on; s.keeps.push(.Menubar { on }) }
+        .Endless(on) => {
+            if on && s.apple.is_empty() { complain(mut s, bloodson.endless.NEEDS); return }
+            s.endless = on
+            s.keeps.push(.Endless { on })
+            bloodson.endless.watch(mut s)
+        }
         .Quit => s.quit = true
         .UndoOff => s.undo = Undo {}
         .Lyrics => s.words.open = !s.words.open
@@ -965,6 +1011,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .PickRoom(i) => if i < s.groups.len() && !s.is_current(s.groups[i]) { select(mut s, i) }
         .Show(sec) => {
             let queue = s.on_queue() && !s.items.is_empty() && !s.loading
+            s.selection = Selection {}
             s.section = sec
             s.path = []
             s.picked = .None
@@ -979,12 +1026,15 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .Look(l) => s.look = l
-        .ClosePanel => s.panel = .None
+        .ClosePanel => { s.panel = .None; s.to_keep.clear() }
         .Toggle(p) => {
             s.panel = if s.panel == p { .None } else { p }
             if p == .Save { s.name = ui.TextField {} }
         }
+        .Extend(i, range, add) => extend(mut s, i, range, add)
+        .KeepPicked => if s.ready() { keep_rows(mut s) }
         .Click(i) => {
+            s.selection = Selection {}
             if i >= s.items.len() { return }
             let again = s.click_left > 0 && s.picked == .Some(i)
             s.picked = .Some(i)
@@ -1001,7 +1051,9 @@ pub fn update(mut s: State, move msg: Msg) {
         .Drag(i, rows, drop) => {
             if !s.sortable() || i >= s.items.len() { return }
             let to = std.num.clamp(i.to_i64() + rows, 0, s.items.len().to_i64() - 1).to_u64()
+            if !s.selection.rows.contains(i) { s.selection = Selection {} }
             s.picked = .Some(i)
+            s.click_left = 0
             s.drag = if drop { .None } else { .Some((i, to)) }
             if drop { edit(mut s, .MoveRow(i, to)) }
         }
@@ -1012,8 +1064,9 @@ pub fn update(mut s: State, move msg: Msg) {
             if s.query.value.trim() != s.searched { s.search_wait = 2 }
         }
         .Naming(change) => { let _ = s.name.apply_change(change) }
-        .Pick(i) => if i < s.items.len() { s.picked = .Some(i) }
+        .Pick(i) => if i < s.items.len() { s.selection = Selection {}; s.picked = .Some(i) }
         .PickBy(step) => {
+            s.selection = Selection {}
             if s.items.is_empty() { return }
             let last = s.items.len().to_i64() - 1
             // Now Playing lists only what comes next.
@@ -1099,6 +1152,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Command | .Wish(_) | .WishBy(_) | .Do(_) | .DoPicked | .Find(_) => wish(mut s, move msg)
         .PlayFavorite(i) => if i < s.favorites.len() && s.ready() { let item = s.favorites[i].clone(); if playable(mut s, item) { send(mut s, .PlayItem { item }) } }
         .Night | .Speech | .Surround | .Sub | .SubLevel(_) => if s.ready() && s.sound_known { cinema(mut s, msg) }
+        .OpenSpeaker | .RenameRoom | .Light | .Touch | .LineIn => if s.ready() { speaker(mut s, msg) }
         .RoomVolume(_, _) | .MuteRoom(_) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
         _ => if s.ready() { transport(mut s, msg) }
     }
@@ -1106,6 +1160,20 @@ pub fn update(mut s: State, move msg: Msg) {
 
 /// Changes to the queue. The list changes at once; the worker then reads it back.
 priv fn edit(mut s: State, msg: Msg) {
+    if s.selection.rows.len() > 1 && s.sortable() {
+        match msg {
+            .RemovePicked => { let steps = remove_rows(s); change_rows(mut s, steps, "Removed"); return }
+            .MoveRow(from, to) => {
+                if from == to || to >= s.items.len() { return }
+                let steps = move_rows(s, if from < to { to + 1 } else { to })
+                change_rows(mut s, steps, "Moved")
+                return
+            }
+            .NudgePicked(step) => { let steps = shift_rows(s, step < 0); change_rows(mut s, steps, "Moved"); return }
+            _ => {}
+        }
+    }
+    s.selection = Selection {}
     match msg {
         .RemovePicked => if s.picked is .Some(i) { edit(mut s, .RemoveRow(i)) }
         .RemoveRow(i) => {
@@ -1180,17 +1248,19 @@ priv fn keeping(mut s: State, msg: Msg) {
     match msg {
         .KeepRow(i) => if i < s.items.len() { let it = s.items[i].clone(); hold(mut s, it) }
         .KeepFound(k, i) => { let all = s.shelf(k); if i < all.len() { hold(mut s, all[i]) } }
-        .KeepNow => if s.now.index > 0 { let it = s.now.track.clone(); hold(mut s, it) }
+        .KeepNow => if s.keepable() { let it = if s.now.index > 0 { s.now.track.clone() } else { s.now.station.clone() }; hold(mut s, it) }
         .KeepIn(i) => if s.panel == .Keep && i < s.lists.len() {
             s.panel = .None
             let (id, name, item) = (s.lists[i].id.clone(), s.lists[i].title.clone(), s.keeping.clone())
+            if !s.to_keep.is_empty() { let items = std.mem.take(mut s.to_keep); send(mut s, .Append { id, name, items }); return }
             send(mut s, .KeepIn { id, name, item })
         }
         .KeepNew => {
             let name = s.name.value.trim().clone()
-            if s.panel != .Keep || name.is_empty() || bloodson.control.is_stream(s.keeping.uri) { return }
+            if s.panel != .Keep || name.is_empty() || (s.to_keep.is_empty() && bloodson.control.is_stream(s.keeping.uri)) { return }
             s.panel = .None
             let item = s.keeping.clone()
+            if !s.to_keep.is_empty() { let items = std.mem.take(mut s.to_keep); send(mut s, .Append { id: "", name, items }); return }
             send(mut s, .KeepIn { id: "", name, item })
         }
         .Star => {
@@ -1227,6 +1297,7 @@ priv fn keeping(mut s: State, msg: Msg) {
 
 priv fn hold(mut s: State, it: bloodson.model.Item) {
     if !playable(mut s, it) { return }
+    s.to_keep.clear()
     s.keeping = it.clone()
     s.name = ui.TextField {}
     s.panel = .Keep
@@ -1289,6 +1360,37 @@ priv fn cinema(mut s: State, msg: Msg) {
         .SubLevel(r) => {
             let level = std.f32.round(std.num.clamp(r, 0.0, 1.0) * 30.0).to_i64() - 15
             if s.sound.sub.is_some() && level != s.sound.sub_level { s.sound.sub_level = level; send(mut s, .Extra { member_host, extra: .SubLevel, value: level }) }
+        }
+        _ => {}
+    }
+}
+
+/// The speaker's own settings. Only those it has can change.
+priv fn speaker(mut s: State, msg: Msg) {
+    let room = bloodson.model.Member { uuid: "", name: "", host: "" }
+    for m in s.members() { if m.host == s.sound_room { room = m.clone() } }
+    if room.uuid.is_empty() { return }
+    let member_host = room.host.clone()
+    let others = room.others.clone()
+    if msg is .OpenSpeaker {
+        s.speaker_known = false
+        s.name = ui.TextField {}
+        s.panel = .Speaker
+        send(mut s, .InspectSpeaker { member_host })
+        return
+    }
+    if !s.speaker_known { return }
+    match msg {
+        .RenameRoom => {
+            let name = s.name.value.trim().clone()
+            if name.is_empty() || name.len() > bloodson.speaker.NAME_MAX || name == s.speaker.name { return }
+            send(mut s, .RenameRoom { member_host, name })
+        }
+        .Light => if s.speaker.light is .Some(on) { s.speaker.light = .Some(!on); send(mut s, .Light { member_host, others, on: !on }) }
+        .Touch => if s.speaker.touch is .Some(on) { s.speaker.touch = .Some(!on); send(mut s, .Touch { member_host, others, on: !on }) }
+        .LineIn => if s.speaker.line_in is .Some(title) {
+            s.panel = .None
+            send(mut s, .PlayItem { item: bloodson.model.Item { title: title.clone(), uri: bloodson.speaker.line_in_uri(room.uuid) } })
         }
         _ => {}
     }
@@ -1586,14 +1688,16 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             let drift = if cur_sec >= prev_sec { cur_sec - prev_sec } else { prev_sec - cur_sec }
             let clock_visible = if s.clock_offloaded { drift > 2 } else { drift > 0 }
             let visible = fresh.state != s.now.state || fresh.mode != s.now.mode || fresh.track != s.now.track
-                || fresh.index != s.now.index || fresh.volume != s.now.volume || fresh.muted != s.now.muted
+                || fresh.index != s.now.index || fresh.station != s.now.station || fresh.volume != s.now.volume || fresh.muted != s.now.muted
                 || clock_visible
             s.elapsed_ms = next_elapsed
             s.now = move fresh
             if track_changed { keep(mut s) }
+            bloodson.endless.watch(mut s)
             visible
         }
         .List { host, id, items, total } => {
+            if host == s.host && id == "Q:0" { remember_queue(mut s.ahead, items, total) }
             if host != s.host || id != s.list_id() { return false }
             for it in items { learn(mut s, it.uri) }
             let changed = s.items != items
@@ -1602,7 +1706,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             if s.picked is .Some(i) {
                 if i >= items.len() || i >= s.items.len() || items[i].uri != s.items[i].uri || items[i].title != s.items[i].title { s.picked = .None; s.click_left = 0; visible = true }
             }
-            if changed { s.drag = .None }
+            if changed { s.drag = .None; s.selection = Selection {} }
             s.items = items.clone()
             s.total = total
             if id == "Q:0" { s.queued = total }
@@ -1621,6 +1725,10 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             true
         }
         .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
+        .Tail { tail } => { bloodson.endless.seen(mut s, tail); false }
+        .Similar { tail, items } => bloodson.endless.found(mut s, tail, items)
+        .Extended { fill } => bloodson.endless.added(mut s, fill)
+        .Edited { host, text, undo } => if host == s.host { offer(mut s, text, [undo.clone()]); true } else { false }
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
         .Caps { caps } => { let changed = s.caps != caps; s.caps = caps.clone(); changed }
         .Held { text } => if s.undo.can() { false } else { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
@@ -1643,6 +1751,15 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
         .Levels { levels } => if s.hold.levels == 0 && s.levels != levels { s.levels = levels.clone(); true } else { false }
         .Sound { member_host, sound } => if member_host == s.sound_room { let visible = !s.sound_known || s.sound != sound; s.sound = sound; s.sound_known = true; visible } else { false }
+        .Speaker { member_host, speaker } => if member_host == s.sound_room {
+            let visible = !s.speaker_known || s.speaker != speaker
+            // What is being typed stays, unless the room was just given another name.
+            if !s.speaker_known || s.speaker.name != speaker.name { s.name.set(speaker.name) }
+            s.speaker = speaker.clone()
+            s.sound_name = speaker.name.clone()
+            s.speaker_known = true
+            visible
+        } else { false }
         .Sleep { left } => {
             let prev_min = (s.sleep_ms + 59_999) / 60_000
             let next_ms = left * 1000

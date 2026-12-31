@@ -71,6 +71,15 @@ priv fn say(mut v: ui.View<bloodson.app.Msg>, key: str, text: str, width: f32, s
     v.text_box(key, text, .Fixed { pt: width }, .Fixed { pt: h }, st)
 }
 
+/// Keep the exact instance, including the row, when a control opens a panel.
+priv fn origin(id: ui.Id, move msg: bloodson.app.Msg) -> bloodson.app.Msg {
+    match msg {
+        .Toggle(_) | .OpenSound(_) | .Command | .KeepNow | .KeepPicked | .KeepFound(_, _) | .KeepRow(_) | .AskRename
+        | .EditGroup | .Announce | .NewAlarm | .EditAlarm(_) | .NewScene => .From(id, move msg)
+        _ => move msg
+    }
+}
+
 /// A round button with a symbol. A switched-on mode shows a dot as well as a colour.
 priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, symbol: str, side: f32, on: bool, move msg: bloodson.app.Msg) {
     let glyph = if side >= 36.0 { 20.0 } else { 15.0 }
@@ -78,7 +87,7 @@ priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, sym
         let st = v.style(ui.Style {
             corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16))
         })
-        v.button_box("action", "", .Fill, .Fill, st, move msg)
+        v.button_box("action", "", .Fill, .Fill, st, origin(v.scope_id().child("action"), move msg))
         v.describe_label(label)
         v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -117,7 +126,7 @@ priv fn push(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, str
         radius: 8.0, squircle: true, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, over, 0.08)), pressed_bg: .Some(ui.Color.over_srgb(base, over, 0.16))
         border_w: if strong { 0.0 } else { 1.0 }, border: .Some(c.hair), pad: ui.Insets.xy(12.0, 6.0), text_align: .Some(.Center), ..face(13.0, ui.FACE_MEDIUM, over)
     })
-    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, move msg)
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, origin(v.scope_id().child(key), move msg))
 }
 
 /// What a slider counts, for people who hear the screen.
@@ -136,7 +145,10 @@ priv fn slider(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, r
         v.on_drag { ev =>
             if ev.kind is .Cancel || ev.rect.w <= 14.0 { return if seek { .Some(.ScrubOff) } else { .None } }
             let at = (ev.x - ev.rect.x - 7.0) / (ev.rect.w - 14.0)
-            .Some(if seek && !(ev.kind is .End) { .Scrub(at) } else { change(at) })
+            if seek && !(ev.kind is .End) { return .Some(.Scrub(at)) }
+            let action = change(at)
+            if action is .Volume(_) || action is .RoomVolume(_, _) { return .Some(.Slide(action)) }
+            .Some(action)
         }
         v.on_key(.Left, ui.Mods {}, change(r - step))
         v.on_key(.Right, ui.Mods {}, change(r + step))
@@ -252,10 +264,11 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Output => floating(mut v, c, ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 112.0 }, 280.0, false) { mut v => output_panel(s, mut v, c) }
             .Sleep => floating(mut v, c, ui.Insets { left: 0.0, top: 54.0, right: 262.0, bottom: 0.0 }, 220.0, true) { mut v => sleep_panel(s, mut v, c) }
             .Sound => sheet(mut v, c, "Sound in ${s.sound_name}", 380.0) { mut v => sound_panel(s, mut v, c) }
+            .Speaker => sheet(mut v, c, "Speaker in ${s.sound_name}", 400.0) { mut v => speaker_panel(s, mut v, c) }
             .Save => sheet(mut v, c, "Save as playlist", 380.0) { mut v => save_panel(s, mut v, c) }
             .Scene => sheet(mut v, c, "New scene", 420.0) { mut v => scene_panel(s, mut v, c) }
             .Command => command_panel(s, mut v, c)
-            .Keep => sheet(mut v, c, "Keep “${short_title(s.keeping.title)}”", 400.0) { mut v => keep_panel(s, mut v, c) }
+            .Keep => sheet(mut v, c, if s.to_keep.is_empty() { "Keep “${short_title(s.keeping.title)}”" } else { "Add ${s.to_keep.len()} tracks" }, 400.0) { mut v => keep_panel(s, mut v, c) }
             .Rename => sheet(mut v, c, "Rename the playlist", 380.0) { mut v => rename_panel(s, mut v, c) }
             .Limit => sheet(mut v, c, if s.limit_new { "Highest volume" } else { "Highest volume in ${short_title(room_name(s, s.limit.room))}" }, 400.0) { mut v => limit_panel(s, mut v, c) }
             .Announce => sheet(mut v, c, "Announce", 400.0) { mut v => announce_panel(s, mut v, c) }
@@ -276,7 +289,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     v.key(.Up, cmd, .VolumeBy(3))
     v.key(.Down, cmd, .VolumeBy(-3))
     if s.undo.can() && s.section != .Search { v.key(.Char { ch: 'z' }, cmd, .Undo) }
-    v.key(.Char { ch: 'k' }, cmd, .Command)
+    v.key(.Char { ch: 'k' }, cmd, .From(ui.key("window").child("root").child("detail").child("header").child("tools").child("command").child("action"), .Command))
     v.key(.Char { ch: 'f' }, cmd, .Show(.Search))
     v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
     let pages: [bloodson.app.Section; 9] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services]
@@ -294,7 +307,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
     v.key(.Up, ui.Mods {}, .PickBy(-1))
     if s.picked.is_none() { return }
     v.key(.Enter, ui.Mods {}, .PlayPicked)
-    if s.section != .Queue { return }
+    if s.section != .Queue && s.playlist().is_empty() { return }
     v.key(.Backspace, ui.Mods {}, .RemovePicked)
     v.key(.Delete, ui.Mods {}, .RemovePicked)
     v.key(.Up, ui.Mods { opt: true }, .NudgePicked(-1))
@@ -346,6 +359,13 @@ priv fn page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, ke
     }
 }
 
+/// One point quieter or louder.
+priv fn volume_step(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, up: bool) {
+    let st = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.text.with_alpha(0.08)), pressed_bg: .Some(c.text.with_alpha(0.16)), pad: ui.Insets.xy(0.0, 2.0), text_align: .Some(.Center), ..face(17.0, ui.FACE_MEDIUM, c.text) })
+    v.button_box(key, if up { "+" } else { "−" }, .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, st, .VolumeBy(if up { 1 } else { -1 }))
+    v.describe_label(if up { "Increase volume by one" } else { "Decrease volume by one" })
+}
+
 /// Where the music plays, kept together with the volume it changes.
 priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     let gi: Option<u64> = .None
@@ -363,7 +383,7 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
         hairline(mut v, c, "rule")
         let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(c.text.with_alpha(0.07)) })
         v.row("where", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
-            v.on_click(.Toggle(.Output))
+            v.on_click(.From(v.scope_id(), .Toggle(.Output)))
             v.describe_click_label("Playing in $place. Choose another room")
             bloodson.symbols.draw(mut v, "sym", if all.len() > 1 { "hifispeaker.2.fill" } else { "hifispeaker.fill" }, 22.0, 17.0, ui.FACE_MEDIUM, c.lead)
             v.col("names", ui.Box { w: .Fixed { pt: 116.0 }, gap: 1.0 }) { mut v =>
@@ -373,9 +393,11 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
             v.space()
             bloodson.symbols.draw(mut v, "more", "chevron.up.chevron.down", 14.0, 11.0, ui.FACE_MEDIUM, c.soft)
         }
-        v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0 }) { mut v =>
+        v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 1.0 }) { mut v =>
             icon(mut v, c, "mute", if s.now.muted { "Unmute $place" } else { "Mute $place" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 30.0, s.now.muted, .Mute)
-            slider(mut v, c, "slide", "Volume in $place${group_words(s)}", s.now.volume.to_f32() / 100.0, 118.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
+            volume_step(mut v, c, "quieter", false)
+            slider(mut v, c, "slide", "Volume in $place${group_words(s)}", s.now.volume.to_f32() / 100.0, 70.0, 0.01, Units {}, |r| .Volume(r), false, group_notch(s))
+            volume_step(mut v, c, "louder", true)
             v.text_box("num", "${s.now.volume}", .Fixed { pt: 28.0 }, .Hug, v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, c.text) }))
         }
     }
@@ -604,10 +626,10 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
         v.col("player", ui.Box { w: .Fixed { pt: first }, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
             art(s, mut v, c, side, 13.0)
             v.col("words", ui.Box { w: .Fixed { pt: side }, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v => v.col(t.uri, ui.Box { gap: 4.0, style: v.style(ui.Style { fade_enter: true, enter_dy: 5.0 }) }) { mut v =>
-                let room = if s.now.index > 0 { side - 42.0 } else { side }
+                let room = if s.keepable() { side - 42.0 } else { side }
                 v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     say(mut v, "title", t.title, room, 24.0, ui.FACE_SEMIBOLD, c.text)
-                    if s.now.index > 0 { icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 34.0, false, .KeepNow) }
+                    if s.keepable() { icon(mut v, c, "keep", if s.now.index > 0 { "Add to a playlist or your favorites" } else { "Add this station to your favorites" }, "plus", 34.0, false, .KeepNow) }
                 }
                 credits(s, mut v, c, side)
             } }
@@ -742,6 +764,15 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
     let n = s.items.len()
     let word = if queue { "tracks" } else { "items" }
     v.row("bar", ui.Box { h: .Fixed { pt: 50.0 }, align: .Center, gap: 8.0, pad: ui.Insets { left: 34.0, top: 8.0, right: 24.0, bottom: 6.0 } }) { mut v =>
+        if s.selection.rows.len() > 1 {
+            v.text("count", "${s.selection.rows.len()} selected", v.style(digits(13.0, c.soft)))
+            v.space()
+            icon(mut v, c, "up", "Move selected tracks up", "chevron.up", 30.0, false, .NudgePicked(-1))
+            icon(mut v, c, "down", "Move selected tracks down", "chevron.down", 30.0, false, .NudgePicked(1))
+            push(mut v, c, "keep", "Add to playlist…", false, .KeepPicked)
+            push(mut v, c, "remove", "Remove", false, .RemovePicked)
+            return
+        }
         v.text("count", if s.total > n { "First $n of ${s.total} $word" } else { "$n $word" }, v.style(digits(13.0, c.soft)))
         v.space()
         if queue {
@@ -757,8 +788,25 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
             push(mut v, c, "play", "Play all", true, .PlayFolder)
         }
     }
+    if queue { keep_playing(s, mut v, c, width - 48.0) }
     v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 14.0 } }) { mut v =>
         for i in 0..n { line(s, mut v, c, i, width - 48.0) }
+    }
+}
+
+/// The switch that keeps the queue going, and why it is off when it cannot work.
+priv fn keep_playing(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, w: f32) {
+    let on = bloodson.endless.on(s)
+    let what = bloodson.endless.words(s)
+    v.row("endless", ui.Box { h: .Fixed { pt: 66.0 }, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 10.0 } }) { mut v =>
+        v.row("card", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed { pt: w - 76.0 }, gap: 3.0 }) { mut v =>
+                say(mut v, "name", "Keep playing", w - 76.0, 14.0, ui.FACE_MEDIUM, c.text)
+                say(mut v, "what", what, w - 76.0, 13.0, ui.FACE_REGULAR, c.soft)
+            }
+            v.space()
+            v.row("switch", ui.Box { w: .Fixed { pt: 36.0 } }) { mut v => switch_only(mut v, c, "Keep playing. $what", on, .Endless(!on)) }
+        }
     }
 }
 
@@ -766,7 +814,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
     let it = s.items[i]
     let queue = s.section == .Queue
     let playing = s.playing_row() == i + 1
-    let on = s.picked == .Some(i)
+    let on = s.picked == .Some(i) || s.selection.rows.contains(i)
     let target = if s.drag is .Some((from, to)) { to == i && from != i } else { false }
     let st = v.style(ui.Style {
         radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group })
@@ -779,7 +827,19 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
     v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
         v.on_click(.Click(i))
         v.on_right_click(.Pick(i))
-        v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
+        if queue || list {
+            // A drag handler owns even a stationary press. Restore ordinary clicks on release.
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { return .Some(.DragOff) }
+                let drop = ev.kind is .End
+                if s.drag.is_none() && ev.dy > -5.0 && ev.dy < 5.0 {
+                    if !drop { return .None }
+                    return if ev.dx > -5.0 && ev.dx < 5.0 { .Some(.Click(i)) } else { .Some(.DragOff) }
+                }
+                .Some(.Drag(i, std.f32.round(ev.dy / 48.0).to_i64(), drop))
+            }
+        }
+        v.describe_click_label(if on { "${it.title}, ${it.artist}. Selected. Click twice to play" } else { "${it.title}, ${it.artist}. Click twice to play" })
         v.row("mark", ui.Box { w: .Fixed { pt: 28.0 }, justify: .End, align: .Center }) { mut v =>
             if playing { bloodson.symbols.draw(mut v, "now", "waveform", 20.0, 15.0, ui.FACE_SEMIBOLD, c.lead) }
             else { v.text_box("n", "${i + 1}", .Hug, .Hug, v.style(digits(13.0, c.soft))) }
@@ -788,7 +848,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
         say(mut v, "title", it.title, words * 0.57, 14.0, if playing { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if playing { c.lead } else { c.text })
         say(mut v, "who", it.artist, words * 0.43 - 12.0, 13.0, ui.FACE_REGULAR, c.soft)
         v.row("end", ui.Box { w: .Fixed { pt: tools }, align: .Center, justify: .End, gap: 2.0 }) { mut v =>
-            if !on {
+            if !on || s.selection.rows.len() > 1 {
                 if it.container { bloodson.symbols.draw(mut v, "open", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, c.track) }
                 else if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(13.0, c.soft))) }
                 return
@@ -802,14 +862,18 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
             if queue || list || star { icon(mut v, c, "drop", if queue { "Remove from the queue" } else if list { "Remove from the playlist" } else { "Remove from your favorites" }, "minus.circle", 30.0, false, .RemoveRow(i)) }
             if queue || list {
                 v.col("grip", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }) { mut v =>
-                    v.on_drag { ev =>
-                        let rows = std.f32.round(ev.dy / 48.0).to_i64()
-                        if ev.kind is .Cancel { .Some(.DragOff) } else { .Some(.Drag(i, rows, ev.kind is .End)) }
-                    }
                     v.describe_label("Drag to move. Option with an arrow key moves it too")
                     bloodson.symbols.draw(mut v, "lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, c.soft)
                 }
             }
+        }
+    }
+    if queue || list {
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+            if ev.kind is .Down { button: .Left, .. } && (ev.mods.shift || ev.mods.cmd || ev.mods.ctrl) {
+                return .Send(.Extend(i, ev.mods.shift, ev.mods.cmd || ev.mods.ctrl))
+            }
+            .Pass
         }
     }
 }
@@ -1196,6 +1260,40 @@ priv fn sound_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
         toggle(mut v, c, "cross", "Crossfade between tracks", s.sound.crossfade, .Crossfade)
     }
     limit_line(s, mut v, c)
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "speaker", "Speaker settings…", false, .OpenSpeaker)
+        push(mut v, c, "done", "Done", true, .ClosePanel)
+    }
+}
+
+/// The speaker itself. What it does not have is left out.
+priv fn speaker_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    if !s.trouble.is_empty() { v.text("trouble", s.trouble, v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
+    if !s.speaker_known { v.text("wait", "Reading the settings…", v.style(face(13.0, ui.FACE_REGULAR, c.soft))) } else {
+        v.text("head", "Room name", v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+        let id = v.scope_id().child("name")
+        let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+        v.text_field("name", "Room name", s.name, .{ style: st }, |move change| .Naming(move change))
+        v.key(.Enter, ui.Mods {}, .RenameRoom)
+        let typed = s.name.value.trim()
+        if typed.len() > bloodson.speaker.NAME_MAX { v.text("long", "This name is too long.", v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
+        else if !typed.is_empty() && typed != s.speaker.name { v.row("rename", ui.Box { justify: .End }) { mut v => push(mut v, c, "go", "Rename room", false, .RenameRoom) } }
+        if s.speaker.light is .Some(on) { toggle(mut v, c, "light", "Status light", on, .Light) }
+        if s.speaker.touch is .Some(on) { toggle(mut v, c, "touch", "Buttons on the speaker work", on, .Touch) }
+        if s.speaker.line_in is .Some(name) {
+            v.row("line_in", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+                v.text("name", if name == "Line-in" { "Line-in" } else { fit(mut v, "Line-in: $name", 250.0, 13.0, ui.FACE_REGULAR) }, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+                v.space()
+                push(mut v, c, "play", "Play line-in", false, .LineIn)
+            }
+        }
+        let note = match s.speaker.software {
+            .Unknown => ""
+            .Current { version } => "The speaker software is up to date ($version)."
+            .Waiting { version } => "Speaker software $version is available. Install it with the Sonos app."
+        }
+        if !note.is_empty() { hairline(mut v, c, "rule"); v.text("software", note, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+    }
     v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "done", "Done", true, .ClosePanel) }
 }
 
@@ -1319,8 +1417,8 @@ priv fn short_title(t: str) -> str {
 /// Where an entry can be kept: with the favorites, in a playlist, or in a new one.
 priv fn keep_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     let on = !s.starred(s.keeping.uri).is_empty()
-    push(mut v, c, "star", if on { "Remove from your favorites" } else { "Add to your favorites" }, false, .Star)
-    if bloodson.control.is_stream(s.keeping.uri) {
+    if s.to_keep.is_empty() { push(mut v, c, "star", if on { "Remove from your favorites" } else { "Add to your favorites" }, false, .Star) }
+    if s.to_keep.is_empty() && bloodson.control.is_stream(s.keeping.uri) {
         v.text("radio", "Radio can be a favorite. A playlist holds songs and albums.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
         v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "no", "Cancel", false, .ClosePanel) }
         return

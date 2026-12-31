@@ -30,13 +30,18 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | --- | --- |
 | `soap.blood`, `model.blood` | Build requests and read replies. No I/O |
 | `player.blood`, `control.blood` | Read from a speaker, and change a speaker |
+| `speaker.blood` | The speaker itself: name, status light, buttons, line-in, software |
 | `catalog.blood`, `finder.blood` | Search |
 | `pages.blood`, `pages_view.blood` | Artist and album pages: looking them up, and drawing them |
 | `worker.blood` | The background task that owns speaker traffic |
+| `rows.blood`, `batches.blood` | Select tracks and apply checked edits with one undo |
+| `ahead.blood` | Choose the next cover for the finder to prepare |
+| `volume.blood` | Limit volume orders during a drag |
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |
 | `limits.blood`, `warden.blood`, `limits_view.blood` | Highest volumes and quiet hours: the rules, setting a group within them, and their panel. Every new way to set a volume must go through `limits.allowed` |
 | `history.blood`, `view_history.blood` | The listening history: counting, its file, its page |
+| `endless.blood` | "Keep playing": which songs go on from the queue, and when |
 | `herald.blood`, `trust.blood` | Announcements, and the certificate by which a speaker is known |
 | `caster.blood` | The sound of this computer on the speakers |
 | `lyrics.blood` | The words of the playing track: looking them up, their times, the line in view |
@@ -47,6 +52,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `update.blood`, `keeper.blood` | Updates |
 | `scripts/`, `Casks/` | Packaging, signing, the Homebrew cask |
 | `site/` | The web page. `docs/` holds the pictures it shares with the README |
+| `png.h` | Writes a cover as a PNG for the media controls of Linux and Windows |
 | `mac/`, `linux/`, `win/` | The same C functions for each system. A change to one needs the other two |
 
 `./Bloodson --demo` opens the window with an invented household. Use it for all interface work.

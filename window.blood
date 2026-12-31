@@ -296,6 +296,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     let old_art = ui.ImageId.none()
     let small = false
     let barred = false
+    let menus: u32 = 3
     while r.next(
         mut s,
         |s, mut sh| {
@@ -329,14 +330,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             }
         },
         |id, s, mut v| if id == .Mini { bloodson.view.mini(s, mut v) } else { bloodson.view.draw(s, mut v) },
-        |mut s, move msg, mut cmds| {
-            let find = msg is .Show(.Search)
-            let was = s.panel
-            bloodson.app.update(mut s, move msg)
-            if find { cmds.focus(bloodson.view.find_id()) }
-            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename || s.panel == .Announce) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
-            if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
-        },
+        dispatch,
     ) {
         if r.has_open_error(.Main) { return 2 }
         if wake_fd >= 0i32 { bloodson.wake.WakeSys.drain() }
@@ -357,13 +351,24 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             else if s.glass != had_glass { r.invalidate_all() }
         }
         if s.quit { if lines is .Some(l) { part(mut s, l) }; return 0 }
+        if std.os.target() is .MacOs {
+            let state: u32 = if s.panel != .None { 0 } else if s.ready() && !s.stale { 2 } else { 1 }
+            if menus != state { bloodson.media.MediaSys.menus(state); menus = state }
+        }
         if s.menubar != barred { barred = s.menubar; bloodson.media.MediaSys.menubar(if barred { 1 } else { 0 }) }
         if s.mini && !small && r.is_open(.Mini) { small = true; bloodson.media.MediaSys.mini(); show_mini(mut r, mut s) }
         if !s.mini && small { small = false; s.mini_art = ui.ImageId.none(); s.mini_glow = ui.ImageId.none(); r.invalidate_all() }
         loop {
             let what = bloodson.media.MediaSys.take()
             if what == 0 { break }
-            if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate_all() }
+            if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) {
+                if m is .Show(_) {
+                    if s.panel != .None { continue }
+                    s.mini = false
+                    let _ = r.send(mut s, .Main, m.clone(), dispatch)
+                } else { bloodson.app.update(mut s, m) }
+                r.invalidate_all()
+            }
         }
         bloodson.app.want_words(mut s)
         if lines is .Some(l) {
@@ -404,7 +409,9 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()
         let was_ready = s.ready()
         let prev_turn = s.turn
+        let check_next = false
         while (l.news.try_recv()) is .Ok(n) {
+            if n is .Now { .. } || n is .List { id: "Q:0", .. } { check_next = true }
             match n {
                 .Art { url, side, rgba } => {
                     show_art(mut r, mut s, mut old_art, url, side, rgba)
@@ -426,6 +433,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             }
         }
         bloodson.app.turn_cover(mut s)
+        if check_next && bloodson.app.next_picture(mut s) is .Some(ask) { let _ = l.asks.send(ask.clone()) }
         if s.turn != prev_turn { heard = true }
         if heard { r.invalidate_all() }
         bloodson.app.listen(mut s, std.perf.now_ns(), std.time.wall_ns() / 1_000_000_000)
@@ -437,4 +445,21 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     }
     if lines is .Some(l) { part(mut s, l) }
     0
+}
+
+fn dispatch(mut s: bloodson.app.State, move msg: bloodson.app.Msg, mut cmds: ui.Cmds<bloodson.app.Msg>) {
+    if msg is .Slide(_) || msg is .FlushVolume {
+        bloodson.app.slide(mut s, msg, std.perf.now_ns(), mut cmds)
+        return
+    }
+    let find = msg is .Show(.Search)
+    let was = s.panel
+    bloodson.app.update(mut s, move msg)
+    if find { cmds.focus(bloodson.view.find_id()) }
+    if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename || s.panel == .Announce) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+    if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
+    if was != .None && s.panel == .None {
+        if !find && !s.opener.is_none() { cmds.focus(s.opener) }
+        s.opener = ui.Id.none()
+    }
 }

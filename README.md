@@ -19,7 +19,7 @@ Bloodson is an independent project. It is not made, endorsed or supported by Son
 
 ### Edit the queue
 
-Play, move, remove, play next, clear, or save the queue as a playlist. Drag a track, or use the keyboard. Removed a track, or cleared the whole queue? ⌘Z brings it back within ten seconds, in the same order and at the same track.
+Play, move, remove, play next, clear, or save the queue as a playlist. Drag anywhere on a track, or use the keyboard. Removed a track, or cleared the whole queue? ⌘Z brings it back within ten seconds, in the same order and at the same track.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/queue-dark.png">
@@ -30,9 +30,15 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
 
 The speech bubble on Now Playing swaps what comes next for the lyrics. The line that is sung lights up and stays in view; click a line to play from there. Lyrics without times just scroll. They come from [LRCLIB](https://lrclib.net), a free collection that anyone can add to, and are asked for only while you have them open.
 
+### Never run out of music
+
+Switch on **Keep playing** on the Queue page. When fewer than three tracks are left, Bloodson adds about ten Apple Music songs: some by the artists at the end of your queue, some from the same genre, and none twice. A note says what was added, and ⌘Z takes it out again. It works only while Bloodson runs, waits while repeat is on, and needs Apple Music on your speakers.
+
 ### Edit playlists and favorites
 
-Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
+In the queue or an open playlist, Shift-click a range or Cmd-click individual tracks (Ctrl on Linux and Windows). Drag them together, move them with Option ↑ ↓, remove them or add them to a playlist. One Cmd Z takes the change back. Try it with `--demo selection`.
+
+Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the track or the radio station that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
 
 ### Search Apple Music, radio and the services you add
 
@@ -61,7 +67,7 @@ The pages come from Apple Music's public catalog. Music from other services is l
 
 ### Control every room
 
-A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
+Use − and + beside the main volume slider to change it by one. A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">
@@ -140,6 +146,8 @@ On a Mac, swap the window for a mini player that stays on top and takes its colo
 
 Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and subwoofer where a room has them. Alarms per room and day. A sleep timer.
 
+**Speaker settings…** in the same panel gives a room another name, switches the status light and the buttons on the speaker, plays the line-in where there is one, and says whether the speaker software is up to date. A speaker is asked for these only when you open the panel. Bloodson never installs speaker software.
+
 | | |
 |---|---|
 | <img src="docs/sound-light.png" alt="Bass, treble, loudness and crossfade for one room"> | <img src="docs/alarm-dark.png" alt="Editing an alarm: time, days, room and volume"> |
@@ -147,7 +155,7 @@ Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and 
 ### At home on your desktop
 
 - Light or dark, as your system is. On macOS the window is glass: your desktop shines through, most of all in the sidebar. The display settings for less transparency and more contrast are followed.
-- On macOS, media keys and Now Playing in Control Center work, and other apps can pause the music through them.
+- Media keys and the system's own "now playing" work: Control Center on macOS, the media controls of Windows, and on Linux every desktop and tool that knows MPRIS, such as GNOME, KDE and `playerctl`. Other apps can pause the music through them.
 - Opens with your last view and covers from disk while it reconnects.
 
 ## Compared with the official app
@@ -188,17 +196,18 @@ On every system Bloodson looks for a new version each hour, checks its signature
 
 ## Keys
 
-On Linux and Windows, use Ctrl for Cmd and Alt for Option.
+On macOS the Controls and View menus list playback and page shortcuts. On Linux and Windows, use Ctrl for Cmd and Alt for Option.
 
 | Key | Action |
 |---|---|
 | Space | Play or pause, on every page |
 | Cmd ← → | Previous, next |
 | Cmd ↑ ↓ | Volume |
+| Cmd Shift M | Mute or unmute on macOS |
 | ↑ ↓, Return | Pick a track, play it |
-| Option ↑ ↓ | Move the picked track |
-| Delete | Remove the picked track |
-| Cmd Z | Undo the last change to the queue |
+| Option ↑ ↓ | Move selected tracks |
+| Delete | Remove selected tracks |
+| Cmd Z | Undo the last change to the queue or playlist |
 | Cmd K | Type what should happen |
 | Cmd F | Search |
 | Cmd 1 to 9 | The pages, from Now Playing to Services |
@@ -213,6 +222,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
 | Apple | The number of a track, album or artist, or their names, and your country | You open an artist or album page |
+| Apple | The last songs and artists of the queue, their genre and your country | **Keep playing** is on and the queue runs low |
 | TuneIn | Search words | You search |
 | A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
 | LRCLIB | Title, artist, album and length of the playing track | The lyrics are open, once per track. Replies stay on your computer |
@@ -222,8 +232,8 @@ The listening history stays on this computer, in a file that only your account c
 
 ## Good to know
 
-- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: quiet hours, grouping several rooms, home cinema sound, and other models.
-- Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
+- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, line-in, and other models.
+- Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers, and their media keys were not yet tried on a real desktop.
 - Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.
 - Finds no speakers? Check that the local network permission is on and that a firewall does not block replies. When none arrive, Bloodson also tries the other addresses of your own /24 network.

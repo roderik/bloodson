@@ -85,3 +85,9 @@ test "switching days gives the names a player knows" {
     assert toggle_day("ONCE", 3) == "ON_3"
     assert toggle_day("ON_123456", 0) == "DAILY"
 }
+
+test "a room knows its hidden speakers" {
+    let gs = parse_topology(r#"<ZoneGroups><ZoneGroup Coordinator="RINCON_AA01" ID="1"><ZoneGroupMember UUID="RINCON_AA02" Location="http://10.0.0.12:1400/x" ZoneName="Studio" Invisible="1" ChannelMapSet="RINCON_AA01:LF,LF;RINCON_AA02:RF,RF"/><ZoneGroupMember UUID="RINCON_AA01" Location="http://10.0.0.11:1400/x" ZoneName="Studio" ChannelMapSet="RINCON_AA01:LF,LF;RINCON_AA02:RF,RF"/><ZoneGroupMember UUID="RINCON_BB01" Location="http://10.0.0.21:1400/x" ZoneName="Den" HTSatChanMapSet="RINCON_BB01:LF,RF;RINCON_BB02:SW"><Satellite UUID="RINCON_BB02" Location="http://10.0.0.22:1400/x" ZoneName="Den" Invisible="1" HTSatChanMapSet="RINCON_BB01:LF,RF;RINCON_BB02:SW"/></ZoneGroupMember></ZoneGroup></ZoneGroups>"#)
+    assert gs[0].members.len() == 2
+    assert gs[0].members[0].others == ["10.0.0.12"] && gs[0].members[1].others == ["10.0.0.22"]
+}

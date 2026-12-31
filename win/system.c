@@ -1,4 +1,4 @@
-// What the window asks of Windows. The same functions as mac/look.m and mac/media.m.
+// What the window asks of Windows. The same functions as mac/look.m. Media keys are in media.c.
 #define COBJMACROS
 #include <windows.h>
 #include <objbase.h>
@@ -40,15 +40,8 @@ uint32_t bloodson_region(void) {
 
 void bloodson_pose(uint32_t how) { posed = how; }
 
-// The system's player controls are not connected yet.
-void bloodson_media_show(const uint8_t *a, uint64_t an, const uint8_t *b, uint64_t bn, const uint8_t *c, uint64_t cn, uint64_t length, uint64_t at, uint32_t state) {
-    (void)a; (void)an; (void)b; (void)bn; (void)c; (void)cn; (void)length; (void)at; (void)state;
-}
-void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) { (void)rgba; (void)n; (void)side; }
-uint32_t bloodson_media_take(void) { return 0; }
-uint64_t bloodson_media_position(void) { return 0; }
-
 // The menu bar item and the mini player exist on a Mac only.
+void bloodson_menus(uint32_t state) { (void)state; }
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
 uint32_t bloodson_pic_decode(const uint8_t *src, uint64_t src_n, uint32_t side, uint8_t *dst, uint64_t dst_cap) {

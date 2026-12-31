@@ -284,6 +284,30 @@ test "sound settings wait until the room has answered" {
     assert s.outbox[1] is .Bass { level: 10, .. }
 }
 
+test "speaker settings are read when the panel opens, and only then" {
+    let s = home()
+    update(mut s, .OpenSound(1))
+    s.outbox.clear()
+    update(mut s, .OpenSpeaker)
+    assert s.panel == .Speaker && s.outbox.len() == 1 && s.outbox[0] is .InspectSpeaker { member_host: "10.0.0.2" }
+    update(mut s, .Light)
+    assert s.outbox.len() == 1
+    hear(mut s, .Speaker { member_host: "10.0.0.2", speaker: bloodson.speaker.Speaker { name: "Room 2", light: .Some(true), line_in: .Some("Turntable") } })
+    assert s.name.value == "Room 2"
+    // The same name is not sent, and a speaker without buttons cannot lock them.
+    update(mut s, .RenameRoom)
+    update(mut s, .Touch)
+    assert s.outbox.len() == 1
+    update(mut s, .Light)
+    assert s.outbox[1] is .Light { on: false, .. }
+    s.name.set("  Loft ")
+    update(mut s, .RenameRoom)
+    assert s.outbox[2] is .RenameRoom { name: "Loft", .. }
+    update(mut s, .LineIn)
+    let .PlayItem { item } = s.outbox[3] else { assert false; return }
+    assert item.uri == "x-rincon-stream:RINCON_2" && s.panel == .None
+}
+
 priv fn image(n: u32) -> ui.ImageId { ui.ImageId { raw: n } }
 
 test "a new cover lies over the one before it" {
@@ -750,4 +774,26 @@ test "a play from the history plays again or joins the queue" {
     update(mut s, .OlderPlays(true))
     let last = s.asks.len() - 1
     assert s.asks[last] is .History { ask: .Load { from: 44, .. } }
+}
+
+test "the plus button keeps the playing station as a favorite, and nothing else that has no place in the queue" {
+    let s = home()
+    let uri = "x-sonosapi-stream:s100?sid=254"
+    let n = bloodson.player.Now { track: bloodson.model.Item { title: "Low Tide", uri: "aac://song" }, station: bloodson.model.Item { title: "Harbor FM", uri: uri.clone(), meta: "<own/>" } }
+    hear(mut s, .Now { host: "10.0.0.1", now: n })
+    assert s.keepable()
+    update(mut s, .KeepNow)
+    assert s.panel == .Keep && s.keeping.title == "Harbor FM"
+    s.outbox.clear()
+    s.name.set("New")
+    update(mut s, .KeepNew)
+    assert s.outbox.is_empty()
+    update(mut s, .Star)
+    let .Star { item } = s.outbox[0] else { assert false; return }
+    assert item.uri == uri && item.meta == "<own/>" && s.panel == .None
+    // A line-in or a TV has neither a place in the queue nor a station.
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { track: bloodson.model.Item { title: "TV", uri: "x-sonos-htastream:1" } } })
+    s.outbox.clear()
+    update(mut s, .KeepNow)
+    assert !s.keepable() && s.panel == .None && s.outbox.is_empty()
 }

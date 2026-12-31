@@ -1,0 +1,45 @@
+/// Keep the thumb live, but only wake for a trailing order if a newer value arrived.
+namespace bloodson.app
+
+pub struct VolumeDrag {
+    pub due: u64 = 0
+    pub pending: Vec<bloodson.worker.Order> = []
+    pub armed: bool = false
+    pub dragging: bool = false
+    pub host: str = ""
+}
+
+priv const INTERVAL: u64 = 100_000_000
+
+/// A step or another drag replaces a pending value only for that same slider.
+fn hold_volume(mut s: State, order: bloodson.worker.Order) -> bool {
+    if order is .Select { .. } { s.volume_drag = VolumeDrag {}; return false }
+    if order is .Volume { .. } { s.volume_drag.pending.retain { old => !(old is .Volume { .. }) } }
+    else if order is .RoomVolume { member_host, .. } {
+        s.volume_drag.pending.retain { old => if old is .RoomVolume { member_host: was, .. } { was != member_host } else { true } }
+    } else { return false }
+    if !s.volume_drag.dragging { return false }
+    s.volume_drag.pending.push(order.clone())
+    true
+}
+
+pub fn slide(mut s: State, msg: Msg, now: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.volume_drag.host != s.host || !s.ready() || s.stale { s.volume_drag = VolumeDrag {} }
+    if msg is .FlushVolume { s.volume_drag.armed = false }
+    else if msg is .Slide(action) {
+        s.volume_drag.host = s.host.clone()
+        s.volume_drag.dragging = true
+        update(mut s, action.clone())
+        s.volume_drag.dragging = false
+    }
+    if s.volume_drag.pending.is_empty() { return }
+    if now >= s.volume_drag.due {
+        let order = s.volume_drag.pending.remove(0) catch { std.NotFound => return }
+        send(mut s, order)
+        s.volume_drag.due = now + INTERVAL
+    }
+    if !s.volume_drag.pending.is_empty() && !s.volume_drag.armed {
+        s.volume_drag.armed = true
+        cmds.after(std.time.nanos(s.volume_drag.due - now), .FlushVolume)
+    }
+}

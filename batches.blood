@@ -1,0 +1,95 @@
+/// A batch uses zero-based rows. Only queue requests on the wire count from one.
+namespace bloodson.worker
+
+pub enum Step {
+    Move(u64, u64, str)
+    Remove(u64, bloodson.model.Item)
+    Insert(u64, bloodson.model.Item)
+}
+
+pub fn inverse(steps: Vec<Step>) -> Vec<Step> {
+    let back: Vec<Step> = []
+    for step in steps {
+        match step {
+            .Move(a, b, uri) => back.push(.Move(b, a, uri.clone()))
+            .Remove(i, item) => back.push(.Insert(i, item.clone()))
+            .Insert(i, item) => back.push(.Remove(i, item.clone()))
+        }
+    }
+    back.reverse()
+    back
+}
+
+/// Re-read each address just before its change. Stop the batch at the first disagreement.
+fn apply_step(host: str, id: str, step: Step) -> bool needs { http.Client } fails { bloodson.player.Error } {
+    let queue = id == "Q:0"
+    let (at, to, uri) = match step {
+        .Insert(i, item) => {
+            if queue { bloodson.control.restore(host, item, i + 1)? }
+            else { bloodson.control.add_to_list(host, id, bloodson.catalog.whole(item), .Some(i))? }
+            return true
+        }
+        .Remove(i, item) => (i, Option<u64>.None, item.uri.clone())
+        .Move(i, dest, address) => (i, Option<u64>.Some(dest), address.clone())
+    }
+    if !queue { return bloodson.control.change_list(host, id, at, to, uri)? }
+    let there = bloodson.player.browse(host, id, at, 1)?
+    if there.items.len() != 1 || there.items[0].uri != uri { return false }
+    if to is .Some(dest) { bloodson.control.move_track(host, at + 1, dest + 1)? }
+    else { bloodson.control.remove(host, at + 1)? }
+    true
+}
+
+fn batch(mut d: Desk, out: std.sync.Channel<News>, id: str, steps: Vec<Step>, text: str) needs { http.Client, bloodson.wake.WakeSys } {
+    let done: Vec<Step> = []
+    for step in steps {
+        let result = try apply_step(d.host, id, step)
+        if !(result is .Ok(true)) {
+            let why = if result is .Err(e) { e.text() } else { "The list changed elsewhere." }
+            tell(out, .Trouble { text: "$why Stopped after ${done.len()} changes.", order: .None })
+            break
+        }
+        done.push(step.clone())
+    }
+    list(mut d, out)
+    if !text.is_empty() && !done.is_empty() {
+        let note = if done.len() == steps.len() { text.clone() } else { "Changed ${done.len()} entries" }
+        tell(out, .Edited { host: d.host.clone(), text: note, undo: .Batch { id: id.clone(), steps: inverse(done), text: "" } })
+    }
+}
+
+/// An append's undo uses the position read from the same version as the write.
+fn append_rows(mut d: Desk, out: std.sync.Channel<News>, id: str, name: str, items: Vec<bloodson.model.Item>) needs { http.Client, bloodson.wake.WakeSys } {
+    let list_id = id.clone()
+    let added: Vec<Step> = []
+    for item in items {
+        let whole = bloodson.catalog.whole(item)
+        let result = try {
+            if list_id.is_empty() {
+                list_id = bloodson.control.new_list(d.host, name, whole)?
+                if list_id.is_empty() { fail bloodson.player.Error.Unreachable }
+                0u64
+            } else { bloodson.control.append_to_list(d.host, list_id, whole)? }
+        }
+        match result {
+            .Ok(at) => added.push(.Insert(at, item.clone()))
+            .Err(e) => { tell(out, .Trouble { text: e.text(), order: .None }); break }
+        }
+    }
+    if added.is_empty() { return }
+    lists(d, out) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(.ListPlaylists) }) }
+    if d.list == list_id { list(mut d, out) }
+    let undo: Order = if id.is_empty() { .UndoNew { id: list_id, added: added.clone() } }
+        else { .Batch { id: list_id, steps: inverse(added), text: "" } }
+    tell(out, .Edited { host: d.host.clone(), text: "Added ${added.len()} tracks to “$name”", undo })
+}
+
+fn unchanged(host: str, id: str, added: Vec<Step>) -> bool needs { http.Client } fails { bloodson.player.Error } {
+    let page = bloodson.player.browse(host, id, 0, added.len())?
+    if page.total != added.len() || page.items.len() != added.len() { return false }
+    for i in 0..added.len() {
+        let .Insert(at, it) = added[i] else { return false }
+        if at != i || page.items[i].uri != it.uri { return false }
+    }
+    true
+}

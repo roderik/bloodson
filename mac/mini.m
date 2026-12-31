@@ -13,8 +13,12 @@ static NSStatusItem *item;
 static BloodsonMenu *owner;
 static NSString *playing;
 static BOOL is_on;
+static BOOL pagesEnabled;
 
 @implementation BloodsonMenu
+- (BOOL)validateMenuItem:(NSMenuItem *)sender {
+    return sender.tag < 20 || pagesEnabled;
+}
 - (void)pick:(NSMenuItem *)sender {
     if (sender.tag == 8) [NSApp activateIgnoringOtherApps:YES];
     bloodson_media_ask((uint32_t)sender.tag);
@@ -133,4 +137,52 @@ void bloodson_mini(void) {
         [w performWindowDragWithEvent:e];
         return nil;
     }];
+}
+
+// Extend the toolkit's menu bar in place. AppKit sends actions through the same
+// queue and wakeup as media keys. No second application delegate or run loop.
+static NSMenuItem *commandItem(NSString *title, NSString *key, NSUInteger flags, NSInteger tag) {
+    NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:title action:@selector(pick:) keyEquivalent:key];
+    entry.keyEquivalentModifierMask = flags;
+    entry.target = owner;
+    entry.tag = tag;
+    return entry;
+}
+
+void bloodson_menus(uint32_t state) {
+    static NSMenu *controls;
+    NSMenu *bar = NSApp.mainMenu;
+    if (!bar) return;
+    if (!controls) {
+        owner = owner ?: [BloodsonMenu new];
+        NSMenu *view = nil;
+        for (NSMenuItem *entry in bar.itemArray) {
+            if ([entry.submenu.title isEqualToString:@"View"]) { view = entry.submenu; break; }
+        }
+        if (!view) return;
+        NSMenuItem *top = [bar insertItemWithTitle:@"Controls" action:nil keyEquivalent:@""
+                                           atIndex:[bar indexOfItemWithSubmenu:view]];
+        controls = [[NSMenu alloc] initWithTitle:@"Controls"];
+        top.submenu = controls;
+        controls.autoenablesItems = NO;
+        [controls addItem:commandItem(@"Play or Pause", @" ", 0, 3)];
+        [controls addItem:commandItem(@"Next", @"\uF703", NSEventModifierFlagCommand, 4)];
+        [controls addItem:commandItem(@"Previous", @"\uF702", NSEventModifierFlagCommand, 5)];
+        [controls addItem:NSMenuItem.separatorItem];
+        [controls addItem:commandItem(@"Volume Up", @"\uF700", NSEventModifierFlagCommand, 10)];
+        [controls addItem:commandItem(@"Volume Down", @"\uF701", NSEventModifierFlagCommand, 11)];
+        [controls addItem:commandItem(@"Mute or Unmute", @"m", NSEventModifierFlagCommand | NSEventModifierFlagShift, 12)];
+
+        NSArray *titles = @[@"Now Playing", @"Queue", @"Favorites", @"Playlists", @"Library",
+                            @"Rooms", @"Scenes", @"Alarms", @"Services", @"Search", @"Settings"];
+        [view insertItem:NSMenuItem.separatorItem atIndex:0];
+        for (NSUInteger i = 0; i < titles.count; i++) {
+            NSString *key = i < 9 ? @(i + 1).stringValue : (i == 9 ? @"f" : @",");
+            NSMenuItem *entry = commandItem(titles[i], key, NSEventModifierFlagCommand, 20 + i);
+            [view insertItem:entry atIndex:i];
+        }
+    }
+    for (NSMenuItem *entry in controls.itemArray) entry.enabled = state == 2;
+    // The system validates View (including its Full Screen command) itself.
+    pagesEnabled = state != 0;
 }

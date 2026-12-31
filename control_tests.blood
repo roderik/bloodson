@@ -106,3 +106,8 @@ test "a new alarm is created and a known one updated" {
         assert sent[1].contains("u:UpdateAlarm") && sent[1].contains("<ID>7</ID>") && sent[1].contains("<Enabled>0<")
     }
 }
+
+test "a radio station can be kept, a line-in, a TV and the queue cannot" {
+    for uri in ["x-sonosapi-stream:s100?sid=254&flags=8224&sn=0", "x-rincon-mp3radio://radio.test/live", "x-sonosapi-radio:ra.1?sid=204&sn=1", "x-sonosapi-hls:x?sid=9", "hls-radio://https://radio.test/a.m3u8"] { assert is_station(uri) }
+    for uri in ["x-rincon-stream:RINCON_AA01", "x-sonos-htastream:RINCON_AA01:spdif", "x-rincon-queue:RINCON_AA01#0", "x-rincon:RINCON_AA01", "x-sonos-vli:RINCON_AA01:1", ""] { assert !is_station(uri) }
+}

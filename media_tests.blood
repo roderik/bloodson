@@ -28,3 +28,19 @@ test "a quarter picture averages" {
     let small = bloodson.quarter(big, side)
     assert small.len() == 16 && small[0] == 100 && bloodson.quarter(big, 9).is_empty()
 }
+
+test "application menu requests match playback and page shortcuts" {
+    let n = playing(true)
+    assert message(3, 0, n) is .Some(.PlayPause)
+    assert message(4, 0, n) is .Some(.Next)
+    assert message(5, 0, n) is .Some(.Previous)
+    assert message(10, 0, n) is .Some(.VolumeBy(3))
+    assert message(11, 0, n) is .Some(.VolumeBy(-3))
+    assert message(12, 0, n) is .Some(.Mute)
+    let pages: [bloodson.app.Section; 11] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services, .Search, .Settings]
+    for i in 0..11u64 {
+        let .Some(.Show(page)) = message(i.to_u32() + 20, 0, n) else { assert false; return }
+        assert page == pages[i]
+    }
+    assert message(31, 0, n).is_none()
+}
