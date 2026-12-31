@@ -21,7 +21,9 @@ struct Job { url: str, quick: str }
 /// Fetched together from the public addresses, between two looks at new requests.
 priv const TOGETHER: u64 = 12
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str) needs { http.Client, bloodson.pic.PicSys, std.sys.Fs, std.tasks.Tasks } {
+priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
+
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs, std.tasks.Tasks } {
     bloodson.cache.trim(cache, "covers", bloodson.cache.COVERS)
     bloodson.cache.trim(cache, "pictures", bloodson.cache.PICTURES)
     let quick: Vec<Job> = []
@@ -40,7 +42,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
         if search is .Some(i) {
             if batch[i] is .Search { term, country, account } {
                 let found = bloodson.catalog.search(term, country, account)
-                let _ = out.send(.Found { term: term.clone(), found })
+                notify(out, .Found { term: term.clone(), found })
             }
         }
         for a in batch {
@@ -52,7 +54,7 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 .Stand { url } => {
                     let side = bloodson.worker.COVER_SIDE.to_u64()
                     let small = bloodson.cache.get(bloodson.cache.path(cache, "covers", url))
-                    if small.len() == side * side * 4 { let _ = out.send(.Stand { url: url.clone(), side: side * 4, rgba: enlarged(small, side, 4) }) }
+                    if small.len() == side * side * 4 { notify(out, .Stand { url: url.clone(), side: side * 4, rgba: enlarged(small, side, 4) }) }
                 }
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 _ => {}
@@ -96,13 +98,21 @@ pub fn enlarged(rgba: Vec<u8>, side: u64, times: u64) -> Vec<u8> {
 }
 
 /// Sends the covers kept on disk and returns the ones to fetch.
-priv fn kept(list: Vec<Want>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Want> needs { std.sys.Fs } {
+priv fn kept(list: Vec<Want>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Want> needs { bloodson.wake.WakeSys, std.sys.Fs } {
     let rest: Vec<Want> = []
     let side = bloodson.worker.COVER_SIDE.to_u64()
+    let sent: u64 = 0
     for w in list {
         let rgba = bloodson.cache.get(bloodson.cache.path(cache, "covers", w.url))
-        if rgba.len() == side * side * 4 { let _ = out.send(.Cover { url: w.url.clone(), side, rgba }) } else { rest.push(w.clone()) }
+        if rgba.len() == side * side * 4 {
+            let _ = out.send(.Cover { url: w.url.clone(), side, rgba })
+            sent += 1
+            if sent % 16 == 0 { bloodson.wake.WakeSys.ring() }
+        } else {
+            rest.push(w.clone())
+        }
     }
+    if sent > 0 { bloodson.wake.WakeSys.ring() }
     rest
 }
 
@@ -130,7 +140,7 @@ priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<J
 }
 
 /// Fetches in four lanes; returns the jobs that failed twice.
-priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, bloodson.pic.PicSys, std.sys.Fs, std.tasks.Tasks } {
+priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<Job> needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs, std.tasks.Tasks } {
     let missed: Vec<Job> = []
     scope {
         let a = fork { lane(jobs, 0, cache, out) }
@@ -144,7 +154,7 @@ priv fn together(jobs: Vec<Job>, cache: str, out: std.sync.Channel<bloodson.work
     missed
 }
 
-priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
+priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> Vec<u64> needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
     let missed: Vec<u64> = []
     let i = first
     while i < jobs.len() {
@@ -155,10 +165,10 @@ priv fn lane(jobs: Vec<Job>, first: u64, cache: str, out: std.sync.Channel<blood
     missed
 }
 
-priv fn one(url: str, from: str, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
+priv fn one(url: str, from: str, cache: str, out: std.sync.Channel<bloodson.worker.News>) -> bool needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
     let rgba = bloodson.worker.picture(from, bloodson.worker.COVER_SIDE)
     if rgba.is_empty() { return false }
     bloodson.cache.put(bloodson.cache.path(cache, "covers", url), rgba)
-    let _ = out.send(.Cover { url: url.clone(), side: bloodson.worker.COVER_SIDE.to_u64(), rgba })
+    notify(out, .Cover { url: url.clone(), side: bloodson.worker.COVER_SIDE.to_u64(), rgba })
     true
 }

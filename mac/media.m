@@ -11,11 +11,13 @@ static double seek_to;
 static MPMediaItemArtwork *cover;
 
 void bloodson_menubar_text(NSString *text, BOOL on);
+extern void bloodson_wake_ring(void);
 
 static MPRemoteCommandHandlerStatus ask(uint32_t what) {
     if (waiting_n == WAITING) return MPRemoteCommandHandlerStatusCommandFailed;
     waiting[waiting_n++] = what;
-    // Wakes the window's loop, which otherwise looks here twice a second.
+    // Wakes the event-driven window loop immediately.
+    bloodson_wake_ring();
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
     if (wake) [NSApp postEvent:wake atStart:NO];
     return MPRemoteCommandHandlerStatusSuccess;
@@ -74,15 +76,30 @@ void bloodson_media_show(const uint8_t *title, uint64_t title_n, const uint8_t *
 }
 
 // The cover as RGBA rows, `side` pixels square; no bytes clears it. Shown with the next update.
+// Downsampled to at most 256 px so Control Center does not hold an unnecessary multi-megabyte bitmap.
 void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) {
     @autoreleasepool {
         cover = nil;
         if (n == 0 || n != side * side * 4) return;
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)side pixelsHigh:(NSInteger)side
-            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:(NSInteger)side * 4 bitsPerPixel:32];
+        uint64_t dst_side = side > 256u ? 256u : side;
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)dst_side pixelsHigh:(NSInteger)dst_side
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:(NSInteger)dst_side * 4 bitsPerPixel:32];
         if (!rep) return;
-        memcpy(rep.bitmapData, rgba, n);
-        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(side, side)];
+        if (dst_side == side) {
+            memcpy(rep.bitmapData, rgba, n);
+        } else {
+            uint8_t *dst = rep.bitmapData;
+            for (uint64_t y = 0; y < dst_side; y++) {
+                uint64_t sy = (y * side) / dst_side;
+                const uint8_t *row = rgba + sy * side * 4u;
+                uint8_t *out = dst + y * dst_side * 4u;
+                for (uint64_t x = 0; x < dst_side; x++) {
+                    uint64_t sx = (x * side) / dst_side;
+                    memcpy(out + x * 4u, row + sx * 4u, 4u);
+                }
+            }
+        }
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize((CGFloat)dst_side, (CGFloat)dst_side)];
         [image addRepresentation:rep];
         // The system calls this block on a thread of its own.
         cover = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^NSImage *(CGSize size) { (void)size; return image; }];

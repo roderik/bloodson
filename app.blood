@@ -28,6 +28,12 @@ pub enum Msg {
     Tick
     /// Two ticks in one, while nothing on screen needs the finer step.
     CalmTick
+    /// One-second tick while a timed track plays or a toast counts down.
+    SecondTick
+    /// Coarse tick while only the sleep timer is active.
+    SleepTick
+    /// External wakeup from background tasks, media keys, or appearance observers.
+    Wake
     PickRoom(u64)
     Show(Section)
     Back
@@ -256,6 +262,8 @@ pub struct State {
     pub mini_glow: ui.ImageId = ui.ImageId.none()
     pub pixels: Vec<u8> = []
     pub pixels_side: u64 = 0
+    /// Whether the native 1 Hz clock/seek overlay is active so Runner needs no 1 Hz timer.
+    pub clock_offloaded: bool = false
 }
 
 /// The list now on screen.
@@ -355,6 +363,9 @@ pub fn State.shelf(s: State, k: Shelf) -> Vec<bloodson.model.Item> {
 
 /// Whether half a second between redraws is enough.
 pub fn State.calm(s: State) -> bool { s.click_left == 0 && s.search_wait == 0 && s.hold == Holds {} && s.drag.is_none() && s.scrub.is_none() }
+
+/// Whether the window needs a 1-second timer (playing a timed track, or showing an undo/note toast).
+pub fn State.needs_second_tick(s: State) -> bool { (s.now.state == .Playing && s.now.track.seconds > 0) || s.undo.left > 0 }
 
 pub fn State.ready(s: State) -> bool { !s.host.is_empty() }
 
@@ -497,6 +508,22 @@ priv fn set_volume(mut s: State, level: u64) {
 
 pub fn update(mut s: State, move msg: Msg) {
     match msg {
+        .Wake => {}
+        .SecondTick => {
+            if s.now.state == .Playing {
+                s.elapsed_ms += 1000
+                let end = s.now.track.seconds * 1000
+                if end > 0 && s.elapsed_ms > end { s.elapsed_ms = end }
+            }
+            s.sleep_ms = if s.sleep_ms > 1000 { s.sleep_ms - 1000 } else { 0 }
+            if s.undo.left > 0 {
+                s.undo.left = if s.undo.left > 4 { s.undo.left - 4 } else { 0 }
+                if s.undo.left == 0 { s.undo = Undo {} }
+            }
+        }
+        .SleepTick => {
+            s.sleep_ms = if s.sleep_ms > 15_000 { s.sleep_ms - 15_000 } else { 0 }
+        }
         .CalmTick => { update(mut s, .Tick); update(mut s, .Tick) }
         .Tick => {
             if s.now.state == .Playing {
@@ -969,24 +996,33 @@ priv fn ungroup(s: State) -> Vec<bloodson.worker.Order> {
 }
 
 /// Applies everything but artwork, which needs the window.
-pub fn hear(mut s: State, n: bloodson.worker.News) {
+pub fn hear(mut s: State, n: bloodson.worker.News) { let _ = hear_changed(mut s, n) }
+
+/// Applies a worker/finder/keeper news item and returns whether visible window state changed.
+pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
     match n {
         .Searching => {
+            let changed = !s.searching || !s.groups.is_empty() || s.stale || !s.host.is_empty()
             s.searching = true
             if s.away.is_empty() { for g in s.groups { if s.is_current(g) { s.away = g.label() } } }
             s.groups = []
             s.stale = false
             s.host = ""
+            changed
         }
         .Rooms { groups } => {
+            let first = s.stale
+            let changed = s.searching || first || s.groups != groups
             s.searching = false
             s.groups = groups.clone()
-            let first = s.stale
             s.stale = false
             for i in 0..s.groups.len() {
                 if s.groups[i].coordinator != s.coordinator { continue }
-                s.names = s.groups[i].label()
-                if s.host.is_empty() && !first { select(mut s, i); return }
+                let label = s.groups[i].label()
+                if s.names != label { changed = true }
+                s.names = label
+                if s.host.is_empty() && !first { select(mut s, i); return true }
+                if s.host != s.groups[i].host { changed = true }
                 s.host = s.groups[i].host.clone()
                 if first {
                     let host = s.host.clone()
@@ -995,36 +1031,49 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
                     // The page may have changed since the start.
                     if !s.on_queue() { let id = s.list_id(); if !id.is_empty() { send(mut s, .Open { id }) } }
                 }
-                return
+                return changed
             }
             // The chosen room may play along with another one now: stay with it.
-            for i in 0..s.groups.len() { for m in s.groups[i].members { if m.uuid == s.coordinator { select(mut s, i); return } } }
-            if s.coordinator.is_empty() && s.groups.len() == 1 { select(mut s, 0); return }
+            for i in 0..s.groups.len() { for m in s.groups[i].members { if m.uuid == s.coordinator { select(mut s, i); return true } } }
+            if s.coordinator.is_empty() && s.groups.len() == 1 { select(mut s, 0); return true }
             // Out of reach, or none chosen yet. Never switch to another room unasked.
-            if !s.coordinator.is_empty() && s.away.is_empty() { s.away = s.names.clone() }
+            if !s.coordinator.is_empty() && s.away.is_empty() { s.away = s.names.clone(); changed = true }
+            if !s.host.is_empty() || s.panel != .None { changed = true }
             s.host = ""
             s.panel = .None
+            changed
         }
         .Now { host, now } => {
-            if host != s.host { return }
+            if host != s.host { return false }
             let fresh = now.clone()
+            let prev_sec = s.elapsed_ms / 1000
+            let next_elapsed = s.elapsed_ms
             if s.hold.play > 0 { fresh.state = s.now.state }
             if s.hold.volume > 0 { fresh.volume = s.now.volume; fresh.muted = s.now.muted }
             if s.hold.mode > 0 { fresh.mode = s.now.mode }
-            if s.hold.seek == 0 { s.elapsed_ms = fresh.elapsed * 1000 }
+            if s.hold.seek == 0 { next_elapsed = fresh.elapsed * 1000 }
             learn(mut s, fresh.track.uri)
-            if fresh.track.uri != s.now.track.uri { s.elapsed_ms = fresh.elapsed * 1000 }
-            let changed = fresh.track.uri != s.now.track.uri
+            let track_changed = fresh.track.uri != s.now.track.uri
+            if track_changed { next_elapsed = fresh.elapsed * 1000 }
+            let cur_sec = next_elapsed / 1000
+            let drift = if cur_sec >= prev_sec { cur_sec - prev_sec } else { prev_sec - cur_sec }
+            let clock_visible = if s.clock_offloaded { drift > 2 } else { drift > 0 }
+            let visible = fresh.state != s.now.state || fresh.mode != s.now.mode || fresh.track != s.now.track
+                || fresh.index != s.now.index || fresh.volume != s.now.volume || fresh.muted != s.now.muted
+                || clock_visible
+            s.elapsed_ms = next_elapsed
             s.now = move fresh
-            if changed { keep(mut s) }
+            if track_changed { keep(mut s) }
+            visible
         }
         .List { host, id, items, total } => {
-            if host != s.host || id != s.list_id() { return }
+            if host != s.host || id != s.list_id() { return false }
             for it in items { learn(mut s, it.uri) }
             let changed = s.items != items
+            let visible = changed || s.loading || s.total != total || (id == "Q:0" && s.queued != total)
             // A pick belongs to a track, not to a place in the list.
             if s.picked is .Some(i) {
-                if i >= items.len() || i >= s.items.len() || items[i].uri != s.items[i].uri || items[i].title != s.items[i].title { s.picked = .None; s.click_left = 0 }
+                if i >= items.len() || i >= s.items.len() || items[i].uri != s.items[i].uri || items[i].title != s.items[i].title { s.picked = .None; s.click_left = 0; visible = true }
             }
             if changed { s.drag = .None }
             s.items = items.clone()
@@ -1033,6 +1082,7 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             s.loading = false
             want(mut s, items)
             if changed { keep(mut s) }
+            visible
         }
         .Trouble { text, order } => {
             s.installing = false
@@ -1041,25 +1091,41 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
             s.undo = Undo {}
             complain(mut s, text)
             s.failed = order.clone()
+            true
         }
-        .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]) }
-        .Note { text } => s.undo = Undo { text: text.clone(), left: NOTE_TICKS }
-        .Favorites { list } => s.favorites = list.clone()
-        .Levels { levels } => if s.hold.levels == 0 { s.levels = levels.clone() }
-        .Sound { member_host, sound } => if member_host == s.sound_room { s.sound = sound; s.sound_known = true }
-        .Sleep { left } => s.sleep_ms = left * 1000
-        .Alarms { list } => { s.alarms = list.clone(); s.alarms_known = true; if s.saving { s.saving = false; if s.panel == .Alarm || s.panel == .DropAlarm { s.panel = .None } } }
+        .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
+        .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
+        .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
+        .Levels { levels } => if s.hold.levels == 0 && s.levels != levels { s.levels = levels.clone(); true } else { false }
+        .Sound { member_host, sound } => if member_host == s.sound_room { let visible = !s.sound_known || s.sound != sound; s.sound = sound; s.sound_known = true; visible } else { false }
+        .Sleep { left } => {
+            let prev_min = (s.sleep_ms + 59_999) / 60_000
+            let next_ms = left * 1000
+            s.sleep_ms = next_ms
+            (next_ms + 59_999) / 60_000 != prev_min
+        }
+        .Alarms { list } => {
+            let visible = !s.alarms_known || s.alarms != list || s.saving
+            s.alarms = list.clone(); s.alarms_known = true
+            if s.saving { s.saving = false; if s.panel == .Alarm || s.panel == .DropAlarm { s.panel = .None } }
+            visible
+        }
         .Found { term, found } => if term == s.searched {
             s.found = found.clone()
             s.finding = false
             want(mut s, found.songs)
             want(mut s, found.albums)
             want(mut s, found.stations)
-        }
+            true
+        } else { false }
         // A nightly found just before the switch to stable no longer counts.
-        .Update { version } => if s.nightly || !bloodson.update.is_nightly(version) { s.update = version.clone(); s.update_note = "Version $version is ready to install." }
-        .UpdateNote { text } => s.update_note = text.clone()
-        .Replaced => s.quit = true
-        .Art { .. } | .Stand { .. } | .Cover { .. } => {}
+        .Update { version } => if s.nightly || !bloodson.update.is_nightly(version) {
+            let visible = s.update != version
+            s.update = version.clone(); s.update_note = "Version $version is ready to install."
+            visible
+        } else { false }
+        .UpdateNote { text } => { let visible = s.update_note != text; s.update_note = text.clone(); visible }
+        .Replaced => { s.quit = true; true }
+        .Art { .. } | .Stand { .. } | .Cover { .. } => false
     }
 }

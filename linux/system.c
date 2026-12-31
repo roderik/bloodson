@@ -1,5 +1,8 @@
 // What the window asks of a Linux desktop. The same functions as mac/look.m and mac/media.m.
+#include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +11,49 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+static _Atomic int wake_rd = -1;
+static _Atomic int wake_wr = -1;
+static _Atomic uint32_t wake_pending = 0;
+
+int32_t bloodson_wake_open(void) {
+    int cur = atomic_load_explicit(&wake_rd, memory_order_acquire);
+    if (cur >= 0) return cur;
+    int p[2];
+    if (pipe(p) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        fcntl(p[i], F_SETFD, FD_CLOEXEC);
+        int fl = fcntl(p[i], F_GETFL, 0);
+        if (fl >= 0) fcntl(p[i], F_SETFL, fl | O_NONBLOCK);
+    }
+    atomic_store_explicit(&wake_wr, p[1], memory_order_release);
+    atomic_store_explicit(&wake_rd, p[0], memory_order_release);
+    return p[0];
+}
+
+void bloodson_wake_ring(void) {
+    int wr = atomic_load_explicit(&wake_wr, memory_order_acquire);
+    if (wr < 0) return;
+    if (atomic_exchange_explicit(&wake_pending, 1, memory_order_acq_rel) == 0) {
+        uint8_t b = 1;
+        ssize_t r;
+        do { r = write(wr, &b, 1); } while (r < 0 && errno == EINTR);
+    }
+}
+
+void bloodson_wake_drain(void) {
+    int rd = atomic_load_explicit(&wake_rd, memory_order_acquire);
+    atomic_store_explicit(&wake_pending, 0, memory_order_release);
+    if (rd < 0) return;
+    uint8_t buf[64];
+    for (;;) {
+        ssize_t r = read(rd, buf, sizeof buf);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            break;
+        }
+    }
+}
 
 static uint32_t posed;
 
@@ -67,6 +113,14 @@ uint64_t bloodson_net_send(const uint8_t *m, uint64_t mn, const uint8_t *u, uint
     if (st) *st = 0; if (len) *len = 0; return 0;
 }
 void bloodson_net_take(uint64_t h, uint8_t *dst, uint64_t n) { (void)h; (void)dst; (void)n; }
+uint32_t bloodson_clock_arm(float bx, float by, float bw, float bh, float tx, float ty, float tw, float th,
+    uint32_t ar, uint32_t bg, uint32_t ld, uint32_t tr, uint32_t sf, uint32_t ed, uint64_t em, uint64_t ts) {
+    (void)bx; (void)by; (void)bw; (void)bh; (void)tx; (void)ty; (void)tw; (void)th;
+    (void)ar; (void)bg; (void)ld; (void)tr; (void)sf; (void)ed; (void)em; (void)ts; return 0;
+}
+void bloodson_clock_hide(void) {}
+uint64_t bloodson_clock_elapsed_ms(void) { return 0; }
+void bloodson_clock_tune_window(void) {}
 
 int64_t bloodson_quiet(const uint8_t *line, uint64_t n, const uint8_t *out, uint64_t out_n, uint64_t ms) { (void)line; (void)n; (void)out; (void)out_n; (void)ms; return -1; }
 

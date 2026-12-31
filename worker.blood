@@ -116,7 +116,7 @@ priv fn drop_copy(mut d: Desk) needs { http.Client } {
     d.copy = ""
 }
 
-priv fn tell(out: std.sync.Channel<News>, move n: News) { let _ = out.send(move n) }
+priv fn tell(out: std.sync.Channel<News>, move n: News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
 /// Half a second, the shortest time between two questions.
 priv const BEAT: u64 = 500_000_000
@@ -126,7 +126,7 @@ priv const BRISK: u64 = 120
 /// controls the players are asked twice a second whether anything changed, otherwise every two seconds.
 /// They could also call back, but the firewall would have to let them in. An order never waits. `memory` is the file that keeps the
 /// last speaker found, so that the next start does not have to search; empty means no file.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
     let turn: u64 = 0
     if bloodson.cache.recall(cache) is .Some(last) {
@@ -175,7 +175,7 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
 
 /// Carries out `first` and everything queued behind it. Only the newest of several volume or seek
 /// orders in a row is sent, so dragging a slider does not flood the player.
-priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> bool needs { http.Client } {
+priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> bool needs { http.Client, bloodson.wake.WakeSys } {
     let batch: Vec<Order> = [move first]
     let _ = orders.drain(mut batch)
     for i in 0..batch.len() {
@@ -193,7 +193,7 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
     true
 }
 
-priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Client } fails { bloodson.player.Error } {
+priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
     let h = d.host.clone()
     match o {
         .Select { host, coordinator } => {
@@ -270,14 +270,14 @@ priv fn beat(mut d: Desk) -> bool needs { http.Client } {
 }
 
 /// Reads the queue again when somebody changed it.
-priv fn follow(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn follow(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     if d.list != "Q:0" { return }
     let p = bloodson.player.browse(d.host, "Q:0", 0, 1) catch { _ => return }
     if p.version != d.version { list(mut d, out) }
 }
 
 /// Whether the queue still holds `uri` at `position`. Somebody else may have changed it meanwhile.
-priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str) -> bool needs { http.Client } fails { bloodson.player.Error } {
+priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str) -> bool needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
     let there = bloodson.player.browse(d.host, "Q:0", position - 1, 1)?
     if there.items.len() == 1 && there.items[0].uri == uri { return true }
     tell(out, .Trouble { text: "The queue was changed elsewhere, so nothing was done. This is the queue as it is now.", order: .None })
@@ -285,7 +285,7 @@ priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str)
     false
 }
 
-priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     let all: Vec<Level> = []
     for m in d.members {
         let volume = bloodson.player.room_volume(m.host) catch { _ => continue }
@@ -294,7 +294,7 @@ priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     if all.len() > 0 { tell(out, .Levels { levels: move all }) }
 }
 
-priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     let gs = bloodson.player.groups(d.seed) catch { _ => {
         d.failures += 1
         // The player used as the entry point may be gone; search again after three misses.
@@ -306,7 +306,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
     tell(out, .Rooms { groups: move gs })
 }
 
-priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, std.sys.Fs } {
+priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
     let n = bloodson.player.now(d.host) catch { _ => return }
     let url = bloodson.model.art_url(d.host, n.track.art)
     tell(out, .Now { host: d.host.clone(), now: move n })
@@ -338,7 +338,7 @@ priv fn scaled(bytes: Vec<u8>, side: u32) -> Vec<u8> needs { bloodson.pic.PicSys
     bloodson.pic.scale(bytes, side)
 }
 
-priv fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client } {
+priv fn list(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     if d.host.is_empty() { return }
     let p = bloodson.player.browse(d.host, d.list, 0, LIST_MAX) catch { e => { tell(out, .Trouble { text: e.text(), order: .Some(.Open { id: d.list.clone() }) }); return } }
     if d.list == "Q:0" { d.version = p.version }

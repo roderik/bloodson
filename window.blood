@@ -145,13 +145,68 @@ priv fn announce(s: bloodson.app.State, mut shown: bloodson.media.Card, mut at: 
     shown = card
 }
 
+/// Queries the laid-out seek bar and elapsed time rectangles from the main window's live scene.
+/// Returns `None` while any transition animation is still running so fades complete untouched.
+priv fn clock_rects(mut r: ui.app.Runner<Win, bloodson.app.Msg>, is_now: bool) -> (Option<ui.Rect>, Option<ui.Rect>) {
+    let .Some(ix) = r.find_slot(.Main) else { return (.None, .None) }
+    let body = ui.Id.root().child("window").child("root").child("detail").child("body")
+    let (bar_id, at_id) = if is_now {
+        let seek = body.index(0).child("now").child("player").child("seek")
+        (seek.child("bar"), seek.child("times").child("at"))
+    } else {
+        let time = body.child("strip").child("time")
+        (time.child("seek"), time.child("at"))
+    }
+    let leased = r.take_slot(ix)
+    if move leased is .Some(lw) {
+        let br = lw.session.scene.rect_of(bar_id)
+        let tr = lw.session.scene.rect_of(at_id)
+        r.restore_slot(ix, move lw)
+        (br, tr)
+    } else {
+        (.None, .None)
+    }
+}
+
+/// Arms or hides the native 1 Hz CoreAnimation clock/seek overlay so calm playback submits no GPU frames.
+priv fn sync_clock_overlay(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, live: bool) needs { bloodson.clock.ClockSys } {
+    let can = live && !s.mini && s.calm() && s.panel == .None && s.now.state == .Playing && s.now.track.seconds > 0 && s.undo.left == 0 && s.ready()
+    if !can {
+        if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
+        return
+    }
+    let is_now = s.section == .Now
+    let (br_opt, tr_opt) = clock_rects(mut r, is_now)
+    let (.Some(br), .Some(tr)) = (br_opt, tr_opt) else {
+        if s.clock_offloaded { bloodson.clock.ClockSys.hide(); s.clock_offloaded = false }
+        return
+    }
+    let dark = s.look.dark
+    let bg_rgb: u32 = if is_now { if dark { 0x1C1B1Du32 } else { 0xFDFCFCu32 } } else { if dark { 0x29272Au32 } else { 0xF4F1F2u32 } }
+    let lead_rgb: u32 = if dark { 0xFF7A78u32 } else { 0xA80F1Eu32 }
+    let track_rgb: u32 = if dark { 0x968D91u32 } else { 0x7A6E72u32 }
+    let soft_rgb: u32 = if s.look.contrast { if dark { 0xF7F5F6u32 } else { 0x1E191Bu32 } } else if dark { 0xC4BCC0u32 } else { 0x62565Au32 }
+    let edge_rgb: u32 = 0x534A4Eu32
+    let align_right: u32 = if is_now { 0u32 } else { 1u32 }
+    let armed = bloodson.clock.ClockSys.arm(
+        br.x, br.y, br.w, br.h,
+        tr.x, tr.y, tr.w, tr.h,
+        align_right,
+        bg_rgb, lead_rgb, track_rgb, soft_rgb, edge_rgb,
+        s.elapsed_ms, s.now.track.seconds,
+    )
+    s.clock_offloaded = armed != 0u32
+}
+
 /// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
-priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys } {
+priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys } {
     let s = move start
     let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
     if !(std.os.target() is .MacOs) { r.font(ui.FACE_USER, symbol_file) }
-    defer { r.close() }
+    defer { bloodson.clock.ClockSys.hide(); r.close() }
     s.look = bloodson.look.read()
+    s.glass = std.os.target() is .MacOs && !s.look.solid && !s.look.contrast
+    let wake_fd = if lines is .Some(_) { bloodson.wake.WakeSys.open() } else { -1i32 }
     let first = true
     let shown = bloodson.media.Card {}
     let at: u64 = 0
@@ -166,18 +221,27 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                     initial_size: ui.Size { w: 1080.0, h: 720.0 }, min: .Some(ui.Size { w: 860.0, h: 560.0 })
                     toolbar: .Unified { sidebar_w: bloodson.view.RAIL_W }, visible: !s.mini
                 }
-                theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 4096
+                theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 256
             }
             sh.window_with(.Main, "Bloodson", spec)
             if s.mini {
                 let small = ui.app.WindowSpec {
                     kind: .FloatingPanel { size: ui.Size { w: bloodson.view.MINI_W, h: bloodson.view.MINI_H }, close: .Close }
-                    theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 1024
+                    theme: if s.look.dark { .Dark } else { .Light }, motion: if s.look.calm { .Reduced } else { .Full }, capacity: 128
                 }
                 sh.window_with(.Mini, "Bloodson mini player", small)
                 sh.on_close(.Mini(false))
             }
-            if s.calm() { sh.every("calm", std.time.millis(bloodson.app.TICK_MS * 2), .CalmTick) } else { sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick) }
+            if wake_fd >= 0i32 { sh.fd(wake_fd, .Wake) }
+            if !s.calm() {
+                sh.every("tick", std.time.millis(bloodson.app.TICK_MS), .Tick)
+            } else if s.needs_second_tick() && !s.clock_offloaded {
+                sh.every("sec", std.time.millis(1000), .SecondTick)
+            } else if s.sleep_ms > 0 {
+                sh.every("sleep", std.time.millis(15_000), .SleepTick)
+            } else if wake_fd < 0i32 && lines is .Some(_) {
+                sh.every("calm", std.time.millis(bloodson.app.TICK_MS * 2), .CalmTick)
+            }
         },
         |id, s, mut v| if id == .Mini { bloodson.view.mini(s, mut v) } else { bloodson.view.draw(s, mut v) },
         |mut s, move msg, mut cmds| {
@@ -190,14 +254,21 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         },
     ) {
         if r.has_open_error(.Main) { return 2 }
+        if wake_fd >= 0i32 { bloodson.wake.WakeSys.drain() }
+        if s.clock_offloaded {
+            let cur = bloodson.clock.ClockSys.elapsed_ms()
+            if cur > 0 { s.elapsed_ms = cur }
+        }
         // The system may change its appearance at any time, for example at sunset.
         let look = bloodson.look.read()
         if look != s.look { s.look = look; set_glass(mut r, mut s); r.invalidate_all() }
         if first {
             first = false
+            bloodson.clock.ClockSys.tune_window()
+            let had_glass = s.glass
             set_glass(mut r, mut s)
-            if lines is .None { dress(mut r, mut s) }
-            r.invalidate_all()
+            if lines is .None { dress(mut r, mut s); r.invalidate_all() }
+            else if s.glass != had_glass { r.invalidate_all() }
         }
         if s.quit { return 0 }
         if s.menubar != barred { barred = s.menubar; bloodson.media.MediaSys.menubar(if barred { 1 } else { 0 }) }
@@ -228,6 +299,9 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         s.keeps.clear()
         let .Some(l) = lines else { continue }
         let heard = false
+        let had_banner = !s.update.is_empty() || !s.trouble.is_empty()
+        let was_ready = s.ready()
+        let prev_turn = s.turn
         while (l.news.try_recv()) is .Ok(n) {
             match n {
                 .Art { url, side, rgba } => {
@@ -235,16 +309,26 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                     bloodson.app.turn_cover(mut s)
                     bloodson.media.MediaSys.cover(rgba, side)
                     shown = bloodson.media.Card {}
+                    heard = true
                 }
-                .Stand { url, side, rgba } => if s.sought == url && s.art_url != url { show_art(mut r, mut s, mut old_art, url, side, rgba); bloodson.app.turn_cover(mut s) }
-                .Cover { url, side, rgba } => show_cover(mut r, mut s, url, side, rgba)
-                _ => bloodson.app.hear(mut s, n)
+                .Stand { url, side, rgba } => if s.sought == url && s.art_url != url {
+                    show_art(mut r, mut s, mut old_art, url, side, rgba)
+                    bloodson.app.turn_cover(mut s)
+                    heard = true
+                }
+                .Cover { url, side, rgba } => {
+                    show_cover(mut r, mut s, url, side, rgba)
+                    heard = true
+                }
+                _ => if bloodson.app.hear_changed(mut s, n) { heard = true }
             }
-            heard = true
         }
         bloodson.app.turn_cover(mut s)
+        if s.turn != prev_turn { heard = true }
         if heard { r.invalidate_all() }
         announce(s, mut shown, mut at)
+        let layout_pending = (!s.update.is_empty() || !s.trouble.is_empty()) != had_banner || s.ready() != was_ready
+        sync_clock_overlay(mut r, mut s, !layout_pending)
     }
     0
 }

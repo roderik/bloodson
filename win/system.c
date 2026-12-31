@@ -6,7 +6,12 @@ static uint32_t posed;
 
 // Bit 0: dark. Bit 1: reduce motion. Bit 2: solid surfaces, always. Bit 3: increase contrast.
 uint32_t bloodson_look(void) {
+    static uint32_t kept;
+    static ULONGLONG next_ms;
     if (posed) return (posed == 2 ? 1u : 0u) | 4u;
+    ULONGLONG now = GetTickCount64();
+    if (next_ms != 0 && now < next_ms) return kept;
+    next_ms = now + 10000ULL;
     uint32_t out = 4u;
     DWORD light = 1, size = sizeof light;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
@@ -15,6 +20,7 @@ uint32_t bloodson_look(void) {
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0) && !moves) out |= 2u;
     HIGHCONTRASTW hc = { .cbSize = sizeof hc };
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) out |= 8u;
+    kept = out;
     return out;
 }
 
@@ -47,6 +53,17 @@ uint64_t bloodson_net_send(const uint8_t *m, uint64_t mn, const uint8_t *u, uint
     if (st) *st = 0; if (len) *len = 0; return 0;
 }
 void bloodson_net_take(uint64_t h, uint8_t *dst, uint64_t n) { (void)h; (void)dst; (void)n; }
+int32_t bloodson_wake_open(void) { return -1; }
+void bloodson_wake_ring(void) {}
+void bloodson_wake_drain(void) {}
+uint32_t bloodson_clock_arm(float bx, float by, float bw, float bh, float tx, float ty, float tw, float th,
+    uint32_t ar, uint32_t bg, uint32_t ld, uint32_t tr, uint32_t sf, uint32_t ed, uint64_t em, uint64_t ts) {
+    (void)bx; (void)by; (void)bw; (void)bh; (void)tx; (void)ty; (void)tw; (void)th;
+    (void)ar; (void)bg; (void)ld; (void)tr; (void)sf; (void)ed; (void)em; (void)ts; return 0;
+}
+void bloodson_clock_hide(void) {}
+uint64_t bloodson_clock_elapsed_ms(void) { return 0; }
+void bloodson_clock_tune_window(void) {}
 
 static int wide(const uint8_t *p, uint64_t n, wchar_t *to, int room) {
     int got = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, to, room - 1);

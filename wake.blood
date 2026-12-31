@@ -1,0 +1,9 @@
+/// Coalesced wakeup pipe so background tasks, media keys and system appearance changes
+/// wake the UI event loop immediately without timer polling.
+namespace bloodson.wake
+
+pub shareable extern service WakeSys {
+    fn open() -> i32 = "bloodson_wake_open"
+    fn ring() = "bloodson_wake_ring"
+    fn drain() = "bloodson_wake_drain"
+}
