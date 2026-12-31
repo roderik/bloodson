@@ -8,7 +8,7 @@ pub struct Request { pub verb: str = "", pub what: str = "", pub room: str = "",
 
 pub enum Error { Why { text: str } }
 
-priv const VERBS: [str; 19] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "say", "mcp", "help"]
+priv const VERBS: [str; 20] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "say", "cast", "mcp", "help"]
 
 /// Whether the first word after the program's name asks for this instead of the window.
 pub fn knows(word: str) -> bool {
@@ -29,6 +29,8 @@ pub const HELP: str = "Controls the Sonos speakers on your network.
   bloodson volume 20
   bloodson sleep 30                  stop after 30 minutes, 0 keeps playing
   bloodson say WORDS                 announce it while the music goes on
+  bloodson cast                      play the sound of this computer until you press Return
+  bloodson cast tone                 the same with a quiet test tone
   bloodson favorites | playlists | queue
   bloodson mcp                       serve an agent over standard input and output
 
@@ -230,6 +232,29 @@ priv fn act(l: Link, g: bloodson.model.Group, r: Request) -> str needs { http.Cl
     }
 }
 
+/// Plays the sound of this computer until Return is pressed or the input ends.
+priv fn cast(g: bloodson.model.Group, trial: bool) -> u8 needs { http.Client, bloodson.caster.SoundSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    let now = bloodson.player.now(g.host) catch { e => { std.sys.Stdio.eprintln(e.text()); return 1 } }
+    let asks = std.sync.Channel.unbounded<bloodson.caster.Ask>()
+    let news = std.sync.Channel.unbounded<bloodson.worker.News>()
+    let code: u8 = 0
+    scope {
+        let caster = fork { bloodson.caster.run(asks, news) }
+        let _ = asks.send(.Start { host: g.host.clone(), coordinator: g.coordinator.clone(), track: now.index, trial })
+        if (try news.recv()) is .Ok(.Casting { host }) { if !host.is_empty() {
+            let _ = try std.sys.Stdio.write_out("This computer plays in ${g.label()}. Press Return to stop.\n")
+            let key = std.bytes.Bytes.new()
+            let _ = try std.sys.Stdio.read_in_max(mut key, 64)
+        } }
+        let _ = asks.send(.Quit)
+        std.tasks.Task.join_ok(move caster)
+        while (news.try_recv()) is .Ok(n) { if n is .Trouble { text, .. } { std.sys.Stdio.eprintln(text); code = 1 } }
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move news)
+    code
+}
+
 priv fn number(text: str, top: u64) -> u64 fails { Error } {
     let n = std.num.parse_u64(text.replace("%", "").trim()) catch { _ => fail why("Say a number from 0 to $top.") }
     if n > top { fail why("Say a number from 0 to $top.") }
@@ -284,13 +309,14 @@ priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
     l
 }
 
-pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys } {
+pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, bloodson.caster.SoundSys, bloodson.wake.WakeSys } {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
     let l = link(file, cache, country)
     if args[0] == "mcp" { serve(mut l); return 0 }
     let r = try {
         let gs = homes(mut l)?
         let r = read(args, names(gs))
+        if r.verb == "cast" { return cast(group_of(l, gs, r.room)?, r.what == "tone") }
         if r.verb == "resume" || r.verb == "play" && r.what.is_empty() && r.level.is_none() { r.verb = "resume" }
         obey(mut l, r)?
     }

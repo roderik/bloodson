@@ -40,6 +40,14 @@ priv fn set_source(host: str, uri: str, meta: str) needs { http.Client } fails {
     run(host, .Transport, "SetAVTransportURI", [bloodson.soap.arg("CurrentURI", uri), bloodson.soap.arg("CurrentURIMetaData", meta)])?
 }
 
+pub fn stop(host: str) needs { http.Client } fails { bloodson.player.Error } { run(host, .Transport, "Stop", [])? }
+
+/// Plays the sound of this computer.
+pub fn play_live(host: str, uri: str, meta: str) needs { http.Client } fails { bloodson.player.Error } {
+    set_source(host, uri, meta)?
+    play(host)?
+}
+
 /// Plays the queue from its 1-based `position`.
 pub fn play_queue(host: str, coordinator: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
     set_source(host, "x-rincon-queue:$coordinator#0", "")?

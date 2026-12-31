@@ -189,6 +189,12 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     }
 }
 
+/// The address of what the player plays from, or nothing.
+pub fn source(host: str) -> str needs { http.Client } {
+    let doc = call(host, .Transport, "GetMediaInfo", [instance()]) catch { _ => return "" }
+    bloodson.soap.field(doc, "CurrentURI") ?? ""
+}
+
 /// Whether the player is starting something or playing already.
 pub fn connecting(host: str) -> bool needs { http.Client } fails { Error } {
     let state = bloodson.soap.field(call(host, .Transport, "GetTransportInfo", [instance()])?, "CurrentTransportState") ?? ""

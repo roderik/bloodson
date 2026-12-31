@@ -35,6 +35,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `app.blood` | State, and how messages and news change it |
 | `scenes.blood`, `command.blood` | Scenes, and what typed words in the command field mean |
 | `herald.blood`, `trust.blood` | Announcements, and the certificate by which a speaker is known |
+| `caster.blood` | The sound of this computer on the speakers |
 | `terminal.blood` | The command line, and the server for agents (`bloodson mcp`) |
 | `view.blood`, `window.blood`, `look.blood` | Drawing, the main loop, following the system appearance |
 | `symbols.blood`, `media.blood` | Icons on each system, media keys and Now Playing |

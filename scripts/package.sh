@@ -29,6 +29,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Bloodson finds and controls the speakers on your home network.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Bloodson plays the sound of this Mac on your speakers, only while you have that turned on.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
   <key>NSBonjourServices</key><array><string>_sonos._tcp</string></array>
 </dict></plist>

@@ -1,0 +1,9 @@
+namespace bloodson.caster
+
+test "the head of the sound says what follows" {
+    let h = wav_head(48000)
+    assert h.len() == 44 && h[0] == 82 && h[22] == 2 && h[34] == 16
+    assert h[24].to_u64() + h[25].to_u64() * 256 == 48000 && h[28].to_u64() + h[29].to_u64() * 256 + h[30].to_u64() * 65536 == 192_000
+    // The four bytes of a length stay below the sign bit, which players refuse.
+    assert h[7] == 127 && h[43] == 127
+}
