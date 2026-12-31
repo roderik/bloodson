@@ -278,24 +278,28 @@ priv fn renew_all(mut d: Desk) needs { std.sys.Net } {
 /// firewall blocks incoming NOTIFY callbacks.
 pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str, recalled_art: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.sys.Clock } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
-    let ready = std.sync.Channel.new<u16>(1)
-    let stop = std.sync.Channel.new<u8>(1)
-    scope {
-        let listener = fork { bloodson.events.run_listener(ready, stop, orders, bloodson.events.may_listen()) }
-        if !recalled_art.is_empty() {
-            // Decode the cached large cover in parallel with listener bind and window creation.
-            let rgba = scaled(bloodson.cache.get(bloodson.cache.path(d.cache, "pictures", recalled_art)), ART_SIDE)
-            if !rgba.is_empty() { d.art = recalled_art.clone(); tell(out, .Art { url: recalled_art.clone(), side: ART_SIDE.to_u64(), rgba }) }
-        }
-        d.port = ready.recv() catch { _ => 0 }
-        work_loop(mut d, orders, out)
-        unsubscribe_all(mut d)
-        let _ = stop.send(1)
-        bloodson.events.wake_listener(d.port)
-        std.tasks.Task.join_ok(move listener)
+    if !recalled_art.is_empty() {
+        // Decode the cached large cover in parallel with native window and GPU initialization.
+        let rgba = scaled(bloodson.cache.get(bloodson.cache.path(d.cache, "pictures", recalled_art)), ART_SIDE)
+        if !rgba.is_empty() { d.art = recalled_art.clone(); tell(out, .Art { url: recalled_art.clone(), side: ART_SIDE.to_u64(), rgba }) }
     }
-    std.sync.Channel.release(move stop)
-    std.sync.Channel.release(move ready)
+    if bloodson.events.may_listen() {
+        let ready = std.sync.Channel.new<u16>(1)
+        let stop = std.sync.Channel.new<u8>(1)
+        scope {
+            let listener = fork { bloodson.events.run_listener(ready, stop, orders, true) }
+            d.port = ready.recv() catch { _ => 0 }
+            work_loop(mut d, orders, out)
+            unsubscribe_all(mut d)
+            let _ = stop.send(1)
+            bloodson.events.wake_listener(d.port)
+            std.tasks.Task.join_ok(move listener)
+        }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move ready)
+    } else {
+        work_loop(mut d, orders, out)
+    }
 }
 
 priv fn work_loop(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
@@ -428,12 +432,15 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
     let need_levels = false
     let need_content = false
     let had_cmd = false
-    for i in 0..batch.len() {
-        if batch[i] is .Prepared { host, url, rgba } {
-            if host == d.host && url != d.art { d.prepared = .Some((url.clone(), rgba.clone())) }
+    while !batch.is_empty() {
+        let item = batch.remove(0) catch { _ => break }
+        if item is .Prepared { .. } {
+            if move item is .Prepared { host, url, rgba } {
+                if host == d.host && url != d.art { d.prepared = .Some((move url, move rgba)) }
+            }
             continue
         }
-        if batch[i] is .Event { kind, initial } {
+        if item is .Event { kind, initial } {
             d.sub_confirmed = true
             if !initial {
                 match kind {
@@ -445,18 +452,18 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             }
             continue
         }
-        if i + 1 < batch.len() {
-            if batch[i] is .Volume { .. } && batch[i + 1] is .Volume { .. } { continue }
-            if batch[i] is .Seek { .. } && batch[i + 1] is .Seek { .. } { continue }
-            if batch[i] is .RoomVolume { member_host: a, .. } && batch[i + 1] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
-            if batch[i] is .Extra { extra: .SubLevel, .. } && batch[i + 1] is .Extra { extra: .SubLevel, .. } { continue }
-            if batch[i] is .Bass { .. } && batch[i + 1] is .Bass { .. } { continue }
-            if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
+        if !batch.is_empty() {
+            if item is .Volume { .. } && batch[0] is .Volume { .. } { continue }
+            if item is .Seek { .. } && batch[0] is .Seek { .. } { continue }
+            if item is .RoomVolume { member_host: a, .. } && batch[0] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
+            if item is .Extra { extra: .SubLevel, .. } && batch[0] is .Extra { extra: .SubLevel, .. } { continue }
+            if item is .Bass { .. } && batch[0] is .Bass { .. } { continue }
+            if item is .Treble { .. } && batch[0] is .Treble { .. } { continue }
         }
-        if batch[i] is .Quit { drop_copy(mut d); return (false, false) }
+        if item is .Quit { drop_copy(mut d); return (false, false) }
         // Nobody is at the controls when the queue is kept going.
-        if !(batch[i] is .Tail { .. }) && !(batch[i] is .Extend { .. }) { had_cmd = true }
-        obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(batch[i].clone()) }) }
+        if !(item is .Tail { .. }) && !(item is .Extend { .. }) { had_cmd = true }
+        obey(mut d, out, item) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(item.clone()) }) }
     }
     if !d.held.is_empty() { tell_held(mut d, out) }
     if need_topology && !d.seed.is_empty() {
@@ -694,11 +701,13 @@ priv fn still(mut d: Desk, out: std.sync.Channel<News>, position: u64, uri: str)
 
 priv fn levels(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys, std.sys.Clock } {
     let all: Vec<Level> = []
-    // One room alone has the volume of its group, which was just read. With events on it is not read in between.
+    // One room alone has the volume and mute of its group, which were just read. With events on they are not read in between.
     let alone = d.members.len() == 1 && d.pulse_at_ns > 0 && !d.sub_confirmed
+    let alone_muted: Option<bool> = if alone { if d.last_now is .Some(n) { .Some(n.muted) } else { .None } } else { .None }
     for m in d.members {
         let volume = if alone { d.pulse.volume } else { bloodson.player.room_volume(m.host) catch { _ => continue } }
-        all.push(Level { uuid: m.uuid.clone(), volume, muted: bloodson.player.room_muted(m.host) catch { _ => false } })
+        let muted = if alone_muted is .Some(v) { v } else { bloodson.player.room_muted(m.host) catch { _ => false } }
+        all.push(Level { uuid: m.uuid.clone(), volume, muted })
     }
     if all.len() == 0 { return }
     if !d.limits.is_empty() { for l in all { ease(mut d, out, l.uuid, l.volume) } }

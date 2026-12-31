@@ -19,16 +19,22 @@ priv const KEY: str = "123e4567-e89b-12d3-a456-426655440000"
 
 priv fn why(text: str) -> Error { Error.Why { text: text.clone() } }
 
+/// Handles one announcement request; returns `false` on `Quit`.
+pub fn step(ask: Ask, out: std.sync.Channel<bloodson.worker.News>, folder: str) -> bool needs { http.Client, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Say { text, rooms, volume, limits } = ask else { return false }
+    let done = try say(text, rooms, volume, limits, folder)
+    let _ = match done {
+        .Ok(held) => out.send(.Note { text: said(rooms, held) })
+        .Err(.Why { text }) => out.send(.Trouble { text: text.clone(), order: .None })
+    }
+    bloodson.wake.WakeSys.ring()
+    true
+}
+
 pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, folder: str) needs { http.Client, bloodson.net.NetSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     loop {
         let ask = asks.recv() catch { _ => return }
-        let .Say { text, rooms, volume, limits } = ask else { return }
-        let done = try say(text, rooms, volume, limits, folder)
-        let _ = match done {
-            .Ok(held) => out.send(.Note { text: said(rooms, held) })
-            .Err(.Why { text }) => out.send(.Trouble { text: text.clone(), order: .None })
-        }
-        bloodson.wake.WakeSys.ring()
+        if !step(ask, out, folder) { return }
     }
 }
 

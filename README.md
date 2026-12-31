@@ -166,8 +166,8 @@ Both apps ran on the same Mac with the same music playing.
 |---|---:|---:|
 | Memory | **93 MB** | 1.8 GB |
 | Highest memory | **293 MB** | 2.0 GB |
-| Size on disk | **3.1 MB** | 130 MB |
-| Threads | **9** | 38 |
+| Size on disk | **3.5 MB** | 130 MB |
+| Threads | **8** | 38 |
 | Processor time in 30 s | **0.030 s** | 0.095 s |
 
 <sub>Apple M5 Max, macOS 27.3 with the firewall on (polling, no inbound port), 31 December 2026. Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak reflects Metal’s transient driver heap while rendering, which drops back once calm. Processor time was measured side-by-side with the screen locked (pausing the 1 Hz seek-bar overlay, which adds ~0.023 s when visible; with the firewall off, UPnP events drop polling CPU to ~0.003 s). **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for five minutes. A fresh start of the official app was not measured.</sub>

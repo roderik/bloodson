@@ -7,8 +7,6 @@ namespace bloodson
 struct Lines {
     orders: std.sync.Channel<bloodson.worker.Order>
     asks: std.sync.Channel<bloodson.finder.Ask>
-    clerks: std.sync.Channel<bloodson.clerk.Ask>
-    says: std.sync.Channel<bloodson.herald.Ask>
     casts: std.sync.Channel<bloodson.caster.Ask>
     news: std.sync.Channel<bloodson.worker.News>
 }
@@ -375,8 +373,8 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.asks.send(.Update { ask: k.clone() }) }
-            for k in s.clerks { let _ = l.clerks.send(k.clone()) }
-            for k in s.says { let _ = l.says.send(k.clone()) }
+            for k in s.clerks { let _ = l.asks.send(.Clerk { ask: k.clone() }) }
+            for k in s.says { let _ = l.asks.send(.Say { ask: k.clone() }) }
             for k in s.casts { let _ = l.casts.send(k.clone()) }
         }
         if lines is .None {
