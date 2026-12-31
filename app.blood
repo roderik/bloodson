@@ -28,7 +28,7 @@ pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory, Speaker }
 
 pub enum Msg {
     Tick
@@ -111,6 +111,12 @@ pub enum Msg {
     Treble(f32)
     Loudness
     Crossfade
+    /// Opens the settings of the speaker whose sound is on screen.
+    OpenSpeaker
+    RenameRoom
+    Light
+    Touch
+    LineIn
     NewAlarm
     EditAlarm(u64)
     SwitchAlarm(u64)
@@ -317,6 +323,9 @@ pub struct State {
     pub sound_name: str = ""
     pub sound: bloodson.model.Sound = bloodson.model.Sound {}
     pub sound_known: bool = false
+    /// The speaker in `sound_room` itself.
+    pub speaker: bloodson.speaker.Speaker = bloodson.speaker.Speaker {}
+    pub speaker_known: bool = false
     pub alarms: Vec<bloodson.model.Alarm> = []
     pub alarms_known: bool = false
     pub draft: bloodson.model.Alarm = bloodson.model.Alarm {}
@@ -600,7 +609,7 @@ priv fn select(mut s: State, i: u64) {
     s.levels = []
     s.sleep_ms = 0
     s.sound_known = false
-    if s.panel == .Sound { s.panel = .None }
+    if s.panel == .Sound || s.panel == .Speaker { s.panel = .None }
     s.now = bloodson.player.Now {}
     s.queued = 0
     s.elapsed_ms = 0
@@ -1116,6 +1125,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Command | .Wish(_) | .WishBy(_) | .Do(_) | .DoPicked | .Find(_) => wish(mut s, move msg)
         .PlayFavorite(i) => if i < s.favorites.len() && s.ready() { let item = s.favorites[i].clone(); if playable(mut s, item) { send(mut s, .PlayItem { item }) } }
         .Night | .Speech | .Surround | .Sub | .SubLevel(_) => if s.ready() && s.sound_known { cinema(mut s, msg) }
+        .OpenSpeaker | .RenameRoom | .Light | .Touch | .LineIn => if s.ready() { speaker(mut s, msg) }
         .RoomVolume(_, _) | .MuteRoom(_) | .OpenSound(_) | .Bass(_) | .Treble(_) | .Loudness | .Crossfade | .SleepAfter(_) => if s.ready() { tune(mut s, msg) }
         _ => if s.ready() { transport(mut s, msg) }
     }
@@ -1306,6 +1316,37 @@ priv fn cinema(mut s: State, msg: Msg) {
         .SubLevel(r) => {
             let level = std.f32.round(std.num.clamp(r, 0.0, 1.0) * 30.0).to_i64() - 15
             if s.sound.sub.is_some() && level != s.sound.sub_level { s.sound.sub_level = level; send(mut s, .Extra { member_host, extra: .SubLevel, value: level }) }
+        }
+        _ => {}
+    }
+}
+
+/// The speaker's own settings. Only those it has can change.
+priv fn speaker(mut s: State, msg: Msg) {
+    let room = bloodson.model.Member { uuid: "", name: "", host: "" }
+    for m in s.members() { if m.host == s.sound_room { room = m.clone() } }
+    if room.uuid.is_empty() { return }
+    let member_host = room.host.clone()
+    let others = room.others.clone()
+    if msg is .OpenSpeaker {
+        s.speaker_known = false
+        s.name = ui.TextField {}
+        s.panel = .Speaker
+        send(mut s, .InspectSpeaker { member_host })
+        return
+    }
+    if !s.speaker_known { return }
+    match msg {
+        .RenameRoom => {
+            let name = s.name.value.trim().clone()
+            if name.is_empty() || name.len() > bloodson.speaker.NAME_MAX || name == s.speaker.name { return }
+            send(mut s, .RenameRoom { member_host, name })
+        }
+        .Light => if s.speaker.light is .Some(on) { s.speaker.light = .Some(!on); send(mut s, .Light { member_host, others, on: !on }) }
+        .Touch => if s.speaker.touch is .Some(on) { s.speaker.touch = .Some(!on); send(mut s, .Touch { member_host, others, on: !on }) }
+        .LineIn => if s.speaker.line_in is .Some(title) {
+            s.panel = .None
+            send(mut s, .PlayItem { item: bloodson.model.Item { title: title.clone(), uri: bloodson.speaker.line_in_uri(room.uuid) } })
         }
         _ => {}
     }
@@ -1664,6 +1705,15 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }
         .Levels { levels } => if s.hold.levels == 0 && s.levels != levels { s.levels = levels.clone(); true } else { false }
         .Sound { member_host, sound } => if member_host == s.sound_room { let visible = !s.sound_known || s.sound != sound; s.sound = sound; s.sound_known = true; visible } else { false }
+        .Speaker { member_host, speaker } => if member_host == s.sound_room {
+            let visible = !s.speaker_known || s.speaker != speaker
+            // What is being typed stays, unless the room was just given another name.
+            if !s.speaker_known || s.speaker.name != speaker.name { s.name.set(speaker.name) }
+            s.speaker = speaker.clone()
+            s.sound_name = speaker.name.clone()
+            s.speaker_known = true
+            visible
+        } else { false }
         .Sleep { left } => {
             let prev_min = (s.sleep_ms + 59_999) / 60_000
             let next_ms = left * 1000

@@ -8,6 +8,8 @@ pub struct Member {
     pub host: str
     /// Whether a subwoofer belongs to the room.
     pub sub: bool = false
+    /// Addresses of the hidden speakers of the room: the other half of a stereo pair, surrounds, a subwoofer.
+    pub others: Vec<str> = []
 }
 
 /// Rooms that play together. Playback and group volume calls go to `host`, the coordinator.
@@ -122,6 +124,8 @@ priv fn attr(t: xml.Token, buf: [u8], name: str) -> str {
 /// groups with no visible room are left out.
 pub fn parse_topology(doc: str) -> Vec<Group> {
     let groups: Vec<Group> = []
+    // The group, the channel map and the address of each hidden player.
+    let hidden: Vec<(u64, str, str)> = []
     let s = xml.Scanner.new()
     s.push(doc)
     s.finish()
@@ -143,11 +147,18 @@ pub fn parse_topology(doc: str) -> Vec<Group> {
                     }
                     if m.uuid == groups[last].coordinator { groups[last].host = m.host.clone() }
                     if attr(token, buf, "Invisible") != "1" { groups[last].members.push(move m) }
+                    else { hidden.push((last, "${attr(token, buf, "ChannelMapSet")};${attr(token, buf, "HTSatChanMapSet")}", m.host.clone())) }
+                } else if token.named(buf, "Satellite") && groups.len() > 0 {
+                    hidden.push((groups.len() - 1, attr(token, buf, "HTSatChanMapSet"), host_of(attr(token, buf, "Location"))))
                 }
             }
             .NeedMore | .Eof => break
         }
     }
+    // A channel map names every speaker of its room.
+    for h in hidden { for i in 0..groups[h.0].members.len() {
+        if !h.2.is_empty() && h.1.contains(groups[h.0].members[i].uuid) { groups[h.0].members[i].others.push(h.2.clone()) }
+    } }
     let shown: Vec<Group> = []
     for g in groups { if g.members.len() > 0 && !g.host.is_empty() { shown.push(g.clone()) } }
     shown.sort_by { a, b => a.members[0].name.cmp(b.members[0].name) }

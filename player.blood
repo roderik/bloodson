@@ -201,6 +201,7 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
         if track.title.is_empty() { track.title = station[0].title.clone() }
         if track.art.is_empty() { track.art = station[0].art.clone() }
     }
+    if source.starts_with("x-rincon-stream:") { name_station(mut track, "Line-in") }
     Now {
         state: bloodson.model.playback_of(bloodson.soap.field(transport, "CurrentTransportState") ?? "")
         mode: bloodson.model.PlayMode.parse(bloodson.soap.field(settings, "PlayMode") ?? "")

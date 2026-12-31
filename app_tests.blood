@@ -284,6 +284,30 @@ test "sound settings wait until the room has answered" {
     assert s.outbox[1] is .Bass { level: 10, .. }
 }
 
+test "speaker settings are read when the panel opens, and only then" {
+    let s = home()
+    update(mut s, .OpenSound(1))
+    s.outbox.clear()
+    update(mut s, .OpenSpeaker)
+    assert s.panel == .Speaker && s.outbox.len() == 1 && s.outbox[0] is .InspectSpeaker { member_host: "10.0.0.2" }
+    update(mut s, .Light)
+    assert s.outbox.len() == 1
+    hear(mut s, .Speaker { member_host: "10.0.0.2", speaker: bloodson.speaker.Speaker { name: "Room 2", light: .Some(true), line_in: .Some("Turntable") } })
+    assert s.name.value == "Room 2"
+    // The same name is not sent, and a speaker without buttons cannot lock them.
+    update(mut s, .RenameRoom)
+    update(mut s, .Touch)
+    assert s.outbox.len() == 1
+    update(mut s, .Light)
+    assert s.outbox[1] is .Light { on: false, .. }
+    s.name.set("  Loft ")
+    update(mut s, .RenameRoom)
+    assert s.outbox[2] is .RenameRoom { name: "Loft", .. }
+    update(mut s, .LineIn)
+    let .PlayItem { item } = s.outbox[3] else { assert false; return }
+    assert item.uri == "x-rincon-stream:RINCON_2" && s.panel == .None
+}
+
 priv fn image(n: u32) -> ui.ImageId { ui.ImageId { raw: n } }
 
 test "a new cover lies over the one before it" {

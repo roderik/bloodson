@@ -1,0 +1,127 @@
+/// The speaker itself: its name, status light, touch buttons, line-in and software. Everything here is
+/// read when the panel opens, and never in between.
+namespace bloodson.speaker
+
+/// What the speaker says about its own software.
+@derive(Eq, Show)
+pub enum Software {
+    /// It did not say, so nothing is claimed.
+    Unknown
+    Current { version: str }
+    Waiting { version: str }
+}
+
+@derive(Eq, Show)
+pub struct Speaker {
+    pub name: str = ""
+    /// `None` where the speaker does not have it.
+    pub light: Option<bool> = .None
+    pub touch: Option<bool> = .None
+    /// The name of its line-in.
+    pub line_in: Option<str> = .None
+    pub software: Software = .Unknown
+}
+
+/// The longest room name that is sent.
+pub const NAME_MAX: u64 = 64
+
+/// The address by which a group plays the line-in of the speaker `uuid`.
+pub fn line_in_uri(uuid: str) -> str { "x-rincon-stream:$uuid" }
+
+priv fn ask(host: str, s: bloodson.soap.Service, action: str, tag: str) -> Option<str> needs { http.Client } {
+    let doc = bloodson.player.call(host, s, action, []) catch { _ => return .None }
+    bloodson.soap.field(doc, tag)
+}
+
+/// `On` or `Off`; anything else counts as not there.
+priv fn switched(word: Option<str>) -> Option<bool> {
+    match word { .Some("On") => .Some(true), .Some("Off") => .Some(false), _ => .None }
+}
+
+/// The numbers in a version such as `86.7-77050`.
+priv fn numbers(version: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for part in version.trim().replace("-", ".").split(".") { out.push(std.num.parse_u64(part) catch { _ => return [] }) }
+    out
+}
+
+/// Whether version `a` comes after `b`. Versions that cannot be read are never later.
+pub fn later(a: str, b: str) -> bool {
+    let (x, y) = (numbers(a), numbers(b))
+    if x.is_empty() || y.is_empty() { return false }
+    for i in 0..std.num.min(x.len(), y.len()) { if x[i] != y[i] { return x[i] > y[i] } }
+    x.len() > y.len()
+}
+
+/// The version in an update document; empty when there is none.
+pub fn offered(doc: str) -> str {
+    let s = xml.Scanner.new()
+    s.push(doc)
+    s.finish()
+    loop {
+        let step = s.next() catch { _ => return "" }
+        match step {
+            .Token { token } => {
+                if !(token.kind is .StartTag) && !(token.kind is .EmptyTag) { continue }
+                let buf = s.buffer()
+                if token.named(buf, "UpdateItem") { return if token.attr(buf, "Version") is .Some(a) { a.value(buf) } else { "" } }
+            }
+            .NeedMore | .Eof => return ""
+        }
+    }
+}
+
+/// `CachedOnly` keeps the speaker from asking its maker: only what it knows already is read.
+priv fn software(host: str) -> Software needs { http.Client } {
+    let info = bloodson.player.call(host, .Device, "GetZoneInfo", []) catch { _ => return .Unknown }
+    let runs = bloodson.soap.field(info, "SoftwareVersion") ?? ""
+    let doc = bloodson.player.call(host, .Topology, "CheckForUpdate", [
+        bloodson.soap.arg("UpdateType", "Software"), bloodson.soap.arg("CachedOnly", "1"), bloodson.soap.arg("Version", ""),
+    ]) catch { _ => return .Unknown }
+    let newest = offered(bloodson.soap.field(doc, "UpdateItem") ?? "")
+    if numbers(runs).is_empty() || numbers(newest).is_empty() { return .Unknown }
+    if later(newest, runs) { .Waiting { version: newest } } else { .Current { version: runs } }
+}
+
+pub fn read(host: str) -> Speaker needs { http.Client } fails { bloodson.player.Error } {
+    let about = bloodson.player.call(host, .Device, "GetZoneAttributes", [])?
+    let input = ask(host, .AudioIn, "GetAudioInputAttributes", "CurrentName")
+    if input is .Some(n) { if n.trim().is_empty() { input = .Some("Line-in") } }
+    Speaker {
+        name: bloodson.soap.field(about, "CurrentZoneName") ?? ""
+        light: switched(ask(host, .Device, "GetLEDState", "CurrentLEDState"))
+        // The player tells whether the buttons are locked; the window shows whether they work.
+        touch: if switched(ask(host, .Device, "GetButtonLockState", "CurrentButtonLockState")) is .Some(locked) { .Some(!locked) } else { .None }
+        line_in: input
+        software: software(host)
+    }
+}
+
+/// Gives the room another name. The call replaces the icon and the configuration too, so the ones the
+/// speaker has go back unchanged.
+pub fn rename(host: str, name: str) needs { http.Client } fails { bloodson.player.Error } {
+    let was = bloodson.player.call(host, .Device, "GetZoneAttributes", [])?
+    // Without them nothing is sent: an empty value would wipe what the speaker has.
+    let .Some(icon) = bloodson.soap.field(was, "CurrentIcon") else { fail .Refused { code: 0 } }
+    let .Some(shape) = bloodson.soap.field(was, "CurrentConfiguration") else { fail .Refused { code: 0 } }
+    let args: Vec<bloodson.soap.Arg> = [bloodson.soap.arg("DesiredZoneName", name), bloodson.soap.arg("DesiredIcon", icon), bloodson.soap.arg("DesiredConfiguration", shape)]
+    // Older software does not know this one, and refuses a name it does not know.
+    if bloodson.soap.field(was, "CurrentTargetRoomName") is .Some(target) { args.push(bloodson.soap.arg("DesiredTargetRoomName", target)) }
+    let _ = bloodson.player.call(host, .Device, "SetZoneAttributes", args)?
+}
+
+priv fn word(on: bool) -> str { if on { "On" } else { "Off" } }
+
+/// Sends a switch to the speaker at `host` and to the others of its room, the second half of a stereo
+/// pair for example. One of those may not have it: a subwoofer has no buttons.
+priv fn all(host: str, others: Vec<str>, action: str, tag: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = bloodson.player.call(host, .Device, action, [bloodson.soap.arg(tag, word(on))])?
+    for h in others {
+        let r = try bloodson.player.call(h, .Device, action, [bloodson.soap.arg(tag, word(on))])
+        if r is .Err(e) { if e is .Unreachable { fail e } }
+    }
+}
+
+pub fn set_light(host: str, others: Vec<str>, on: bool) needs { http.Client } fails { bloodson.player.Error } { all(host, others, "SetLEDState", "DesiredLEDState", on)? }
+
+pub fn set_touch(host: str, others: Vec<str>, on: bool) needs { http.Client } fails { bloodson.player.Error } { all(host, others, "SetButtonLockState", "DesiredButtonLockState", !on)? }

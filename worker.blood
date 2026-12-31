@@ -53,6 +53,12 @@ pub enum Order {
     /// Asks for the sound settings of one room.
     Inspect { member_host: str, sub: bool }
     Extra { member_host: str, extra: bloodson.model.Extra, value: i64 }
+    /// Asks for the settings of one speaker.
+    InspectSpeaker { member_host: str }
+    RenameRoom { member_host: str, name: str }
+    /// `others` are the hidden speakers of the room.
+    Light { member_host: str, others: Vec<str>, on: bool }
+    Touch { member_host: str, others: Vec<str>, on: bool }
     ListFavorites
     Bass { member_host: str, level: i64 }
     Treble { member_host: str, level: i64 }
@@ -88,6 +94,7 @@ pub enum News {
     Words { song: bloodson.lyrics.Song, reply: Option<bloodson.lyrics.Reply> }
     Levels { levels: Vec<Level> }
     Sound { member_host: str, sound: bloodson.model.Sound }
+    Speaker { member_host: str, speaker: bloodson.speaker.Speaker }
     Sleep { left: u64 }
     /// The player that plays the sound of this computer, or none.
     Casting { host: str }
@@ -578,6 +585,14 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         }
         .Inspect { member_host, sub } => tell(out, .Sound { member_host: member_host.clone(), sound: bloodson.player.sound(h, member_host, sub)? })
         .Extra { member_host, extra, value } => bloodson.control.set_extra(member_host, extra, value)?
+        .InspectSpeaker { member_host } => tell(out, .Speaker { member_host: member_host.clone(), speaker: bloodson.speaker.read(member_host)? })
+        .RenameRoom { member_host, name } => {
+            bloodson.speaker.rename(member_host, name)?
+            tell(out, .Speaker { member_host: member_host.clone(), speaker: bloodson.speaker.read(member_host)? })
+            rooms(mut d, out)
+        }
+        .Light { member_host, others, on } => bloodson.speaker.set_light(member_host, others, on)?
+        .Touch { member_host, others, on } => bloodson.speaker.set_touch(member_host, others, on)?
         .ListFavorites => favorites(d, out)?
         .Bass { member_host, level } => bloodson.control.set_bass(member_host, level)?
         .Treble { member_host, level } => bloodson.control.set_treble(member_host, level)?

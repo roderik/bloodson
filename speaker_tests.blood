@@ -1,0 +1,74 @@
+namespace bloodson.speaker
+
+priv fn answer(status: u16, body: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.set_default_reply(.Some(.Ok { status, body: std.bytes.of_str(body) }))
+}
+
+priv fn bodies() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() { if r.body is .Text { data } { out.push(data.clone()) } }
+    out
+}
+
+/// One reply with the answers to every question of the panel.
+priv const FULL: str = "<r><CurrentZoneName>Study</CurrentZoneName><CurrentIcon>x-rincon-roomicon:den</CurrentIcon><CurrentConfiguration>1</CurrentConfiguration><CurrentTargetRoomName>Den &amp; Loft</CurrentTargetRoomName><CurrentLEDState>On</CurrentLEDState><CurrentButtonLockState>On</CurrentButtonLockState><CurrentName>Turntable</CurrentName><SoftwareVersion>86.7-77050</SoftwareVersion><UpdateItem>&lt;UpdateItem Type=\"Software\" Version=\"86.10-1\" DownloadSize=\"0\"/&gt;</UpdateItem></r>"
+
+test "a new name leaves the icon and the configuration as they were" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, FULL)
+        rename("10.0.0.11", "Music & More")?
+        let sent = bodies()
+        assert sent.len() == 2 && sent[0].contains("u:GetZoneAttributes")
+        assert sent[1].contains("<DesiredZoneName>Music &amp; More</DesiredZoneName><DesiredIcon>x-rincon-roomicon:den</DesiredIcon><DesiredConfiguration>1</DesiredConfiguration><DesiredTargetRoomName>Den &amp; Loft</DesiredTargetRoomName>")
+    }
+}
+
+test "nothing is renamed when the other fields are not known" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<r><CurrentZoneName>Study</CurrentZoneName></r>")
+        assert (try rename("10.0.0.11", "Loft")).is_err()
+        assert bodies().len() == 1
+        answer(200, "<r><CurrentIcon/><CurrentConfiguration>1</CurrentConfiguration></r>")
+        rename("10.0.0.11", "Loft")?
+        assert bodies()[2].contains("<DesiredIcon></DesiredIcon>") && !bodies()[2].contains("DesiredTargetRoomName")
+    }
+}
+
+test "the panel reads and never changes" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, FULL)
+        let s = read("10.0.0.11")?
+        assert s.name == "Study" && s.light == .Some(true) && s.touch == .Some(false) && s.line_in == .Some("Turntable")
+        assert s.software == .Waiting { version: "86.10-1" }
+        for b in bodies() { assert !b.contains("u:Set") && !b.contains("BeginSoftwareUpdate") }
+        assert bodies()[5].contains("<CachedOnly>1</CachedOnly>")
+    }
+}
+
+test "what a speaker does not have is not shown" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<r><CurrentZoneName>Study</CurrentZoneName></r>")
+        let s = read("10.0.0.11")?
+        assert s.light.is_none() && s.touch.is_none() && s.line_in.is_none() && s.software == .Unknown
+    }
+}
+
+test "the light and the buttons of a pair change together" {
+    provide { http.Client.Stub(.empty()) } {
+        answer(200, "<ok/>")
+        set_light("10.0.0.11", ["10.0.0.12"], false)?
+        set_touch("10.0.0.11", [], false)?
+        let sent = bodies()
+        assert sent.len() == 3
+        assert sent[0].contains("<DesiredLEDState>Off<") && sent[1].contains("<DesiredLEDState>Off<")
+        // Buttons that do not work are locked.
+        assert sent[2].contains("<DesiredButtonLockState>On<")
+    }
+}
+
+test "versions compare by number" {
+    assert later("86.10-1", "86.7-77050") && later("87.0-1", "86.7-77050")
+    assert !later("86.7-77050", "86.7-77050") && !later("86.6-90000", "86.7-1")
+    assert !later("", "86.7-1") && !later("next", "86.7-1")
+    assert offered("") == "" && offered("<UpdateItem Version=\"9.1-2\"/>") == "9.1-2"
+}

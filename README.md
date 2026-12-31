@@ -145,6 +145,8 @@ On a Mac, swap the window for a mini player that stays on top and takes its colo
 
 Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and subwoofer where a room has them. Alarms per room and day. A sleep timer.
 
+**Speaker settings…** in the same panel gives a room another name, switches the status light and the buttons on the speaker, plays the line-in where there is one, and says whether the speaker software is up to date. A speaker is asked for these only when you open the panel. Bloodson never installs speaker software.
+
 | | |
 |---|---|
 | <img src="docs/sound-light.png" alt="Bass, treble, loudness and crossfade for one room"> | <img src="docs/alarm-dark.png" alt="Editing an alarm: time, days, room and volume"> |
@@ -228,7 +230,7 @@ The listening history stays on this computer, in a file that only your account c
 
 ## Good to know
 
-- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: quiet hours, grouping several rooms, home cinema sound, and other models.
+- Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, speaker settings, line-in, and other models.
 - Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
 - Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.

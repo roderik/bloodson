@@ -2,7 +2,7 @@
 namespace bloodson.soap
 
 @derive(Copy, Eq, Show)
-pub enum Service { Transport, GroupVolume, Rendering, Topology, Content, Alarms, Music, Device, System }
+pub enum Service { Transport, GroupVolume, Rendering, Topology, Content, Alarms, Music, Device, System, AudioIn }
 
 /// One named argument of an action, in the order the service declares it.
 pub struct Arg { pub name: str, pub value: str }
@@ -20,6 +20,7 @@ pub fn service_name(s: Service) -> str {
         .Music => "MusicServices"
         .Device => "DeviceProperties"
         .System => "SystemProperties"
+        .AudioIn => "AudioIn"
     }
 }
 
@@ -27,7 +28,7 @@ pub fn control_path(s: Service) -> str {
     let name = service_name(s)
     match s {
         .Transport | .GroupVolume | .Rendering => "/MediaRenderer/$name/Control"
-        .Topology | .Alarms | .Music | .Device | .System => "/$name/Control"
+        .Topology | .Alarms | .Music | .Device | .System | .AudioIn => "/$name/Control"
         .Content => "/MediaServer/$name/Control"
     }
 }

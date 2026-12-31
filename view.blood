@@ -252,6 +252,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Output => floating(mut v, c, ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 112.0 }, 280.0, false) { mut v => output_panel(s, mut v, c) }
             .Sleep => floating(mut v, c, ui.Insets { left: 0.0, top: 54.0, right: 262.0, bottom: 0.0 }, 220.0, true) { mut v => sleep_panel(s, mut v, c) }
             .Sound => sheet(mut v, c, "Sound in ${s.sound_name}", 380.0) { mut v => sound_panel(s, mut v, c) }
+            .Speaker => sheet(mut v, c, "Speaker in ${s.sound_name}", 400.0) { mut v => speaker_panel(s, mut v, c) }
             .Save => sheet(mut v, c, "Save as playlist", 380.0) { mut v => save_panel(s, mut v, c) }
             .Scene => sheet(mut v, c, "New scene", 420.0) { mut v => scene_panel(s, mut v, c) }
             .Command => command_panel(s, mut v, c)
@@ -1213,6 +1214,40 @@ priv fn sound_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
         toggle(mut v, c, "cross", "Crossfade between tracks", s.sound.crossfade, .Crossfade)
     }
     limit_line(s, mut v, c)
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "speaker", "Speaker settings…", false, .OpenSpeaker)
+        push(mut v, c, "done", "Done", true, .ClosePanel)
+    }
+}
+
+/// The speaker itself. What it does not have is left out.
+priv fn speaker_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    if !s.trouble.is_empty() { v.text("trouble", s.trouble, v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
+    if !s.speaker_known { v.text("wait", "Reading the settings…", v.style(face(13.0, ui.FACE_REGULAR, c.soft))) } else {
+        v.text("head", "Room name", v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+        let id = v.scope_id().child("name")
+        let st = v.style(ui.Style { radius: 8.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.track), pad: ui.Insets.xy(10.0, 7.0), focus_for: id, ..face(13.0, ui.FACE_REGULAR, c.text) })
+        v.text_field("name", "Room name", s.name, .{ style: st }, |move change| .Naming(move change))
+        v.key(.Enter, ui.Mods {}, .RenameRoom)
+        let typed = s.name.value.trim()
+        if typed.len() > bloodson.speaker.NAME_MAX { v.text("long", "This name is too long.", v.style(face(12.0, ui.FACE_MEDIUM, c.warn))) }
+        else if !typed.is_empty() && typed != s.speaker.name { v.row("rename", ui.Box { justify: .End }) { mut v => push(mut v, c, "go", "Rename room", false, .RenameRoom) } }
+        if s.speaker.light is .Some(on) { toggle(mut v, c, "light", "Status light", on, .Light) }
+        if s.speaker.touch is .Some(on) { toggle(mut v, c, "touch", "Buttons on the speaker work", on, .Touch) }
+        if s.speaker.line_in is .Some(name) {
+            v.row("line_in", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+                v.text("name", if name == "Line-in" { "Line-in" } else { fit(mut v, "Line-in: $name", 250.0, 13.0, ui.FACE_REGULAR) }, v.style(face(13.0, ui.FACE_REGULAR, c.text)))
+                v.space()
+                push(mut v, c, "play", "Play line-in", false, .LineIn)
+            }
+        }
+        let note = match s.speaker.software {
+            .Unknown => ""
+            .Current { version } => "The speaker software is up to date ($version)."
+            .Waiting { version } => "Speaker software $version is available. Install it with the Sonos app."
+        }
+        if !note.is_empty() { hairline(mut v, c, "rule"); v.text("software", note, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+    }
     v.row("end", ui.Box { justify: .End }) { mut v => push(mut v, c, "done", "Done", true, .ClosePanel) }
 }
 

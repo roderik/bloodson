@@ -8,6 +8,8 @@ priv const EVENING: bloodson.limits.Moment = bloodson.limits.Moment { day: 3, mi
 
 priv const SOUND: bloodson.model.Sound = bloodson.model.Sound { bass: 3, treble: -1, loudness: true, night: .Some(false), speech: .Some(true), sub: .Some(true), sub_level: 4, surround: .Some(true) }
 
+priv const SPEAKER: bloodson.speaker.Speaker = bloodson.speaker.Speaker { name: "Living room", light: .Some(true), touch: .Some(true), line_in: .Some("Record player"), software: .Current { version: "1.2-345" } }
+
 priv fn track(n: u64, title: str, artist: str, album: str, seconds: u64) -> bloodson.model.Item {
     bloodson.model.Item { title: title.clone(), artist: artist.clone(), album: album.clone(), seconds, uri: "demo:$title", art: "demo/$n" }
 }
@@ -141,6 +143,13 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
         }
         // It is always Wednesday evening here.
         .Limits { all } => { let caps = bloodson.limits.in_force(all, EVENING); bloodson.app.hear(mut s, .Caps { caps }) }
+        .InspectSpeaker { member_host } => bloodson.app.hear(mut s, .Speaker { member_host: member_host.clone(), speaker: SPEAKER })
+        .RenameRoom { member_host, name } => {
+            for g in 0..s.groups.len() { for m in 0..s.groups[g].members.len() { if s.groups[g].members[m].host == member_host { s.groups[g].members[m].name = name.clone() } } }
+            let speaker = s.speaker.clone()
+            speaker.name = name.clone()
+            bloodson.app.hear(mut s, .Speaker { member_host: member_host.clone(), speaker })
+        }
         .Inspect { member_host, .. } => bloodson.app.hear(mut s, .Sound { member_host: member_host.clone(), sound: SOUND })
         _ => {}
     }
@@ -326,6 +335,7 @@ pub fn state(page: str) -> bloodson.app.State {
         "alarms" => s.section = .Alarms
         "alarm" => { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.panel = .Alarm }
         "sound" => { s.section = .Rooms; s.panel = .Sound }
+        "speaker" => { s.section = .Rooms; bloodson.app.update(mut s, .OpenSpeaker); obey(mut s, .InspectSpeaker { member_host: "demo1" }) }
         "drop" => { s.section = .Alarms; s.draft = s.alarms[0].clone(); s.panel = .DropAlarm }
         "group" => { s.section = .Rooms; bloodson.app.update(mut s, .EditGroup); bloodson.app.update(mut s, .GroupRoom(2)); bloodson.app.update(mut s, .GroupRoom(1)) }
         "away" => { s.away = "Living room + 1"; s.host = ""; let _ = s.groups.remove(0) catch { _ => return s } }
