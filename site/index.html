@@ -44,7 +44,10 @@ small,.note{display:block;font-size:14px;color:var(--sub);margin-top:14px}
 main{overflow:clip}
 .sleeve{position:relative}
 .sleeve:before{content:"";position:absolute;width:86%;aspect-ratio:1;right:-34%;top:50%;transform:translateY(-50%);border-radius:50%;background:radial-gradient(circle,#a42a23 31%,transparent 31.3%),repeating-radial-gradient(circle,#0006 0 1px,transparent 1px 3px),conic-gradient(from 15deg,#151313,#514948 12%,#171616 21%,#282525 35%,#111 47%,#575050 61%,#111 75%,#353030 90%,#151313);box-shadow:0 12px 24px #18030030,inset 0 0 0 5px #191717;border:1px solid #655}
-.sleeve picture{position:relative;width:101%;margin-left:-2%}
+.sleeve video{position:relative;display:block;width:100%;height:auto;aspect-ratio:16/9;background:#100e15;box-shadow:0 16px 42px #240a1433;scroll-margin-block:15vh}
+.sleeve video:not([controls]){cursor:pointer}
+.watch{position:absolute;bottom:0;left:50%;transform:translate(-50%,50%);white-space:nowrap;background:var(--accent);color:var(--paper);border:2px solid var(--paper);border-radius:30px;font:650 16px/1.45 system-ui;padding:11px 21px;cursor:pointer}
+.watch span{margin-right:6px;font-size:13px}
 .band{background:var(--panel)}
 .band section{border:0;grid-template-columns:59% 36%}
 details{border-bottom:1px solid var(--rule)}
@@ -58,7 +61,7 @@ details p{margin:0 0 20px}
 figure{margin:0;text-align:center}
 figure picture{display:grid;place-items:center;aspect-ratio:1.43}
 figure img{max-height:100%;object-fit:contain}
-.sleeve img,figure img{border-radius:clamp(10px,1.4vw,20px)}
+.sleeve video,figure img{border-radius:clamp(10px,1.4vw,20px)}
 figure img[src$="mini.png"]{max-width:436px}
 .key{display:flex;gap:20px;font-size:14px;flex-wrap:wrap}
 .key span:before{content:"";display:inline-block;width:12px;height:12px;background:var(--accent);margin-right:7px}
@@ -106,10 +109,14 @@ label{font-size:14px;padding-right:5px}
 <a class="cta" href="#install">Download Bloodson <span aria-hidden="true">↓</span></a>
 <small>macOS · Linux · Windows</small>
 </div>
-<div class="sleeve"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.png">
-<img src="docs/now-light.png" alt="Now Playing in the living room, with cover art, playback controls and the next six tracks">
-</picture></div>
+<div class="sleeve">
+<video id="film" width="1280" height="720" controls playsinline preload="none" poster="docs/bloodson-film.jpg" aria-label="Bloodson in 60 seconds, with original instrumental music">
+<source src="docs/bloodson.mp4" type="video/mp4">
+<track kind="captions" src="docs/bloodson.vtt" srclang="en" label="English">
+<a href="docs/bloodson.mp4">Watch the Bloodson film (MP4)</a>
+</video>
+<button type="button" class="watch" aria-controls="film" hidden><span aria-hidden="true">▶</span> Watch film · 1:00</button>
+</div>
 </section>
 <div class="band">
 <section id="features">
@@ -146,7 +153,8 @@ label{font-size:14px;padding-right:5px}
 <div><p class="tag">On the same Mac</p><h2>Memory, disk and CPU</h2>
 <p>Both apps played the same music on an Apple M5 Max running macOS 27.3 on 31 December 2026.</p>
 <p><strong>Memory wasn’t measured on equal terms.</strong> The official app had been open for 14 days and 20 hours, Bloodson for five minutes. There was no fresh start measurement for the official app.</p>
-<p class="note">Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak is Metal’s transient driver heap while rendering. Processor time is with the 1 Hz clock active while playing (0.003 s when idle or occluded). Each pair of bars has its own scale.</p></div>
+<p class="note">Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak is Metal’s transient driver heap while rendering. Processor time is with the 1 Hz clock active while playing (0.003 s when idle or occluded). Each pair of bars has its own scale.</p>
+<p><a class="comparison" href="docs/bloodson.mp4#t=40">Watch the comparison at 0:40</a></p></div>
 <div>
 <div class="key"><span>Bloodson 0.1</span><span>Sonos 17.2.5</span></div>
 <div class="metric">Memory<b style="--value:93/1840"><span class="sr">Bloodson </span>93 MB</b><b style="--value:1"><span class="sr">Sonos </span>1.8 GB</b></div>
@@ -177,6 +185,32 @@ brew install --cask bloodson</code></pre>
 <footer><p>Open source under <a href="https://github.com/roderik/bloodson/blob/main/LICENSE">MIT</a> · Written in <a href="https://github.com/anomalyco/blood">Blood</a></p>
 <p>Bloodson is independent. It is not made, endorsed or supported by Sonos, Inc.</p></footer>
 <script>
+const film = document.getElementById('film');
+const watch = document.querySelector('.watch');
+if (film.canPlayType('video/mp4')) {
+  film.controls = false;
+  watch.hidden = false;
+  const showControls = () => {
+    watch.hidden = true;
+    film.controls = true;
+  };
+  const playFilm = () => {
+    showControls();
+    film.focus({preventScroll: true});
+    film.play().catch(() => { /* Native controls remain available. */ });
+  };
+  watch.addEventListener('click', playFilm);
+  document.querySelector('.comparison').addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    film.scrollIntoView({block: 'center'});
+    film.currentTime = 40;
+    playFilm();
+  });
+  film.addEventListener('click', () => { if (!film.controls) playFilm(); });
+  film.addEventListener('play', showControls, {once: true});
+}
+
 const platform = navigator.userAgentData?.platform || navigator.platform;
 if (/Win/i.test(platform)) document.querySelector('#windows').checked = true;
 if (/Linux/i.test(platform)) document.querySelector('#linux').checked = true;
