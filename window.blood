@@ -7,6 +7,7 @@ namespace bloodson
 struct Lines {
     orders: std.sync.Channel<bloodson.worker.Order>
     asks: std.sync.Channel<bloodson.finder.Ask>
+    clerks: std.sync.Channel<bloodson.clerk.Ask>
     news: std.sync.Channel<bloodson.worker.News>
 }
 
@@ -107,7 +108,7 @@ priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
             }
             false
         }
-        .Queue | .Favorites | .Playlists | .Library => {
+        .Queue | .Favorites | .Playlists | .Library | .Services => {
             for it in s.items {
                 if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true }
             }
@@ -117,6 +118,7 @@ priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
             for it in s.found.songs { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
             for it in s.found.albums { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
             for it in s.found.stations { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } }
+            for h in s.more { for it in h.items { if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true } } }
             false
         }
         _ => false
@@ -280,7 +282,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             let was = s.panel
             bloodson.app.update(mut s, move msg)
             if find { cmds.focus(bloodson.view.find_id()) }
-            if (s.panel == .Save || s.panel == .Scene) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
+            if (s.panel == .Save || s.panel == .Scene || s.panel == .Rename) && was != s.panel { cmds.focus(bloodson.view.name_id()) }
             if s.panel == .Command && was != .Command { cmds.focus(bloodson.view.wish_id()) }
         },
     ) {
@@ -314,9 +316,11 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for o in s.outbox { let _ = l.orders.send(o.clone()) }
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.asks.send(.Update { ask: k.clone() }) }
+            for k in s.clerks { let _ = l.clerks.send(k.clone()) }
         }
         if lines is .None {
             for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate_all() }
+            for k in s.clerks.clone() { bloodson.demo.serve(mut s, k); r.invalidate_all() }
             bloodson.app.turn_cover(mut s)
             if s.art_url != s.now.track.art {
                 let url = s.now.track.art.clone()
@@ -328,6 +332,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         s.outbox.clear()
         s.asks.clear()
         s.keeps.clear()
+        s.clerks.clear()
         let .Some(l) = lines else { continue }
         let heard = false
         let had_banner = !s.update.is_empty() || !s.trouble.is_empty()

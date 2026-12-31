@@ -1,0 +1,7 @@
+/// Opens a web page in the person's own browser.
+namespace bloodson.browser
+
+pub shareable extern service BrowserSys {
+    /// Returns 1 when the browser started. Only `https` pages are opened.
+    fn browse(url: [u8]) -> u32 = "bloodson_browse"
+}

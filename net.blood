@@ -76,7 +76,7 @@ priv fn body_bytes(b: http.ClientBody) -> Vec<u8> {
     }
 }
 
-priv fn send_one(req: http.ClientRequest) -> (u16, Vec<u8>) needs { NetSys } fails { http.ClientError } {
+priv fn send_one(req: http.ClientRequest) -> (u16, http.ClientHeaders, Vec<u8>) needs { NetSys } fails { http.ClientError } {
     if !(std.os.target() is .MacOs) {
         fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: .Transport { detail: "MacClient is macOS-only" } }
     }
@@ -108,11 +108,16 @@ priv fn send_one(req: http.ClientRequest) -> (u16, Vec<u8>) needs { NetSys } fai
         out = Vec.filled(body_len, 0u8)
         NetSys.take(handle, mut out.items.slice_mut(0, body_len))
     }
-    (status.to_u16(), move out)
+    let headers = http.ClientHeaders.new()
+    if req.method == .Head {
+        if !out.is_empty() { let _ = try http.ClientHeaders.set(mut headers, "Location", std.text.from_utf8_lossy(out)) }
+        out = []
+    }
+    (status.to_u16(), move headers, move out)
 }
 
 priv fn store_open(store: std.sync.Shared<std.sync.Mutex<Store>>, req: http.ClientRequest) -> http.OpenedResponse needs { NetSys } fails { http.ClientError } {
-    let (status, body) = send_one(req)?
+    let (status, headers, body) = send_one(req)?
     let cap = http.next_client_issuer()
     let slot_id: u32 = 0u32
     let gen: u32 = 1u32
@@ -129,7 +134,7 @@ priv fn store_open(store: std.sync.Shared<std.sync.Mutex<Store>>, req: http.Clie
             st.slots.push(Slot { live: true, gen, method: req.method, url: req.url.clone(), body: move body, cursor: 0u64 })
         }
     })
-    http.OpenedResponse.new(status, http.ClientHeaders.new(), http.BodyHandle.mint(cap, slot_id, gen))
+    http.OpenedResponse.new(status, move headers, http.BodyHandle.mint(cap, slot_id, gen))
 }
 
 priv fn store_cap(store: std.sync.Shared<std.sync.Mutex<Store>>) -> http.BodyMintCap {
@@ -210,8 +215,8 @@ pub layer MacClient: http.Client needs { NetSys } {
         let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
         for req in reqs {
             let r = try {
-                let (status, body) = send_one(req)?
-                http.ClientResponse { status, headers: http.ClientHeaders.new(), body: move body, method: req.method, url: req.url.clone() }
+                let (status, headers, body) = send_one(req)?
+                http.ClientResponse { status, headers: move headers, body: move body, method: req.method, url: req.url.clone() }
             }
             out.push(move r)
         }

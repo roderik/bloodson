@@ -214,6 +214,20 @@ pub fn parse_didl(doc: str) -> Vec<Item> {
     items
 }
 
+/// The song and the artist in what a stream says about itself. Both are empty when it says nothing.
+pub fn stream_words(text: str) -> (str, str) {
+    // The player's own words while it connects.
+    if text.starts_with("ZPSTR_") { return ("", "") }
+    if !text.starts_with("TYPE=") { return (text.trim().clone(), "") }
+    let title = ""
+    let artist = ""
+    for part in text.split("|") {
+        if part.starts_with("TITLE ") { title = part[6..part.len()].trim().clone() }
+        if part.starts_with("ARTIST ") { artist = part[7..part.len()].trim().clone() }
+    }
+    if title.is_empty() { (artist, "") } else { (title, artist) }
+}
+
 /// Absolute address of an item's artwork; players serve most of it themselves.
 pub fn art_url(host: str, art: str) -> str {
     if art.is_empty() { "" } else if art.starts_with("/") { "http://$host:1400$art" } else { art.clone() }

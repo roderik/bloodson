@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <locale.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,4 +145,62 @@ uint32_t bloodson_start(const uint8_t *path, uint64_t n) {
     }
     waitpid(child, 0, 0);
     return 1;
+}
+
+// Opens a web page in the browser.
+uint32_t bloodson_browse(const uint8_t *url, uint64_t n) {
+    char page[4097];
+    if (n < 9 || n >= sizeof page || memcmp(url, "https://", 8)) return 0;
+    memcpy(page, url, n);
+    page[n] = 0;
+    pid_t child = fork();
+    if (child < 0) return 0;
+    if (child == 0) {
+        // A second fork, so that the browser is not left as a child of this program.
+        if (fork() == 0) { execlp("xdg-open", "xdg-open", page, (char *)NULL); _exit(127); }
+        _exit(0);
+    }
+    waitpid(child, NULL, 0);
+    return 1;
+}
+
+// Sign-ins of music services, in a file that only this account can read.
+static bool vault_path(const uint8_t *file, uint64_t n, char *out, size_t room) {
+    if (n == 0 || n + 5 > room) return false;
+    memcpy(out, file, n);
+    out[n] = 0;
+    return true;
+}
+
+uint32_t bloodson_vault_keep(const uint8_t *file, uint64_t fn, const uint8_t *secret, uint64_t n) {
+    char path[4096], fresh[4100];
+    if (!vault_path(file, fn, path, sizeof path)) return 0;
+    if (n == 0) return unlink(path) == 0 || errno == ENOENT;
+    snprintf(fresh, sizeof fresh, "%s.new", path);
+    unlink(fresh);
+    int fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return 0;
+    uint64_t done = 0;
+    while (done < n) {
+        ssize_t w = write(fd, secret + done, n - done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        done += (uint64_t)w;
+    }
+    bool ok = done == n && fsync(fd) == 0;
+    ok = close(fd) == 0 && ok && rename(fresh, path) == 0;
+    if (!ok) unlink(fresh);
+    return ok;
+}
+
+uint64_t bloodson_vault_read(const uint8_t *file, uint64_t fn, uint8_t *out, uint64_t room) {
+    char path[4096];
+    if (!vault_path(file, fn, path, sizeof path)) return UINT64_MAX;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : UINT64_MAX;
+    uint64_t n = 0;
+    ssize_t r = 0;
+    while (n < room && ((r = read(fd, out + n, room - n)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) n += (uint64_t)r;
+    close(fd);
+    return r < 0 || n == room ? UINT64_MAX : n;
 }

@@ -38,7 +38,7 @@ test "the play button pauses a playing room" {
 
 test "every page and panel draws in both appearances" {
     for dark in [true, false] {
-        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command"] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep"] {
             let s = bloodson.demo.state(page)
             s.look.dark = dark
             let scene = frame(s, 860.0, 560.0)
@@ -56,8 +56,10 @@ test "a window without speakers still draws" {
 test "the fields that get the keyboard exist" {
     let s = bloodson.demo.state("search")
     assert frame(s, 1080.0, 720.0).rect_of(find_id()).is_some()
-    s.panel = .Save
-    assert frame(s, 1080.0, 720.0).rect_of(name_id()).is_some()
+    for p in [bloodson.app.Panel.Save, .Rename, .Keep] {
+        s.panel = p
+        assert frame(s, 1080.0, 720.0).rect_of(name_id()).is_some()
+    }
 }
 
 priv fn press(mut s: bloodson.app.State, key: ui.KeyIn, mods: ui.Mods) {

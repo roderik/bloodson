@@ -26,9 +26,23 @@ Play, move, remove, play next, clear, or save the queue as a playlist. Drag a tr
   <img src="docs/queue-light.png" alt="The queue, with the actions of the selected track">
 </picture>
 
-### Search Apple Music and radio
+### Edit playlists and favorites
 
-Songs, albums and TuneIn stations in one search. Apple Music plays through the account that is already on your speakers, so Bloodson never asks you to sign in. What you saved from other services plays from Favorites and Playlists; searching inside those services is not built.
+Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
+
+### Search Apple Music, radio and the services you add
+
+Songs, albums and TuneIn stations in one search, with your own music folders when your speakers have any. Apple Music plays through the account that is already on your speakers.
+
+The Services page lists what your speakers support, in three kinds:
+
+| Kind | Examples | What you do |
+|---|---|---|
+| Open to everyone | SomaFM, Radio France, Hype Machine, Relisten | Press **Add**. The service is then on your speakers, for every app, and in the search. You can also play from it first |
+| With your own account | Spotify, TIDAL, Deezer | Add it once in the Sonos app, because speakers take such accounts only from there. What you saved from it then plays here. To search it, sign in on its own page |
+| Closed to other apps | YouTube Music, SoundCloud, Sonos Radio | Saved items play from Favorites and Playlists |
+
+Which services you added is kept on the speakers, so every computer with Bloodson shows the same. A sign-in stays on your computer: in the Keychain on a Mac, encrypted for your account on Windows, and in a file that only your account can read on Linux. **Sign out** removes it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
@@ -37,7 +51,7 @@ Songs, albums and TuneIn stations in one search. Apple Music plays through the a
 
 ### Control every room
 
-A volume for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
+A volume and a mute button for each room. Tick the rooms that should play together, read what will happen, then apply it. The room this window controls is outlined, and Bloodson never switches to another one by itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rooms-dark.png">
@@ -53,9 +67,28 @@ Press ⌘K, or Ctrl K, and write it: `jazz in the kitchen at 20`, `bedroom 12`, 
   <img src="docs/command-light.png" alt="The command field, with the words “harbor in the bedroom at 15” understood as playing a favorite">
 </picture>
 
+### Let scripts and agents do it
+
+The same program works without a window:
+
+```sh
+bloodson play jazz in the kitchen at 20
+bloodson search miles davis
+bloodson now
+bloodson help
+```
+
+`bloodson mcp` serves an agent over the Model Context Protocol. It can see what plays, search, play, add to the queue, and set the volume and the sleep timer. For Claude Code:
+
+```sh
+claude mcp add bloodson -- bloodson mcp
+```
+
+The Homebrew and the Linux install put `bloodson` on your path. In a downloaded Mac app it is `Bloodson.app/Contents/MacOS/Bloodson`. On Windows only `mcp` and output to a file or a pipe are shown.
+
 ### Set the whole evening with one click
 
-A scene keeps which rooms play together, how loud each one is, and what should play. Scenes stay on this computer.
+A scene keeps which rooms play together, how loud each one is, and what should play. A room that gets louder does so slowly. Scenes stay on this computer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/scenes-dark.png">
@@ -90,11 +123,11 @@ Both apps ran on the same Mac with the same music playing.
 |---|---:|---:|
 | Memory | **93 MB** | 1.8 GB |
 | Highest memory | **293 MB** | 2.0 GB |
-| Size on disk | **3.0 MB** | 130 MB |
+| Size on disk | **3.1 MB** | 130 MB |
 | Threads | **9** | 38 |
-| Processor time in 30 s | **0.026 s** | 0.084 s |
+| Processor time in 30 s | **0.030 s** | 0.095 s |
 
-<sub>Apple M5 Max, macOS 27.3, 31 December 2026. Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak reflects Metal’s transient driver heap while rendering, which drops back once calm. Processor time is measured with the 1 Hz clock active while playing (0.003 s when idle or behind another window). **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for five minutes. A fresh start of the official app was not measured.</sub>
+<sub>Apple M5 Max, macOS 27.3 with the firewall on (polling, no inbound port), 31 December 2026. Memory is the physical footprint after five minutes of playback (95 MB when idle); the peak reflects Metal’s transient driver heap while rendering, which drops back once calm. Processor time was measured side-by-side with the screen locked (pausing the 1 Hz seek-bar overlay, which adds ~0.023 s when visible; with the firewall off, UPnP events drop polling CPU to ~0.003 s). **The memory rows are not a like-for-like test:** the official app had been open for 14 days and 20 hours, Bloodson for five minutes. A fresh start of the official app was not measured.</sub>
 
 ## Install
 
@@ -145,6 +178,7 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 |---|---|---|
 | Apple | Search words, track numbers and your country | You search, or covers of Apple Music tracks load |
 | TuneIn | Search words | You search |
+| A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
 | GitHub | A request for the latest version | Every hour |
 
 ## Good to know

@@ -39,7 +39,7 @@ pub fn capture(name: str, coordinator: str, members: Vec<bloodson.model.Member>,
 }
 
 /// The orders that set the rooms up, and the room that leads. Rooms out of reach are left out; with
-/// none in reach there is nothing to do. Volumes go down before anything plays.
+/// none in reach there is nothing to do. Volumes go down before anything plays, and rise slowly.
 pub fn stage(x: Scene, groups: Vec<bloodson.model.Group>) -> Option<(bloodson.model.Member, Vec<bloodson.worker.Order>)> {
     let here: Vec<bloodson.model.Member> = []
     let out: Vec<bloodson.worker.Order> = []
@@ -47,7 +47,7 @@ pub fn stage(x: Scene, groups: Vec<bloodson.model.Group>) -> Option<(bloodson.mo
         for g in groups { for m in g.members {
             if m.uuid != x.rooms[i] { continue }
             here.push(m.clone())
-            if x.levels[i] is .Some(level) { out.push(.RoomVolume { member_host: m.host.clone(), level }) }
+            if x.levels[i] is .Some(level) { out.push(.Glide { member_host: m.host.clone(), level }) }
         } }
     }
     if here.is_empty() { return .None }

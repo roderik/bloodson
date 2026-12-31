@@ -20,6 +20,7 @@ cask "bloodson" do
   depends_on macos: ">= :sequoia"
 
   app "Bloodson.app"
+  binary "#{appdir}/Bloodson.app/Contents/MacOS/Bloodson", target: "bloodson"
 
   zap trash: [
     "~/Library/Application Support/Bloodson",

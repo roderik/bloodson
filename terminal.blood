@@ -1,0 +1,362 @@
+/// Bloodson without a window: `bloodson play jazz in the kitchen at 20` for people and scripts, and
+/// `bloodson mcp` for agents, which speaks the Model Context Protocol over standard input and output.
+namespace bloodson.terminal
+
+/// One thing to do. `what` are the words after the verb, without the room and the volume.
+@derive(Eq, Show)
+pub struct Request { pub verb: str = "", pub what: str = "", pub room: str = "", pub level: Option<u64> = .None }
+
+pub enum Error { Why { text: str } }
+
+priv const VERBS: [str; 18] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "mcp", "help"]
+
+/// Whether the first word after the program's name asks for this instead of the window.
+pub fn knows(word: str) -> bool {
+    for v in VERBS { if v == word { return true } }
+    word == "--help"
+}
+
+pub const HELP: str = "Controls the Sonos speakers on your network.
+
+  bloodson now                       what plays
+  bloodson rooms                     the rooms, and which play together
+  bloodson play                      go on with the music
+  bloodson play WORDS                a favorite, a playlist, your own music, a song or a station
+  bloodson play album WORDS          or: song WORDS, station WORDS
+  bloodson add WORDS                 put it at the end of the queue
+  bloodson search WORDS              what could be played
+  bloodson pause | next | previous | mute | unmute
+  bloodson volume 20
+  bloodson sleep 30                  stop after 30 minutes, 0 keeps playing
+  bloodson favorites | playlists | queue
+  bloodson mcp                       serve an agent over standard input and output
+
+End with `in ROOM` for one room and its group, and `play` also with `at 20` for the volume:
+  bloodson play jazz in the kitchen at 20
+Scripts better use `--room NAME` at the end: it fails when there is no such room.
+"
+
+/// Takes typed words apart. `in` only starts a room when `rooms` has it, so `alice in chains` stays whole.
+pub fn read(words: Vec<str>, rooms: Vec<str>) -> Request {
+    let out = Request {}
+    if words.is_empty() { return out }
+    out.verb = words[0].clone()
+    let rest: Vec<str> = []
+    let end = words.len()
+    // `--room NAME` at the end is always a room, also when there is none with that name.
+    if end >= 3 && words[end - 2] == "--room" { out.room = words[end - 1].clone(); end -= 2 }
+    for i in 1..end { for w in words[i].split(" ") { if !w.is_empty() { rest.push(w.clone()) } } }
+    let n = rest.len()
+    if n >= 2 && rest[n - 2] == "at" {
+        let number: Option<u64> = try std.num.parse_u64(rest[n - 1].replace("%", ""))
+        if number is .Some(level) { if level <= 100 { out.level = .Some(level); rest.truncate(n - 2) } }
+    }
+    for i in 0..rest.len() {
+        if !out.room.is_empty() || rest[i] != "in" || i + 1 >= rest.len() { continue }
+        let place = joined(rest, i + 1)
+        if place.starts_with("the ") { place = place[4..place.len()].clone() }
+        if place_in(rooms, place).is_some() { out.room = place; rest.truncate(i); break }
+    }
+    out.what = joined(rest, 0)
+    out
+}
+
+priv fn joined(words: Vec<str>, from: u64) -> str {
+    let out = ""
+    for i in from..words.len() { if !out.is_empty() { out.push(" ") }; out.push(words[i]) }
+    out
+}
+
+/// The room that `place` names: by its whole name, then by the start, then by any part.
+pub fn place_in(rooms: Vec<str>, place: str) -> Option<u64> {
+    let p = place.lower()
+    if p.is_empty() { return .None }
+    for i in 0..rooms.len() { if rooms[i].lower() == p { return .Some(i) } }
+    for i in 0..rooms.len() { if rooms[i].lower().starts_with(p) { return .Some(i) } }
+    for i in 0..rooms.len() { if rooms[i].lower().contains(p) { return .Some(i) } }
+    .None
+}
+
+/// What is needed to reach the speakers, kept between the requests of an agent.
+struct Link { seed: str = "", file: str = "", coordinator: str = "", country: str = "US" }
+
+priv fn why(text: str) -> Error { Error.Why { text: text.clone() } }
+
+priv fn homes(mut l: Link) -> Vec<bloodson.model.Group> needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { Error } {
+    if !l.seed.is_empty() { if (try bloodson.player.groups(l.seed)) is .Ok(gs) { if !gs.is_empty() { return gs.clone() } } }
+    let .Some(host) = bloodson.player.find() else { fail why("No speakers were found on this network.") }
+    l.seed = host.clone()
+    bloodson.memory.save(l.file, host)
+    bloodson.player.groups(host) catch { e => fail why(e.text()) }
+}
+
+priv fn names(gs: Vec<bloodson.model.Group>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in gs { for m in g.members { out.push(m.name.clone()) } }
+    out
+}
+
+/// The group a request is about: the room it names, the group chosen last in the window, or the only one that plays.
+priv fn group_of(l: Link, gs: Vec<bloodson.model.Group>, room: str) -> bloodson.model.Group needs { http.Client } fails { Error } {
+    if !room.is_empty() {
+        let .Some(at) = place_in(names(gs), room) else { fail why("There is no room “$room”. Rooms: ${listed(names(gs))}.") }
+        let n: u64 = 0
+        for g in gs { for _ in g.members { if n == at { return g.clone() }; n += 1 } }
+    }
+    if gs.len() == 1 { return gs[0].clone() }
+    for g in gs { if g.coordinator == l.coordinator { return g.clone() } }
+    let on: Vec<bloodson.model.Group> = []
+    for g in gs { if (try bloodson.player.now(g.host)) is .Ok(n) { if n.state == .Playing { on.push(g.clone()) } } }
+    if on.len() == 1 { return on[0].clone() }
+    fail why("Say which room, such as `in ${names(gs)[0]}`. Rooms: ${listed(names(gs))}.")
+}
+
+priv fn listed(all: Vec<str>) -> str {
+    let out = ""
+    for x in all { if !out.is_empty() { out.push(", ") }; out.push(x) }
+    out
+}
+
+priv fn line(it: bloodson.model.Item) -> str { if it.artist.is_empty() { it.title.clone() } else { "${it.title}, ${it.artist}" } }
+
+priv fn block(items: Vec<bloodson.model.Item>, none: str) -> str {
+    if items.is_empty() { return none.clone() }
+    let out = ""
+    for it in items { if !out.is_empty() { out.push("\n") }; out.push(line(it)) }
+    out
+}
+
+/// Carries out one request and says what happened.
+priv fn obey(mut l: Link, r: Request) -> str needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { Error } {
+    let gs = homes(mut l)?
+    if r.verb == "rooms" {
+        let out = ""
+        for g in gs {
+            let own: Vec<str> = []
+            for m in g.members { own.push("${m.name}${if (try bloodson.player.room_volume(m.host)) is .Ok(v) { " (volume $v)" } else { "" }}") }
+            if !out.is_empty() { out.push("\n") }
+            out.push(listed(own))
+        }
+        return out
+    }
+    let g = group_of(l, gs, r.room)?
+    act(l, g, r) catch {
+        Error.Why { text } => fail why(text)
+        bloodson.player.Error.Unreachable => fail why(bloodson.player.Error.Unreachable.text())
+        bloodson.player.Error.Refused { code } => fail why(bloodson.player.Error.Refused { code }.text())
+    }
+}
+
+priv fn act(l: Link, g: bloodson.model.Group, r: Request) -> str needs { http.Client } fails { Error, bloodson.player.Error } {
+    let h = g.host.clone()
+    let place = g.label()
+    match r.verb {
+        "now" => {
+            let n = bloodson.player.now(h)?
+            let state = match n.state { .Playing => "Playing", .Paused => "Paused", .Busy => "Starting", .Stopped => "Stopped" }
+            if n.track.title.is_empty() { return "$state in $place, volume ${n.volume}" }
+            let time = if n.track.seconds > 0 { "\n${bloodson.model.clock(n.elapsed)} of ${bloodson.model.clock(n.track.seconds)}" } else { "" }
+            "$state in $place, volume ${n.volume}${if n.muted { ", muted" } else { "" }}\n${line(n.track)}$time"
+        }
+        "favorites" => block(bloodson.player.browse(h, "FV:2", 0, 200)?.items, "No favorites yet.")
+        "playlists" => block(bloodson.player.browse(h, "SQ:", 0, 200)?.items, "No playlists yet.")
+        "queue" => block(bloodson.player.browse(h, "Q:0", 0, 200)?.items, "The queue is empty.")
+        "pause" => { bloodson.control.pause(h)?; "Paused in $place" }
+        "resume" => { bloodson.control.play(h)?; "Playing in $place" }
+        "next" => { bloodson.control.next(h)?; "Next track in $place" }
+        "previous" => { bloodson.control.previous(h)?; "Previous track in $place" }
+        "mute" => { bloodson.control.set_mute(h, true)?; "Muted $place" }
+        "unmute" => { bloodson.control.set_mute(h, false)?; "$place is no longer muted" }
+        "volume" => {
+            let level = r.level ?? number(r.what, 100)?
+            bloodson.control.set_volume(h, level)?
+            "Volume $level in $place"
+        }
+        "sleep" => {
+            let minutes = number(r.what, 720)?
+            bloodson.control.sleep_after(h, minutes * 60)?
+            if minutes == 0 { "No sleep timer in $place" } else { "The music in $place stops after $minutes minutes" }
+        }
+        "search" => {
+            let all = matches(l, h, r.what, 5)?
+            let out = ""
+            for m in all { if !out.is_empty() { out.push("\n") }; out.push("${m.0}: ${line(m.1)}") }
+            if out.is_empty() { "Nothing found for “${r.what}”." } else { out }
+        }
+        "play" | "add" => {
+            if r.level is .Some(level) { bloodson.control.set_volume(h, level)? }
+            if r.what.is_empty() {
+                if r.verb == "add" { fail why("Say what to add.") }
+                bloodson.control.play(h)?
+                return "Playing in $place"
+            }
+            for m in matches(l, h, r.what, 1)? {
+                let it = bloodson.catalog.whole(m.1)
+                if r.verb == "play" { bloodson.control.play_item(h, g.coordinator, it)?; return "Playing ${line(it)} (${m.0}) in $place" }
+                if bloodson.control.is_stream(it.uri) { continue }
+                let _ = bloodson.control.enqueue(h, it, 0)?
+                return "Added ${line(it)} (${m.0}) to the queue in $place"
+            }
+            fail why("Nothing found for “${r.what}”.")
+        }
+        _ => fail why("Unknown command “${r.verb}”.")
+    }
+}
+
+priv fn number(text: str, top: u64) -> u64 fails { Error } {
+    let n = std.num.parse_u64(text.replace("%", "").trim()) catch { _ => fail why("Say a number from 0 to $top.") }
+    if n > top { fail why("Say a number from 0 to $top.") }
+    n
+}
+
+/// Splits `album blue` into the kind and the words. Without a kind everything is searched.
+pub fn kind_of(what: str) -> (str, str) {
+    for k in ["album", "song", "station"] { if what.starts_with("$k ") { return (k.clone(), what[k.len() + 1..what.len()].trim().clone()) } }
+    ("", what.trim().clone())
+}
+
+/// What the words may mean, best first: the household's own things before the catalogs. Up to `each` per kind.
+priv fn matches(l: Link, h: str, what: str, each: u64) -> Vec<(str, bloodson.model.Item)> needs { http.Client } fails { Error, bloodson.player.Error } {
+    let (kind, term) = kind_of(what)
+    if term.is_empty() { fail why("Say what to look for.") }
+    let out: Vec<(str, bloodson.model.Item)> = []
+    let favorites = bloodson.player.browse(h, "FV:2", 0, 200)?.items
+    if kind.is_empty() {
+        take(mut out, "favorite", favorites, term, each)
+        take(mut out, "playlist", bloodson.player.browse(h, "SQ:", 0, 200)?.items, term, each)
+        take(mut out, "your library", bloodson.player.in_library(h, term), "", each)
+    }
+    // The catalog's entries play with the account that the speakers already use.
+    let sn = ""
+    for it in bloodson.player.browse(h, "Q:0", 0, 100)?.items { if sn.is_empty() { sn = bloodson.catalog.account_in(it.uri, bloodson.catalog.APPLE) ?? "" } }
+    for it in favorites { if sn.is_empty() { sn = bloodson.catalog.account_in(it.uri, bloodson.catalog.APPLE) ?? "" } }
+    let found = bloodson.catalog.search(term, l.country, sn)
+    if !sn.is_empty() {
+        if kind != "album" && kind != "station" { take(mut out, "song", found.songs, "", each) }
+        if kind != "song" && kind != "station" { take(mut out, "album", found.albums, "", each) }
+    }
+    if kind.is_empty() || kind == "station" { take(mut out, "station", found.stations, "", each) }
+    out
+}
+
+/// Adds the playable entries whose title has a word that starts with `term`. No term takes all.
+priv fn take(mut out: Vec<(str, bloodson.model.Item)>, kind: str, items: Vec<bloodson.model.Item>, term: str, each: u64) {
+    let t = term.lower()
+    let n: u64 = 0
+    for it in items {
+        let title = it.title.lower()
+        if n == each || it.uri.is_empty() || !(t.is_empty() || title.starts_with(t) || title.contains(" $t")) { continue }
+        out.push((kind.clone(), it.clone()))
+        n += 1
+    }
+}
+
+priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
+    let l = Link { seed: bloodson.memory.load(file), file: file.clone(), country: country.clone() }
+    if bloodson.cache.recall(cache) is .Some(last) { l.coordinator = last.coordinator.clone() }
+    l
+}
+
+pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
+    let l = link(file, cache, country)
+    if args[0] == "mcp" { serve(mut l); return 0 }
+    let r = try {
+        let gs = homes(mut l)?
+        let r = read(args, names(gs))
+        if r.verb == "resume" || r.verb == "play" && r.what.is_empty() && r.level.is_none() { r.verb = "resume" }
+        obey(mut l, r)?
+    }
+    match r {
+        .Ok(text) => { let _ = try std.sys.Stdio.write_out("$text\n"); 0 }
+        .Err(.Why { text }) => { std.sys.Stdio.eprintln(text); 1 }
+    }
+}
+
+// Agents
+
+priv const TOOLS: str = r#"[
+{"name":"now","description":"What plays in a room, the position and the volume.","inputSchema":{"type":"object","properties":{"room":{"type":"string","description":"Name of a room. Leave out for the group used last."}}},"annotations":{"readOnlyHint":true}},
+{"name":"rooms","description":"All rooms with their volume. Rooms on one line play together.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
+{"name":"list","description":"Lists the favorites, the playlists or the queue.","inputSchema":{"type":"object","properties":{"what":{"type":"string","enum":["favorites","playlists","queue"]},"room":{"type":"string"}},"required":["what"]},"annotations":{"readOnlyHint":true}},
+{"name":"search","description":"Finds favorites, playlists, own music, Apple Music songs and albums, and radio stations. Changes nothing.","inputSchema":{"type":"object","properties":{"what":{"type":"string"},"room":{"type":"string"}},"required":["what"]},"annotations":{"readOnlyHint":true}},
+{"name":"play","description":"Plays the best match for some words. Start them with 'song ', 'album ' or 'station ' to choose the kind. People in the room hear this at once.","inputSchema":{"type":"object","properties":{"what":{"type":"string"},"room":{"type":"string"},"volume":{"type":"integer","minimum":0,"maximum":100,"description":"Leave out to keep the volume."}},"required":["what"]}},
+{"name":"add","description":"Puts the best match for some words at the end of the queue.","inputSchema":{"type":"object","properties":{"what":{"type":"string"},"room":{"type":"string"}},"required":["what"]}},
+{"name":"control","description":"Pauses or resumes the music, changes the track, or mutes.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["pause","resume","next","previous","mute","unmute"]},"room":{"type":"string"}},"required":["action"]}},
+{"name":"volume","description":"Sets the volume of a room and the rooms that play along. 15 to 30 is usual; ask before you go higher.","inputSchema":{"type":"object","properties":{"level":{"type":"integer","minimum":0,"maximum":100},"room":{"type":"string"}},"required":["level"]}},
+{"name":"sleep","description":"Stops the music after some minutes. 0 takes the timer away.","inputSchema":{"type":"object","properties":{"minutes":{"type":"integer","minimum":0,"maximum":720},"room":{"type":"string"}},"required":["minutes"]}}
+]"#
+
+priv fn word(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.as_u64() is .Some(n) { return "$n" }
+    x.as_str() ?? ""
+}
+
+/// The request behind a tool call, or none for a tool that does not exist.
+pub fn request_of(tool: str, args: std.json.Value) -> Option<Request> {
+    let r = Request { verb: tool.clone(), what: word(args, "what"), room: word(args, "room") }
+    match tool {
+        "now" | "rooms" | "search" | "add" => {}
+        "play" => { if r.what.trim().is_empty() { r.verb = "resume" }; r.level = try std.num.parse_u64(word(args, "volume")) }
+        "list" => { r.verb = word(args, "what"); r.what = ""; if r.verb != "favorites" && r.verb != "playlists" && r.verb != "queue" { return .None } }
+        "control" => {
+            r.verb = word(args, "action")
+            match r.verb { "pause" | "resume" | "next" | "previous" | "mute" | "unmute" => {}, _ => return .None }
+        }
+        "volume" => r.what = word(args, "level")
+        "sleep" => r.what = word(args, "minutes")
+        _ => return .None
+    }
+    .Some(r)
+}
+
+priv fn result(id: str, body: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$body}\n" }
+
+priv fn failed(id: str, code: i64, text: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(text)}}}\n" }
+
+priv fn said(text: str, bad: bool) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}" }
+
+/// The answer to one line. Nothing for a notification.
+priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+    let v = std.json.decode_value_bytes(std.bytes.of_str(text), 32) catch { _ => return failed("null", -32700, "This is not JSON.") }
+    let .Some(given) = v.get_view("id") else { return "" }
+    let id = given.encode()
+    let params = v.get("params") catch { _ => std.json.Value.Null }
+    match word(v, "method") {
+        "initialize" => {
+            let version = word(params, "protocolVersion")
+            if version.is_empty() { version = "2025-06-18" }
+            result(id, "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"bloodson\",\"version\":${std.json.encode(bloodson.version.current())}}}")
+        }
+        "ping" => result(id, "{}")
+        "tools/list" => result(id, "{\"tools\":${TOOLS.replace("\n", "")}}")
+        "tools/call" => {
+            let args = params.get("arguments") catch { _ => std.json.Value.Null }
+            let .Some(r) = request_of(word(params, "name"), args) else { return failed(id, -32602, "There is no such tool or action.") }
+            let done = try obey(mut l, r)
+            match done { .Ok(text) => result(id, said(text, false)), .Err(.Why { text }) => result(id, said(text, true)) }
+        }
+        _ => failed(id, -32601, "Unknown method.")
+    }
+}
+
+/// The longest line taken from an agent.
+priv const LINE_MAX: u64 = 1_048_576
+
+priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let held: Vec<u8> = []
+    loop {
+        let more = std.bytes.Bytes.new()
+        let n = std.sys.Stdio.read_in_max(mut more, 65536) catch { _ => return }
+        if n == 0 { return }
+        for b in more.view_of() {
+            if b != 10 { if held.len() < LINE_MAX { held.push(b) }; continue }
+            let text = std.text.from_utf8_lossy(held).trim().clone()
+            held = []
+            if text.is_empty() { continue }
+            let reply = answer(mut l, text)
+            if !reply.is_empty() { let _ = std.sys.Stdio.write_out(reply) catch { _ => return } }
+        }
+    }
+}

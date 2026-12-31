@@ -225,7 +225,7 @@ test "moving rows keeps the marker on the playing track" {
 
 test "queue edits do nothing in another list" {
     let s = home()
-    s.section = .Favorites
+    s.section = .Library
     s.items = [bloodson.model.Item { title: "a", uri: "u" }]
     update(mut s, .RemoveRow(0))
     assert s.items.len() == 1 && s.outbox.is_empty()
@@ -384,4 +384,135 @@ test "undoing a group sends the joined room home and brings the others back" {
         if o is .Leave { member_host: "10.0.0.3", .. } { leaves += 1 }
     }
     assert joins == 1 && leaves == 1
+}
+
+priv fn offered() -> State {
+    let s = bloodson.demo.state("services")
+    s.outbox.clear()
+    s
+}
+
+test "an open service opens at once and its folders open with one click" {
+    let s = offered()
+    update(mut s, .OpenService(9001))
+    assert s.section == .Services && s.list_id() == "svc:9001:root" && s.loading
+    assert s.clerks.len() == 1 && s.clerks[0] is .Open { id: "svc:9001:root", .. } && s.outbox.is_empty()
+    let host = s.host.clone()
+    hear(mut s, .List { host, id: "svc:9001:root", items: [bloodson.model.Item { id: "a:b", title: "Mixes", container: true }], total: 1 })
+    update(mut s, .Click(0))
+    assert s.list_id() == "svc:9001:a:b" && s.list_title() == "Mixes"
+    update(mut s, .Back)
+    update(mut s, .Back)
+    assert s.path.is_empty() && !s.loading && s.outbox.is_empty()
+}
+
+test "a service without a sign-in cannot be opened, and signing in goes to the browser" {
+    let s = offered()
+    update(mut s, .OpenService(9007))
+    assert s.path.is_empty()
+    update(mut s, .SignIn(9007))
+    assert s.signing == 9007 && s.clerks[0] is .SignIn { id: 9007 }
+    hear(mut s, .SignIn { id: 9007, code: "AB12" })
+    assert s.sign_code == "AB12"
+    hear(mut s, .SignIn { id: 0, code: "" })
+    assert s.signing == 0
+}
+
+test "a search asks the chosen services and shows only answers to the newest words" {
+    let s = offered()
+    s.accounts = [(9005, "4")]
+    update(mut s, .Find("moon"))
+    assert s.more.is_empty() && s.asking && s.clerks[0] is .Search { term: "moon", .. }
+    assert s.outbox.len() == 1 && s.outbox[0] is .FindOwn { .. }
+    s.outbox.clear()
+    hear(mut s, .Hits { term: "sun", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music" } })
+    assert s.more.is_empty()
+    hear(mut s, .Hits { term: "moon", hits: bloodson.services.Hits { id: 9005, name: "Lumen Music", items: [bloodson.model.Item { id: "artist/3", title: "Moon", container: true }] } })
+    hear(mut s, .Searched { term: "moon" })
+    assert s.more.len() == 1 && !s.asking
+    update(mut s, .PlayFound(.More(0), 0))
+    assert s.section == .Services && s.list_id() == "svc:9005:artist/3" && s.path.len() == 2 && s.outbox.is_empty()
+}
+
+test "account numbers are learned from addresses" {
+    assert account_of("x-sonosapi-hls-static:a%3a1?sid=174&flags=8232&sn=4") == .Some((174, "4"))
+    assert account_of("x-sonosapi-stream:s1?sid=254&flags=8224&sn=0").is_none() && account_of("x-file-cifs://nas/a.flac").is_none()
+}
+
+test "adding a service goes to the speakers, one at a time" {
+    let s = offered()
+    update(mut s, .AddService(9001))
+    update(mut s, .AddService(9003))
+    assert s.clerks.len() == 1 && s.clerks[0] is .Add { id: 9001 } && s.changing == 9001
+    let all = s.services.clone()
+    hear(mut s, .Services { all, signed: [], added: [9001] })
+    assert s.changing == 0 && s.added == [9001]
+    update(mut s, .RemoveService(9001))
+    assert s.clerks[1] is .Remove { id: 9001 }
+}
+
+priv fn listed() -> State {
+    let s = home()
+    update(mut s, .Show(.Playlists))
+    hear(mut s, .List { host: "10.0.0.1", id: "SQ:", items: [bloodson.model.Item { id: "SQ:7", title: "Late", uri: "file:///x#7", container: true }], total: 1 })
+    update(mut s, .Click(0))
+    hear(mut s, .List { host: "10.0.0.1", id: "SQ:7", items: [song("1"), song("2"), song("3")], total: 3 })
+    s.outbox.clear()
+    s
+}
+
+test "a playlist opens, and its songs move and go with a way back" {
+    let s = listed()
+    assert s.playlist() == "SQ:7" && s.list_title() == "Late"
+    update(mut s, .MoveRow(0, 2))
+    assert s.outbox[0] is .Shift { from: 0, to: .Some(2), .. } && s.items[2].title == "1" && s.now.index == 0
+    update(mut s, .RemoveRow(1))
+    assert s.outbox[1] is .Shift { from: 1, to: .None, .. } && s.items.len() == 2
+    assert s.undo.orders[0] is .Relist { at: 1, .. }
+}
+
+test "a playlist is renamed and deleted" {
+    let s = listed()
+    update(mut s, .AskRename)
+    assert s.panel == .Rename && s.name.value == "Late"
+    s.name.set("Later")
+    update(mut s, .RenameList)
+    assert s.outbox[0] is .RenameList { .. } && s.list_title() == "Later" && s.panel == .None
+    update(mut s, .Toggle(.DropList))
+    update(mut s, .DropList)
+    assert s.outbox[1] is .Drop { .. } && s.path.is_empty()
+}
+
+test "a song goes into a playlist or the favorites, radio only into the favorites" {
+    let s = home()
+    update(mut s, .Show(.Queue))
+    hear(mut s, .List { host: "10.0.0.1", id: "Q:0", items: [song("1"), bloodson.model.Item { title: "r", uri: "x-sonosapi-stream:1?sid=254" }], total: 2 })
+    hear(mut s, .Playlists { list: [bloodson.model.Item { id: "SQ:7", title: "Late" }] })
+    s.outbox.clear()
+    update(mut s, .KeepRow(0))
+    assert s.panel == .Keep
+    update(mut s, .KeepIn(0))
+    let .KeepIn { id, name, item } = s.outbox[2] else { assert false; return }
+    assert id == "SQ:7" && name == "Late" && item.title == "1" && s.panel == .None
+    update(mut s, .KeepRow(1))
+    s.name.set("New")
+    update(mut s, .KeepNew)
+    assert s.panel == .Keep
+    s.outbox.clear()
+    update(mut s, .Star)
+    assert s.outbox[0] is .Star { .. }
+    hear(mut s, .Favorites { list: [bloodson.model.Item { id: "FV:2/9", title: "r", uri: "x-sonosapi-stream:1?sid=254" }] })
+    update(mut s, .KeepRow(1))
+    s.outbox.clear()
+    update(mut s, .Star)
+    assert s.outbox[0] is .Drop { .. } && s.undo.can()
+}
+
+test "one room is muted and the others play on" {
+    let s = home()
+    hear(mut s, .Levels { levels: [bloodson.worker.Level { uuid: "RINCON_1", volume: 5 }, bloodson.worker.Level { uuid: "RINCON_2", volume: 5 }] })
+    update(mut s, .MuteRoom(1))
+    assert s.outbox[0] is .MuteRoom { member_host: "10.0.0.2", on: true } && s.quiet("RINCON_2") && !s.quiet("RINCON_1")
+    update(mut s, .MuteRoom(1))
+    assert s.outbox[1] is .MuteRoom { on: false, .. }
 }

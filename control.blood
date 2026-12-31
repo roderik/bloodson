@@ -49,6 +49,7 @@ pub fn play_queue(host: str, coordinator: str, position: u64) needs { http.Clien
 
 /// Sources that play on their own instead of from the queue.
 pub fn is_stream(uri: str) -> bool {
+    if bloodson.services.opened(uri) is .Some((_, kind, _)) { return kind != "track" }
     for p in ["x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "x-rincon-mp3radio:", "x-rincon-stream:", "hls-radio:"] {
         if uri.starts_with(p) { return true }
     }
@@ -60,7 +61,12 @@ pub fn is_stream(uri: str) -> bool {
 pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {
     if is_stream(item.uri) {
         set_source(host, item.uri, item.meta)?
-        play(host)?
+        let r = try play(host)
+        if r is .Err(e) {
+            // A player answers only once a slow station sends; it is on its way then.
+            let busy = e is .Unreachable && (bloodson.player.connecting(host) catch { _ => false })
+            if !busy { fail e }
+        }
         return
     }
     let first = enqueue(host, item, 0)?
@@ -119,6 +125,64 @@ pub fn refill(host: str, id: str) needs { http.Client } fails { bloodson.player.
     let _ = enqueue(host, bloodson.model.Item { uri: "file:///jffs/settings/savedqueues.rsq#${id.replace("SQ:", "")}" }, 0)?
 }
 
+/// The number that means the end of a playlist.
+priv const LAST: str = "4294967295"
+
+/// Starts a playlist with `item` in it and returns its id.
+pub fn new_list(host: str, title: str, item: bloodson.model.Item) -> str needs { http.Client } fails { bloodson.player.Error } {
+    let doc = bloodson.player.call(host, .Transport, "CreateSavedQueue", [
+        bloodson.soap.arg("InstanceID", "0"), bloodson.soap.arg("Title", title), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta),
+    ])?
+    bloodson.soap.field(doc, "AssignedObjectID") ?? ""
+}
+
+/// Adds an entry to the playlist `id` at the 0-based `at`, or at the end.
+pub fn add_to_list(host: str, id: str, item: bloodson.model.Item, at: Option<u64>) needs { http.Client } fails { bloodson.player.Error } {
+    let version = bloodson.player.browse(host, id, 0, 1)?.version
+    run(host, .Transport, "AddURIToSavedQueue", [
+        bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("UpdateID", "$version"), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta)
+        bloodson.soap.arg("AddAtIndex", if at is .Some(n) { "$n" } else { LAST.clone() }),
+    ])?
+}
+
+/// Moves the entry at the 0-based `from` of the playlist `id` to `to`, or takes it out when `to` is none.
+/// Does nothing and returns false when `uri` is no longer there. `version` in the answer of the player
+/// keeps a change made meanwhile by somebody else from being mixed up with this one.
+pub fn change_list(host: str, id: str, from: u64, to: Option<u64>, uri: str) -> bool needs { http.Client } fails { bloodson.player.Error } {
+    let there = bloodson.player.browse(host, id, from, 1)?
+    if there.items.len() != 1 || there.items[0].uri != uri { return false }
+    run(host, .Transport, "ReorderTracksInSavedQueue", [
+        bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("UpdateID", "${there.version}"), bloodson.soap.arg("TrackList", "$from")
+        bloodson.soap.arg("NewPositionList", if to is .Some(n) { "$n" } else { "" }),
+    ])?
+    true
+}
+
+/// Commas separate values in this call, so the ones in a name are marked.
+priv fn title_tag(name: str) -> str { "<dc:title>${bloodson.catalog.escaped(name).replace("\\", "\\\\").replace(",", "\\,")}</dc:title>" }
+
+pub fn rename_list(host: str, id: str, was: str, name: str) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = bloodson.player.call(host, .Content, "UpdateObject", [bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("CurrentTagValue", title_tag(was)), bloodson.soap.arg("NewTagValue", title_tag(name))])?
+}
+
+/// What a favorite looks like to the players.
+pub fn favorite(item: bloodson.model.Item) -> str {
+    let scheme = item.uri[0..(item.uri.find(":") catch { _ => 0 })].clone()
+    let ns = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\""
+    "<DIDL-Lite $ns><item id=\"\" parentID=\"FV:2\" restricted=\"false\"><dc:title>${bloodson.catalog.escaped(item.title)}</dc:title><upnp:class>object.itemobject.item.sonos-favorite</upnp:class><upnp:albumArtURI>${bloodson.catalog.escaped(item.art)}</upnp:albumArtURI><r:type>instantPlay</r:type><r:description>${bloodson.catalog.escaped(item.artist)}</r:description><res protocolInfo=\"$scheme:*:*:*\">${bloodson.catalog.escaped(item.uri)}</res><r:resMD>${bloodson.catalog.escaped(item.meta)}</r:resMD></item></DIDL-Lite>"
+}
+
+pub fn star(host: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {
+    let r = try bloodson.player.call(host, .Content, "CreateObject", [bloodson.soap.arg("ContainerID", "FV:2"), bloodson.soap.arg("Elements", favorite(item))])
+    match r {
+        .Ok(_) => {}
+        // It is a favorite already.
+        .Err(.Refused { code: 803 }) => {}
+        .Err(e) => fail e
+    }
+}
+
+/// Deletes a playlist or a favorite.
 pub fn drop_playlist(host: str, id: str) needs { http.Client } fails { bloodson.player.Error } {
     let _ = bloodson.player.call(host, .Content, "DestroyObject", [bloodson.soap.arg("ObjectID", id)])?
 }
@@ -137,6 +201,20 @@ pub fn set_crossfade(host: str, on: bool) needs { http.Client } fails { bloodson
 pub fn set_room_volume(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
     let v = std.num.min(level, 100)
     run(member_host, .Rendering, "SetVolume", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredVolume", "$v")])?
+}
+
+pub fn mute_room(member_host: str, on: bool) needs { http.Client } fails { bloodson.player.Error } {
+    run(member_host, .Rendering, "SetMute", [bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("DesiredMute", flag(on))])?
+}
+
+/// Brings a room to `level`: at once when that is lower, and rising about one step a second when it is higher.
+pub fn glide(member_host: str, level: u64) needs { http.Client } fails { bloodson.player.Error } {
+    let v = std.num.min(level, 100)
+    if bloodson.player.room_volume(member_host)? >= v { set_room_volume(member_host, v)?; return }
+    run(member_host, .Rendering, "RampToVolume", [
+        bloodson.soap.arg("Channel", "Master"), bloodson.soap.arg("RampType", "SLEEP_TIMER_RAMP_TYPE"), bloodson.soap.arg("DesiredVolume", "$v")
+        bloodson.soap.arg("ResetVolumeAfter", "0"), bloodson.soap.arg("ProgramURI", ""),
+    ])?
 }
 
 pub fn set_bass(member_host: str, level: i64) needs { http.Client } fails { bloodson.player.Error } {

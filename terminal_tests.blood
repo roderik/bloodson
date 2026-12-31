@@ -1,0 +1,42 @@
+namespace bloodson.terminal
+
+priv const ROOMS: [str; 3] = ["Living room", "Kitchen", "Bedroom"]
+
+priv fn typed(text: str) -> Request {
+    let rooms: Vec<str> = []
+    for r in ROOMS { rooms.push(r.clone()) }
+    read(text.split(" "), rooms)
+}
+
+test "words become a request" {
+    assert typed("play jazz in the kitchen at 20") == Request { verb: "play", what: "jazz", room: "kitchen", level: .Some(20) }
+    assert typed("volume 20 in living") == Request { verb: "volume", what: "20", room: "living" }
+}
+
+test "names with in and at stay whole" {
+    assert typed("play alice in chains").what == "alice in chains"
+    assert typed("play adele 21") == Request { verb: "play", what: "adele 21" }
+    assert typed("play panic at the disco").what == "panic at the disco"
+}
+
+test "--room is a room even when nobody has it" {
+    let rooms: Vec<str> = ["Kitchen"]
+    assert read(["play", "songs in the attic", "--room", "Attic"], rooms) == Request { verb: "play", what: "songs in the attic", room: "Attic" }
+}
+
+test "a room is found by its name, its start or a part" {
+    let rooms: Vec<str> = ["Bedroom two", "Bedroom", "Kitchen"]
+    assert place_in(rooms, "bedroom") == .Some(1) && place_in(rooms, "kit") == .Some(2) && place_in(rooms, "two") == .Some(0) && place_in(rooms, "attic").is_none()
+}
+
+test "tool calls become requests, and unknown ones do not" {
+    let args = std.json.decode_value_bytes(std.bytes.of_str("{\"action\":\"pause\",\"room\":\"Kitchen\",\"level\":12}"), 8)?
+    assert request_of("control", args) == .Some(Request { verb: "pause", room: "Kitchen" })
+    assert request_of("volume", args) == .Some(Request { verb: "volume", what: "12", room: "Kitchen" })
+    assert request_of("list", args).is_none() && request_of("reboot", args).is_none()
+}
+
+test "the list of tools is JSON" {
+    let v = std.json.decode_value_bytes(std.bytes.of_str(TOOLS), 16)?
+    assert v.len() == 9
+}

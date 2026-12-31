@@ -17,7 +17,7 @@ test "a scene joins who is missing and sends the others off" {
     let x = Scene { name: "s", rooms: ["A", "C"], levels: [.Some(20), .Some(10)] }
     let .Some((lead, orders)) = stage(x, [group("A", ["A", "B"]), group("C", ["C"])]) else { assert false; return }
     assert lead.uuid == "A" && orders.len() == 4
-    assert orders[0] is .RoomVolume { member_host: "hA", level: 20 }
+    assert orders[0] is .Glide { member_host: "hA", level: 20 }
     assert orders[2] is .Leave { member_host: "hB", .. }
     assert orders[3] is .Join { member_host: "hC", coordinator: "A" }
 }

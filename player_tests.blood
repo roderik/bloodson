@@ -26,3 +26,18 @@ test "only home networks are swept" {
     assert neighbors(std.sys.Ipv4Addr.parse("172.32.0.4")?).is_empty()
     assert neighbors(std.sys.Ipv4Addr.parse("172.20.0.4")?).len() == 253
 }
+
+test "a station shows its song, or its name, but never its address" {
+    let t = bloodson.model.Item { title: "groovesalad-128-aac", uri: "aac://http://ice2.test/groovesalad-128-aac" }
+    name_station(mut t, "Groove Salad")
+    assert t.title == "Groove Salad"
+    t = bloodson.model.Item { title: "p1.m3u8", uri: "hls-radio://https://a.test/p1.m3u8", stream: "TYPE=SNG|TITLE Vinter|ARTIST P1|ALBUM " }
+    name_station(mut t, "P1")
+    assert t.title == "Vinter" && t.artist == "P1"
+    t = bloodson.model.Item { title: "hifi.aac?id=1", uri: "aac://https://a.test/hifi.aac?id=1", stream: "hifi.aac" }
+    name_station(mut t, "France Inter")
+    assert t.title == "France Inter"
+    t = bloodson.model.Item { title: "x", uri: "a://b/x", stream: "ZPSTR_CONNECTING" }
+    name_station(mut t, "NTS 1")
+    assert t.title == "NTS 1"
+}
