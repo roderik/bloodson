@@ -1,4 +1,4 @@
-// What the window asks of a Linux desktop. The same functions as mac/look.m and mac/media.m.
+// What the window asks of a Linux desktop. The same functions as mac/look.m. Media keys are in media.c.
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -18,10 +19,11 @@
 static _Atomic int wake_rd = -1;
 static _Atomic int wake_wr = -1;
 static _Atomic uint32_t wake_pending = 0;
+// What the window waits for: the pipe above, and the session bus once media.c listens to it.
+static int wake_all = -1;
 
 int32_t bloodson_wake_open(void) {
-    int cur = atomic_load_explicit(&wake_rd, memory_order_acquire);
-    if (cur >= 0) return cur;
+    if (wake_all >= 0) return wake_all;
     int p[2];
     if (pipe(p) != 0) return -1;
     for (int i = 0; i < 2; i++) {
@@ -31,7 +33,20 @@ int32_t bloodson_wake_open(void) {
     }
     atomic_store_explicit(&wake_wr, p[1], memory_order_release);
     atomic_store_explicit(&wake_rd, p[0], memory_order_release);
-    return p[0];
+    wake_all = epoll_create1(EPOLL_CLOEXEC);
+    struct epoll_event e = {.events = EPOLLIN};
+    if (wake_all < 0 || epoll_ctl(wake_all, EPOLL_CTL_ADD, p[0], &e) != 0) {
+        if (wake_all >= 0) close(wake_all);
+        // The pipe alone still wakes the window for everything but the bus.
+        wake_all = p[0];
+    }
+    return wake_all;
+}
+
+// Lets `fd` wake the window too, or no longer. Main thread only, like `bloodson_wake_open`.
+void bloodson_wake_watch(int fd, int on) {
+    struct epoll_event e = {.events = EPOLLIN};
+    if (wake_all >= 0 && fd >= 0) (void)epoll_ctl(wake_all, on ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, fd, &e);
 }
 
 void bloodson_wake_ring(void) {
@@ -95,14 +110,6 @@ uint32_t bloodson_region(void) {
 }
 
 void bloodson_pose(uint32_t how) { posed = how; }
-
-// Player controls of the desktop are not connected yet.
-void bloodson_media_show(const uint8_t *a, uint64_t an, const uint8_t *b, uint64_t bn, const uint8_t *c, uint64_t cn, uint64_t length, uint64_t at, uint32_t state) {
-    (void)a; (void)an; (void)b; (void)bn; (void)c; (void)cn; (void)length; (void)at; (void)state;
-}
-void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) { (void)rgba; (void)n; (void)side; }
-uint32_t bloodson_media_take(void) { return 0; }
-uint64_t bloodson_media_position(void) { return 0; }
 
 // The menu bar item and the mini player exist on a Mac only.
 void bloodson_menubar(uint32_t on) { (void)on; }

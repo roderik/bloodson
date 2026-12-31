@@ -49,6 +49,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 | `update.blood`, `keeper.blood` | Updates |
 | `scripts/`, `Casks/` | Packaging, signing, the Homebrew cask |
 | `site/` | The web page. `docs/` holds the pictures it shares with the README |
+| `png.h` | Writes a cover as a PNG for the media controls of Linux and Windows |
 | `mac/`, `linux/`, `win/` | The same C functions for each system. A change to one needs the other two |
 
 `./Bloodson --demo` opens the window with an invented household. Use it for all interface work.

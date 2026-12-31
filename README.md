@@ -154,7 +154,7 @@ Bass, treble, loudness and crossfade. Night sound, clearer speech, surround and 
 ### At home on your desktop
 
 - Light or dark, as your system is. On macOS the window is glass: your desktop shines through, most of all in the sidebar. The display settings for less transparency and more contrast are followed.
-- On macOS, media keys and Now Playing in Control Center work, and other apps can pause the music through them.
+- Media keys and the system's own "now playing" work: Control Center on macOS, the media controls of Windows, and on Linux every desktop and tool that knows MPRIS, such as GNOME, KDE and `playerctl`. Other apps can pause the music through them.
 - Opens with your last view and covers from disk while it reconnects.
 
 ## Compared with the official app
@@ -231,7 +231,7 @@ The listening history stays on this computer, in a file that only your account c
 ## Good to know
 
 - Bloodson is new. On 31 December 2026 every control was tried on one real stereo pair: playback, queue, search, Apple Music, radio, playlists, sound, sleep timer, alarms, scenes and keys. Not tried on real speakers: grouping several rooms, home cinema sound, speaker settings, line-in, and other models.
-- Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers.
+- Linux and Windows builds pass all tests. Their windows were seen with the demo only, not with real speakers, and their media keys were not yet tried on a real desktop.
 - Favorites that only point to a page of a service, such as those of Sonos Radio, cannot be played. Bloodson says so.
 - Lists show their first 200 entries.
 - Finds no speakers? Check that the local network permission is on and that a firewall does not block replies. When none arrive, Bloodson also tries the other addresses of your own /24 network.
