@@ -714,3 +714,40 @@ test "a note about a limit does not take an undo away" {
     hear(mut s, .Held { text: "x" })
     assert s.undo.text == "x"
 }
+
+test "the history is recorded, shown, cleared and switched off without asking a speaker" {
+    let s = home()
+    let second: u64 = 1_000_000_000
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { state: .Playing, index: 1, track: bloodson.model.Item { title: "a", uri: "u1", seconds: 200 } } })
+    listen(mut s, second, 100)
+    listen(mut s, 61 * second, 160)
+    assert s.asks.is_empty() && s.outbox.is_empty()
+    update(mut s, .Show(.History))
+    // The song that still plays is on the page, too.
+    assert s.loading && s.asks.len() == 1 && s.asks[0] is .History { ask: .Load { from: 0, live: .Some(_) } }
+    s.asks.clear()
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { state: .Playing, index: 2, track: bloodson.model.Item { title: "b", uri: "u2", seconds: 200 } } })
+    listen(mut s, 200 * second, 300)
+    assert s.asks.len() == 2 && s.asks[0] is .History { ask: .Add { .. } } && s.asks[1] is .History { ask: .Load { .. } }
+    s.asks.clear()
+    update(mut s, .ClearHistory)
+    update(mut s, .Record(false))
+    assert s.asks.len() == 2 && s.asks[0] is .History { ask: .Clear } && s.asks[1] is .History { ask: .Record { on: false } }
+    s.asks.clear()
+    listen(mut s, 400 * second, 500)
+    assert s.asks.is_empty() && s.tally.counted().is_none() && s.outbox.is_empty()
+}
+
+test "a play from the history plays again or joins the queue" {
+    let s = bloodson.demo.state("history")
+    update(mut s, .PlayRow(0))
+    update(mut s, .QueueRow(0, false))
+    assert s.outbox.len() == 2 && s.outbox[0] is .PlayItem { .. } && s.outbox[1] is .Enqueue { after: 0, .. }
+    let radio: u64 = 0
+    for i in 0..s.items.len() { if !s.past.rows[i].play.station.is_empty() { radio = i } }
+    update(mut s, .PlayRow(radio))
+    if s.outbox[2] is .PlayItem { item } { assert item.title == "Harbor FM" && item.uri.starts_with("x-rincon-mp3radio:") } else { assert false }
+    update(mut s, .OlderPlays(true))
+    let last = s.asks.len() - 1
+    assert s.asks[last] is .History { ask: .Load { from: 44, .. } }
+}

@@ -229,7 +229,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                     v.col_ix(20 + s.path.len(), ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true, enter_dy: 4.0 }) }) { mut v => leaf_page(s, mut v, c, leaf, wide) }
                     if !s.now.track.title.is_empty() { strip(s, mut v, c, wide) }
                 } else {
-                    let at: u64 = match s.section { .Now => 0, .Queue => 1, .Favorites => 2, .Playlists => 3, .Library => 4, .Rooms => 5, .Alarms => 6, .Services => 7, .Settings => 8, .Search => 9, .Scenes => 10 }
+                    let at: u64 = match s.section { .Now => 0, .Queue => 1, .Favorites => 2, .Playlists => 3, .Library => 4, .Rooms => 5, .Alarms => 6, .Services => 7, .Settings => 8, .Search => 9, .Scenes => 10, .History => 11 }
                     v.col_ix(at, ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true, enter_dy: 4.0 }) }) { mut v => match s.section {
                         .Now => now_page(s, mut v, c, wide, size.h)
                         .Rooms => rooms_page(s, mut v, c, wide)
@@ -238,6 +238,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                         .Alarms => alarms_page(s, mut v, c, wide)
                         .Services => if s.path.is_empty() { services_page(s, mut v, c, wide) } else { list_page(s, mut v, c, wide) }
                         .Settings => settings_page(s, mut v, c, wide)
+                        .History => history_page(s, mut v, c, wide)
                         _ => list_page(s, mut v, c, wide)
                     } }
                     if s.section != .Now && !s.now.track.title.is_empty() { strip(s, mut v, c, wide) }
@@ -260,6 +261,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
             .Announce => sheet(mut v, c, "Announce", 400.0) { mut v => announce_panel(s, mut v, c) }
             .DropList => sheet(mut v, c, "Delete this playlist?", 380.0) { mut v => drop_list_panel(s, mut v, c) }
             .Clear => sheet(mut v, c, "Clear the queue?", 380.0) { mut v => clear_panel(s, mut v, c) }
+            .ClearHistory => sheet(mut v, c, "Clear the listening history?", 380.0) { mut v => forget_panel(s, mut v, c) }
             .DropAlarm => sheet(mut v, c, "Delete this alarm?", 380.0) { mut v => drop_panel(s, mut v, c) }
             .Group => sheet(mut v, c, "Group rooms", 420.0) { mut v => group_panel(s, mut v, c) }
             .Alarm => sheet(mut v, c, if s.draft.id.is_empty() { "New alarm" } else { "Edit alarm" }, 440.0) { mut v => alarm_panel(s, mut v, c) }
@@ -287,7 +289,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
         return
     }
     v.key(.Escape, ui.Mods {}, .Back)
-    if s.section != .Now && s.section != .Queue && s.section != .Favorites && s.section != .Playlists && !s.browsing() { return }
+    if s.section != .Now && s.section != .Queue && s.section != .Favorites && s.section != .Playlists && s.section != .History && !s.browsing() { return }
     v.key(.Down, ui.Mods {}, .PickBy(1))
     v.key(.Up, ui.Mods {}, .PickBy(-1))
     if s.picked.is_none() { return }
@@ -312,6 +314,7 @@ priv fn rail(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
             page(s, mut v, c, "favs", .Favorites, "star", "")
             page(s, mut v, c, "lists", .Playlists, "music.note.list", "")
             page(s, mut v, c, "library", .Library, "books.vertical", "")
+            page(s, mut v, c, "history", .History, "clock.arrow.circlepath", "")
             heading(mut v, c, "home_h", "Home")
             page(s, mut v, c, "rooms", .Rooms, "hifispeaker.2", "")
             page(s, mut v, c, "scenes", .Scenes, "sparkles", "")

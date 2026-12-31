@@ -144,6 +144,31 @@ pub fn sing(mut s: bloodson.app.State, song: bloodson.lyrics.Song) {
     bloodson.app.hear(mut s, .Words { song: song.clone(), reply: .Some(reply) })
 }
 
+/// Plays the part of the listening history: the queue, played again and again in the last weeks.
+pub fn recall(mut s: bloodson.app.State, a: bloodson.history.Ask) {
+    let .Load { from, .. } = a else { return }
+    let all: Vec<bloodson.history.Play> = []
+    let songs = queue()
+    let rooms = ["Living room + 1", "Bedroom", "Workshop"]
+    let at = NOW - 2_400
+    for i in 0..230u64 {
+        let it = songs[(i * i + i / 3) % songs.len()]
+        let art = it.art.clone()
+        if i % 9 == 4 {
+            all.push(bloodson.history.Play { at, heard: 1_260, room: rooms[1].clone(), title: "Tide Tables", artist: "Leni Sava", album: "Harbor FM", art: "demo/7", uri: "demo:fm", station: "x-rincon-mp3radio://demo" })
+        } else {
+            all.push(bloodson.history.Play { at, heard: it.seconds, room: rooms[i / 7 % 3].clone(), title: it.title.clone(), artist: it.artist.clone(), album: it.album.clone(), art, uri: it.uri.clone(), seconds: it.seconds })
+        }
+        // An evening of music, then a pause until another day.
+        at -= if i % 8 == 7 { 70_000 + (i * 977 % 9_000).to_i64() } else { it.seconds.to_i64() + 40 }
+    }
+    let book = bloodson.history.book(move all, from, NOW) { _ => 0 }
+    bloodson.app.hear(mut s, .Past { book })
+}
+
+/// The evening of 31 December 2026, when the demo household is at home.
+priv const NOW: i64 = 1_798_747_200
+
 /// Plays the part of the music services.
 pub fn serve(mut s: bloodson.app.State, a: bloodson.clerk.Ask) {
     match a {
@@ -323,6 +348,14 @@ pub fn state(page: str) -> bloodson.app.State {
         }
         "mini" => { s.mini = true; s.menubar = true }
         "services" => s.section = .Services
+        "history" | "history-month" | "history-clear" => {
+            s.section = .History
+            recall(mut s, .Load { from: 0, live: .None })
+            s.picked = .Some(1)
+            s.past_month = page == "history-month"
+            if page == "history-clear" { s.panel = .ClearHistory }
+        }
+        "history-empty" => s.section = .History
         "settings" => { s.section = .Settings; s.update_note = "Bloodson is up to date." }
         _ => {}
     }

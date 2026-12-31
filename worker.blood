@@ -85,6 +85,8 @@ pub enum News {
     Sleep { left: u64 }
     /// The player that plays the sound of this computer, or none.
     Casting { host: str }
+    /// A page of the listening history.
+    Past { book: bloodson.history.Book }
     Favorites { list: Vec<bloodson.model.Item> }
     Playlists { list: Vec<bloodson.model.Item> }
     Alarms { list: Vec<bloodson.model.Alarm> }

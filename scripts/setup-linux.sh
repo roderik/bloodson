@@ -1,10 +1,10 @@
 #!/bin/bash
-# Installs what the window needs to build on Debian or Ubuntu. Run as root or with sudo rights.
+# Installs what the window needs to build on Debian or Ubuntu, and a software renderer for tests without a graphics card. Run as root or with sudo rights.
 set -euo pipefail
 sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
 $sudo apt-get update -qq
 $sudo apt-get install -y -qq --no-install-recommends ca-certificates curl git unzip clang-19 lld-19 pkg-config libwayland-dev libxkbcommon-dev \
-  libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev > /dev/null
+  libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev mesa-vulkan-drivers > /dev/null
 case "$(uname -m)" in
   x86_64) sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;;
   aarch64) sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;;

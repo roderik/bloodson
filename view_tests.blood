@@ -38,7 +38,7 @@ test "the play button pauses a playing room" {
 
 test "every page and panel draws in both appearances" {
     for dark in [true, false] {
-        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics", "artist", "album", "limits", "limit", "newlimit", "louder"] {
+        for page in ["", "queue", "rooms", "search", "alarms", "alarm", "sound", "services", "settings", "group", "away", "save", "drop", "undo", "scenes", "scene", "command", "playlists", "playlist", "rename", "droplist", "favorites", "keep", "lyrics", "artist", "album", "limits", "limit", "newlimit", "louder", "history", "history-month", "history-clear", "history-empty"] {
             let s = bloodson.demo.state(page)
             s.look.dark = dark
             let scene = frame(s, 860.0, 560.0)
@@ -68,7 +68,7 @@ priv fn press(mut s: bloodson.app.State, key: ui.KeyIn, mods: ui.Mods) {
 }
 
 test "space plays and pauses on every page" {
-    for page in ["", "queue", "rooms", "scenes", "alarms", "services", "settings"] {
+    for page in ["", "queue", "rooms", "scenes", "alarms", "services", "settings", "history"] {
         let s = bloodson.demo.state(page)
         press(mut s, .Space, ui.Mods {})
         assert s.now.state == .Paused && s.outbox.len() == 1 && s.outbox[0] is .Pause
@@ -198,4 +198,18 @@ test "the panel of a limit fits the smallest window, and a limit shows on the sl
     let scene = frame(bloodson.demo.state("limits"), 940.0, 640.0)
     assert scene.rect_of(rows.index(1).child("row").child("level").child("top")).is_some()
     assert scene.rect_of(rows.index(0).child("row").child("level").child("top")).is_none()
+}
+
+test "the history fits, and its keys play a song again" {
+    let s = bloodson.demo.state("history")
+    let scene = frame(s, 940.0, 720.0)
+    let list = root().child("detail").child("body").index(11).child("history")
+    for id in [list.child("sum").child("parts").child("songs"), list.child("sum").child("head").child("pick").child("month"), list.child("bar").child("clear"), list.index(0).child("end")] {
+        let .Some(r) = scene.rect_of(id) else { assert false; return }
+        assert r.x >= RAIL_W + 24.0 && r.x + r.w <= 916.5
+    }
+    press(mut s, .Down, ui.Mods {})
+    assert s.picked == .Some(2)
+    press(mut s, .Enter, ui.Mods {})
+    assert s.outbox.len() == 1 && s.outbox[0] is .PlayItem
 }

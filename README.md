@@ -125,6 +125,12 @@ A scene keeps which rooms play together, how loud each one is, and what should p
   <img src="docs/scenes-light.png" alt="Three scenes with their rooms, volumes and music">
 </picture>
 
+### Look back at what played
+
+**History** lists what played while Bloodson ran, day by day, with the time and the room. Play a song again or add it to the queue. On top are the hours, artists and songs of the last 7 or 30 days. A song counts after 30 seconds, or after half of a short one. On the radio every song is noted, and playing it again starts the station.
+
+Bloodson controls one room or group at a time, so the history has what that room played. It keeps the last 20,000 plays in one file on this computer. Clear it, or switch it off, on the page itself.
+
 ### Keep it small
 
 On a Mac, swap the window for a mini player that stays on top and takes its colours from the cover. The menu bar item plays, pauses and skips.
@@ -212,6 +218,8 @@ Bloodson talks to your speakers directly, on your own network. It has no account
 | A music service | Search words, what you open, and the number of your speaker system | You open it, or search after you added it or signed in |
 | LRCLIB | Title, artist, album and length of the playing track | The lyrics are open, once per track. Replies stay on your computer |
 | GitHub | A request for the latest version | Every hour |
+
+The listening history stays on this computer, in a file that only your account can read. Bloodson sends it nowhere, and opening the page asks no service for anything. Searching for a song from it is a search like any other.
 
 ## Good to know
 

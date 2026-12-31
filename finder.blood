@@ -20,6 +20,9 @@ pub enum Ask {
     Update { ask: bloodson.keeper.Ask }
     /// Wants the words of the playing song.
     Words { song: bloodson.lyrics.Song }
+    /// The listening history, and small covers for it. Those come from disk only.
+    History { ask: bloodson.history.Ask }
+    Shelved { list: Vec<Want> }
     Quit
 }
 
@@ -31,13 +34,14 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
     let lyrics_quiet_ns: u64 = 0
     let quick: Vec<Job> = []
     // Left to the players, which serve one cover at a time.
     let slow: Vec<Job> = []
     let nightly = nightly_init
+    let log = bloodson.history.Log { file: history.clone() }
     let next_update_ns = std.perf.now_ns() + bloodson.update.FIRST_CHECK_S * 1_000_000_000
     loop {
         let batch: Vec<Ask> = []
@@ -95,6 +99,11 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     let small = bloodson.cache.get(bloodson.cache.path(cache, "covers", url))
                     if small.len() == side * side * 4 { notify(out, .Stand { url: url.clone(), side: side * 4, rgba: enlarged(small, side, 4) }) }
                 }
+                .History { ask } => {
+                    if ask is .Add { play } { shelve(play.art, cache) }
+                    bloodson.history.step(mut log, ask, out)
+                }
+                .Shelved { list } => { let _ = kept(list, cache, out) }
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 .Update { ask } => {
                     let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. }
@@ -162,6 +171,14 @@ priv fn kept(list: Vec<Want>, cache: str, out: std.sync.Channel<bloodson.worker.
     }
     if sent > 0 { bloodson.wake.WakeSys.ring() }
     rest
+}
+
+/// Makes a small cover from the large one on disk, so that the history has it later without asking anyone.
+priv fn shelve(url: str, cache: str) needs { bloodson.pic.PicSys, std.sys.Fs } {
+    let small = bloodson.cache.path(cache, "covers", url)
+    if small.is_empty() || (std.sys.Fs.exists(small) catch { _ => true }) { return }
+    let large = bloodson.cache.get(bloodson.cache.path(cache, "pictures", url))
+    if !large.is_empty() { bloodson.cache.put(small, bloodson.pic.scale(large, bloodson.worker.COVER_SIDE)) }
 }
 
 /// Splits wanted covers by where they come from. The newest list goes first.

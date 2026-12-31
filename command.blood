@@ -87,7 +87,7 @@ pub fn rows(s: bloodson.app.State, text: str) -> Vec<Row> {
             }
         }
         for i in 0..s.groups.len() { if !s.is_current(s.groups[i]) && hit(s.groups[i].label(), what) { out.push(row("hifispeaker.fill", "Control ${s.groups[i].label()}", "Room", [.PickRoom(i), .ClosePanel])) } }
-        let pages: [(bloodson.app.Section, str); 10] = [(.Now, "waveform"), (.Queue, "list.bullet"), (.Favorites, "star"), (.Playlists, "music.note.list"), (.Library, "books.vertical"), (.Rooms, "hifispeaker.2"), (.Scenes, "sparkles"), (.Alarms, "alarm"), (.Services, "link"), (.Settings, "gearshape")]
+        let pages: [(bloodson.app.Section, str); 11] = [(.Now, "waveform"), (.Queue, "list.bullet"), (.Favorites, "star"), (.Playlists, "music.note.list"), (.Library, "books.vertical"), (.Rooms, "hifispeaker.2"), (.Scenes, "sparkles"), (.Alarms, "alarm"), (.Services, "link"), (.Settings, "gearshape"), (.History, "clock.arrow.circlepath")]
         for p in pages { let title = bloodson.app.section_title(p.0); if hit(title, what) { out.push(row(p.1, "Go to $title", "Page", [.Show(p.0)])) } }
     }
     if out.len() > SHOWN - 1 { out.truncate(SHOWN - 1) }

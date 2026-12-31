@@ -3,14 +3,14 @@
 namespace bloodson.app
 
 @derive(Copy, Eq, Show)
-pub enum Section { Now, Rooms, Scenes, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings }
+pub enum Section { Now, Rooms, Scenes, Queue, Favorites, Playlists, Library, Search, Alarms, Services, Settings, History }
 
 pub fn section_id(s: Section) -> str {
-    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms | .Scenes => "", .Now => "Q:0" }
+    match s { .Queue => "Q:0", .Favorites => "FV:2", .Playlists => "SQ:", .Library => "A:", .Search | .Alarms | .Services | .Settings | .Rooms | .Scenes | .History => "", .Now => "Q:0" }
 }
 
 pub fn section_title(s: Section) -> str {
-    match s { .Now => "Now Playing", .Rooms => "Rooms", .Scenes => "Scenes", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings" }
+    match s { .Now => "Now Playing", .Rooms => "Rooms", .Scenes => "Scenes", .Queue => "Queue", .Favorites => "Favorites", .Playlists => "Playlists", .Library => "Library", .Search => "Search", .Alarms => "Alarms", .Services => "Services", .Settings => "Settings", .History => "History" }
 }
 
 @derive(Eq, Show)
@@ -28,7 +28,7 @@ pub enum Shelf { Songs, Albums, Stations, More(u64), Top, Discs, Whole }
 
 /// The panel open over the window, if any.
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit }
+pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Group, Scene, Command, Keep, Rename, DropList, Announce, Limit, ClearHistory }
 
 pub enum Msg {
     Tick
@@ -187,6 +187,13 @@ pub enum Msg {
     /// Takes back the last removal, clearing or grouping.
     Undo
     UndoOff
+    /// Turns to the older or the newer plays of the listening history.
+    OlderPlays(bool)
+    /// Sums up 30 days instead of 7.
+    HistoryMonth(bool)
+    /// Writes down what plays, or stops doing so.
+    Record(bool)
+    ClearHistory
 }
 
 /// Player reports are ignored for this many ticks after a change made here, so that a control does
@@ -352,6 +359,12 @@ pub struct State {
     /// Whether the native 1 Hz clock/seek overlay is active so Runner needs no 1 Hz timer.
     pub clock_offloaded: bool = false
     pub words: bloodson.lyrics.Board = bloodson.lyrics.Board {}
+    /// The play going on, whether plays are written down, their file, and the page on screen.
+    pub tally: bloodson.history.Tally = bloodson.history.Tally {}
+    pub record: bool = true
+    pub history: str = ""
+    pub past: bloodson.history.Book = bloodson.history.Book {}
+    pub past_month: bool = false
 }
 
 /// The list now on screen.
@@ -594,6 +607,21 @@ priv fn select(mut s: State, i: u64) {
     let hosts = s.hosts()
                     s.clerks.push(.Meet { hosts })
     send(mut s, .Select { host, coordinator })
+    if s.section == .History { recall(mut s, 0) }
+}
+
+/// Asks for the page of the listening history that starts `from` plays back.
+pub fn recall(mut s: State, from: u64) { let live = s.tally.counted(); s.asks.push(.History { ask: .Load { from, live } }) }
+
+/// Counts the time that plays, from what the window knows already. Called whenever it wakes.
+pub fn listen(mut s: State, clock_ns: u64, wall_s: i64) {
+    if !s.record { return }
+    let was = s.tally.counted().is_some()
+    let (host, room, at) = (s.host.clone(), s.names.clone(), s.elapsed_ms)
+    let ended = s.tally.look(s.now, host, room, at, clock_ns, wall_s)
+    let new = ended.is_some() || !was && s.tally.counted().is_some()
+    if ended is .Some(play) { s.asks.push(.History { ask: .Add { play: play.clone() } }) }
+    if new && s.section == .History && s.past.from == 0 { recall(mut s, 0) }
 }
 
 /// Opens the list of the page. `kept` is true when it is on screen already and only needs a fresh look.
@@ -863,6 +891,26 @@ pub fn update(mut s: State, move msg: Msg) {
             s.hold.seek = HOLD
             send(mut s, .Seek { seconds: to })
         }
+        .OlderPlays(older) => {
+            let step = bloodson.history.PAGE
+            let from = if older { s.past.from + step } else if s.past.from > step { s.past.from - step } else { 0 }
+            if from < s.past.total { s.picked = .None; recall(mut s, from) }
+        }
+        .HistoryMonth(on) => s.past_month = on
+        .Record(on) => {
+            if on == s.record { return }
+            s.record = on
+            s.tally = bloodson.history.Tally {}
+            s.asks.push(.History { ask: .Record { on } })
+        }
+        .ClearHistory => {
+            s.panel = .None
+            s.past = bloodson.history.Book {}
+            if s.section == .History { s.items = []; s.total = 0; s.picked = .None }
+            // What plays now was heard before, too.
+            s.tally.forget()
+            s.asks.push(.History { ask: .Clear })
+        }
         .Undo => {
             let orders = s.undo.orders.clone()
             let scene = s.undo.scene.clone()
@@ -925,6 +973,7 @@ pub fn update(mut s: State, move msg: Msg) {
             match sec {
                 .Services => { s.items = []; s.total = 0; let hosts = s.hosts(); s.clerks.push(.Meet { hosts }) }
                 .Search | .Settings | .Rooms | .Scenes => {}
+                .History => { s.items = []; s.total = 0; s.loading = true; recall(mut s, 0) }
                 .Alarms => send(mut s, .ListAlarms)
                 _ => { let kept = queue && s.on_queue(); open(mut s, kept) }
             }
@@ -1288,6 +1337,7 @@ priv fn scene(mut s: State, msg: Msg) {
                 s.loading = true
             }
             send(mut s, .Select { host: lead.host.clone(), coordinator: lead.uuid.clone() })
+            if s.section == .History { recall(mut s, 0) }
             if !x.item.title.is_empty() && playable(mut s, x.item) { send(mut s, .PlayItem { item: x.item.clone() }) }
             s.undo = Undo { text: "“${x.name}” is set", left: NOTE_TICKS }
         }
@@ -1574,6 +1624,20 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
         .Caps { caps } => { let changed = s.caps != caps; s.caps = caps.clone(); changed }
         .Held { text } => if s.undo.can() { false } else { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
+        .Past { book } => {
+            if s.section != .History { return false }
+            s.past = book.clone()
+            s.items = []
+            for r in book.rows { s.items.push(r.play.again()) }
+            s.total = book.total
+            s.loading = false
+            if s.picked is .Some(i) { if i >= s.items.len() { s.picked = .None } }
+            // Only covers from disk: asking for the others would tell a service what was played.
+            let list: Vec<bloodson.finder.Want> = []
+            for r in book.rows { if !r.play.art.is_empty() && !s.asked.contains(r.play.art) { list.push(bloodson.finder.Want { url: r.play.art.clone() }) } }
+            if !list.is_empty() { s.asks.push(.Shelved { list }) }
+            true
+        }
         .Playlists { list } => { let changed = s.lists != list; s.lists = list.clone(); changed }
         .Casting { host } => { let changed = s.casting != host; s.casting = host.clone(); changed }
         .Favorites { list } => { let changed = s.favorites != list; s.favorites = list.clone(); changed }

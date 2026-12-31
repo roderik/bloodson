@@ -1,0 +1,168 @@
+/// Draws the listening history: a summary, then what played, day by day.
+namespace bloodson.view
+
+priv const PROMISE: str = "The history stays on this computer. Bloodson sends it nowhere."
+
+priv fn history_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
+    let w = width - 48.0
+    let b = s.past
+    if b.rows.is_empty() {
+        if s.loading { blank(mut v, c, "ellipsis", "Loading…", "") { _v => }; return }
+        blank(mut v, c, "clock.arrow.circlepath", if s.record { "Nothing in the history yet" } else { "The history is switched off" }, "Bloodson notes what the room you chose plays, while Bloodson runs. A song counts after 30 seconds.") { mut v =>
+            v.text_box("promise", PROMISE, .Hug, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+            v.row("switch", ui.Box { w: .Fixed { pt: 230.0 }, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => toggle(mut v, c, "record", "Write down what plays", s.record, .Record(!s.record)) }
+        }
+        return
+    }
+    v.scroll("history", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        summary(mut v, c, if s.past_month { b.month } else { b.week }, s.past_month, w)
+        v.row("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 52.0 }, align: .Center, gap: 16.0 }) { mut v =>
+            v.row("switch", ui.Box { w: .Fixed { pt: 200.0 } }) { mut v => toggle(mut v, c, "record", "Write down what plays", s.record, .Record(!s.record)) }
+            v.space()
+            push(mut v, c, "clear", "Clear history…", false, .Toggle(.ClearHistory))
+        }
+        v.text("promise", "$PROMISE It notes what the room you chose plays.", v.style(face(12.0, ui.FACE_REGULAR, c.soft)))
+        for i in 0..b.rows.len() {
+            if i == 0 || b.rows[i].day != b.rows[i - 1].day {
+                v.text("day$i", b.rows[i].day, v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 18.0, right: 10.0, bottom: 6.0 }, ..face(14.0, ui.FACE_SEMIBOLD, c.text) }))
+                v.describe_heading()
+            }
+            played(s, mut v, c, i, w)
+        }
+        if b.total <= bloodson.history.PAGE { return }
+        v.row("pages", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 54.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("which", "${b.from + 1} to ${b.from + b.rows.len()} of ${b.total} plays", v.style(digits(13.0, c.soft)))
+            v.space()
+            if b.from > 0 { push(mut v, c, "newer", "Newer plays", false, .OlderPlays(false)) }
+            if b.from + b.rows.len() < b.total { push(mut v, c, "older", "Older plays", false, .OlderPlays(true)) }
+        }
+    }
+}
+
+priv fn played(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i: u64, width: f32) {
+    let r = s.past.rows[i]
+    let p = r.play
+    let on = s.picked == .Some(i)
+    let radio = !p.station.is_empty()
+    let st = v.style(ui.Style { radius: 9.0, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { c.pick } else { ui.Color.clear() }), hover_bg: .Some(if on { c.pick } else { c.group }) })
+    let tools: f32 = 134.0
+    let words = width - 20.0 - 44.0 - 34.0 - 48.0 - tools
+    let by = if p.artist.is_empty() { "" } else { ", ${p.artist}" }
+    v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.on_click(.Click(i))
+        v.on_right_click(.Pick(i))
+        v.describe_click_label("${r.time}, ${p.title}$by, in ${p.room}. Click twice to play ${if radio { "the station" } else { "it again" }}")
+        v.text_box("time", r.time, .Fixed { pt: 44.0 }, .Hug, v.style(digits(13.0, c.soft)))
+        cover(s, mut v, c, p.art, 34.0, false)
+        say(mut v, "title", p.title, words * 0.55, 14.0, ui.FACE_MEDIUM, c.text)
+        say(mut v, "who", if !radio || p.album.is_empty() || p.album == p.title { p.artist } else if p.artist.is_empty() { p.album } else { "${p.artist} · ${p.album}" }, words * 0.45, 13.0, ui.FACE_REGULAR, c.soft)
+        v.row("end", ui.Box { w: .Fixed { pt: tools }, align: .Center, justify: .End, gap: 2.0 }) { mut v =>
+            if !on { say(mut v, "room", p.room, tools, 12.0, ui.FACE_REGULAR, c.soft); return }
+            icon(mut v, c, "play", if radio { "Play ${p.album}" } else { "Play ${p.title} again" }, "play.fill", 30.0, false, .PlayRow(i))
+            if radio {
+                // The song itself has no address; only its name is known.
+                if p.title != p.album { icon(mut v, c, "find", "Search for ${p.title}", "magnifyingglass", 30.0, false, .Find("${p.title} ${p.artist}".trim().clone())) }
+            } else {
+                icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueRow(i, true))
+                icon(mut v, c, "add", "Add to the end of the queue", "text.badge.plus", 30.0, false, .QueueRow(i, false))
+            }
+            icon(mut v, c, "keep", if radio { "Keep the station in your favorites" } else { "Add to a playlist or your favorites" }, "plus", 30.0, false, .KeepRow(i))
+        }
+    }
+}
+
+/// How long and what, for 7 or 30 days.
+priv fn summary(mut v: ui.View<bloodson.app.Msg>, c: Ink, x: bloodson.history.Sum, month: bool, width: f32) {
+    let inner = width - 36.0
+    let gap: f32 = 26.0
+    let chart = (inner - gap * 2.0) * 0.36
+    let list = (inner - gap * 2.0) * 0.32
+    v.col("sum", ui.Box { w: .Fixed { pt: width }, gap: 14.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 16.0) }) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0 }) { mut v =>
+            v.text_box("hours", bloodson.history.hours(x.seconds), .Hug, .Hug, v.style(ui.Style { font: ui.Font { size_pt: 28.0, face: ui.FACE_LIGHT, explicit_face: true, tabular_digits: true }, color: .Some(c.text) }))
+            v.text_box("plays", if x.plays == 1 { "1 play" } else { "${x.plays} plays" }, .Hug, .Hug, v.style(digits(13.0, c.soft)))
+            v.space()
+            v.row("pick", ui.Box { w: .Hug, gap: 2.0, style: v.style(ui.Style { radius: 9.0, squircle: true, bg: .Some(c.hair), pad: ui.Insets.all(2.0) }) }) { mut v =>
+                segment(mut v, c, "week", "7 days", !month, .HistoryMonth(false))
+                segment(mut v, c, "month", "30 days", month, .HistoryMonth(true))
+            }
+        }
+        v.row("parts", ui.Box { gap }) { mut v =>
+            bars(mut v, c, x, chart)
+            ranking(mut v, c, "artists", "Top artists", x.artists, list)
+            ranking(mut v, c, "songs", "Top songs", x.songs, list)
+        }
+    }
+}
+
+priv const BARS_H: f32 = 104.0
+
+/// One bar per day. The whole chart is one sentence for people who hear the screen.
+priv fn bars(mut v: ui.View<bloodson.app.Msg>, c: Ink, x: bloodson.history.Sum, width: f32) {
+    let n = x.days.len()
+    if n == 0 { return }
+    let most: u64 = 1
+    let said = "Time per day."
+    for i in 0..n { most = std.num.max(most, x.days[i]); if x.days[i] > 0 { said.push(" ${x.names[i]}: ${bloodson.history.hours(x.days[i])}.") } }
+    let week = n <= 7
+    let gap: f32 = if week { 8.0 } else { 2.0 }
+    let one = (width - gap * (n - 1).to_f32()) / n.to_f32()
+    v.col("days", ui.Box { w: .Fixed { pt: width }, gap: 5.0 }) { mut v =>
+        v.text("head", "Time per day", v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+        v.describe_heading()
+        v.col("chart", ui.Box { w: .Fixed { pt: width } }) { mut v =>
+            v.row("bars", ui.Box { h: .Fixed { pt: BARS_H }, align: .End, gap }) { mut v =>
+                for i in 0..n {
+                    v.col_ix(i, ui.Box { w: .Fixed { pt: one }, h: .Fixed { pt: BARS_H }, justify: .End }) { mut v =>
+                        let high = if x.days[i] == 0 { 0.0 } else { std.num.max(BARS_H * x.days[i].to_f32() / most.to_f32(), 3.0) }
+                        if high > 0.0 { v.rect("bar", ui.Box { w: .Fixed { pt: one }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: std.num.min(one * 0.5, 4.0), bg: .Some(c.lead) }) }) }
+                    }
+                }
+            }
+            v.rect("base", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c.rest) }) })
+        }
+        v.describe_image(said)
+        v.row("names", ui.Box { w: .Fixed { pt: width }, gap: if week { gap } else { 0.0 } }) { mut v =>
+            v.decorative()
+            if week { for i in 0..n { v.col_ix(i, ui.Box { w: .Fixed { pt: one }, align: .Center }) { mut v => v.text_box("n", x.names[i], .Hug, .Hug, v.style(face(11.0, ui.FACE_REGULAR, c.soft))) } } }
+            else {
+                v.text_box("first", x.names[0], .Hug, .Hug, v.style(face(11.0, ui.FACE_REGULAR, c.soft)))
+                v.space()
+                v.text_box("last", x.names[n - 1], .Hug, .Hug, v.style(face(11.0, ui.FACE_REGULAR, c.soft)))
+            }
+        }
+    }
+}
+
+/// Names with their plays; the shade behind each one is as long as its part of the first.
+priv fn ranking(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, list: Vec<bloodson.history.Best>, width: f32) {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, gap: 3.0 }) { mut v =>
+        v.text("head", title, v.style(face(12.0, ui.FACE_SEMIBOLD, c.soft)))
+        v.describe_heading()
+        if list.is_empty() { v.text("none", "Nothing in these days.", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+        for i in 0..list.len() {
+            let x = list[i]
+            v.stack_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                v.row("shade", ui.Box { h: .Fill }) { mut v =>
+                    v.decorative()
+                    v.rect("part", ui.Box { w: .Fixed { pt: std.num.max(width * x.plays.to_f32() / list[0].plays.to_f32(), 8.0) }, h: .Fixed { pt: 24.0 }, style: v.style(ui.Style { radius: 6.0, squircle: true, bg: .Some(c.pick) }) })
+                }
+                v.row("words", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    say(mut v, "name", x.name, width - 56.0, 13.0, ui.FACE_MEDIUM, c.text)
+                    v.describe_label("${i + 1}. ${x.name}${if x.who.is_empty() { "" } else { ", ${x.who}" }}, ${x.plays} ${if x.plays == 1 { "play" } else { "plays" }}")
+                    v.space()
+                    v.text_box("plays", "${x.plays}", .Hug, .Hug, v.style(digits(12.0, c.text)))
+                    v.decorative()
+                }
+            }
+        }
+    }
+}
+
+priv fn forget_panel(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
+    v.text("what", "This deletes ${if s.past.total == 1 { "the one play" } else { "all ${s.past.total} plays" }} and the summary from this computer. This cannot be undone.", v.style(face(13.0, ui.FACE_REGULAR, c.soft)))
+    v.row("end", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        push(mut v, c, "yes", "Clear history", false, .ClearHistory)
+        push(mut v, c, "no", "Keep it", true, .ClosePanel)
+    }
+}

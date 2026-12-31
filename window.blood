@@ -120,7 +120,7 @@ priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
             }
             false
         }
-        .Queue | .Favorites | .Playlists | .Library | .Services => {
+        .Queue | .Favorites | .Playlists | .Library | .Services | .History => {
             for it in s.items {
                 if !it.art.is_empty() && bloodson.model.art_url(s.host, it.art) == url { return true }
             }
@@ -138,6 +138,9 @@ priv fn cover_visible(s: bloodson.app.State, url: str) -> bool {
 }
 
 priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, url: str, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
+    // The history shows covers that a list may ask for as well.
+    if s.thumb_map.lookup(url).is_some() { return }
+    let _ = s.asked.insert(url.clone())
     let fresh = ui.ImageId.none()
     let old: Vec<ui.ImageId> = []
     let most = if s.leaf().is_some() { KEPT_PAGE } else { KEPT }
@@ -169,6 +172,17 @@ priv fn set_glass(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.a
     let done = false
     let _ = r.with_window(.Main) { mut w => done = w.set_glass(knobs) }
     s.glass = wanted && done
+}
+
+/// Writes down the plays the background task no longer gets to, because the program ends.
+priv fn part(mut s: bloodson.app.State, l: Lines) needs { std.sys.Clock, std.sys.Fs } {
+    bloodson.app.listen(mut s, std.perf.now_ns(), std.time.wall_ns() / 1_000_000_000)
+    let rest: Vec<bloodson.finder.Ask> = []
+    let _ = l.asks.drain(mut rest)
+    let log = bloodson.history.Log { file: s.history.clone() }
+    for a in rest { if a is .History { ask: .Add { play } } { log.add(play) } }
+    for a in s.asks { if a is .History { ask: .Add { play } } { log.add(play) } }
+    if s.record { if s.tally.counted() is .Some(play) { log.add(play) } }
 }
 
 /// Uploads the drawn covers of the demo household.
@@ -268,7 +282,7 @@ priv fn follow_words(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodso
 }
 
 /// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
-priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys } {
+priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys, bloodson.wake.WakeSys, bloodson.clock.ClockSys, std.sys.Clock, std.sys.Fs } {
     let s = move start
     let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
     if !(std.os.target() is .MacOs) { r.font(ui.FACE_USER, symbol_file) }
@@ -342,7 +356,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             if lines is .None { dress(mut r, mut s); r.invalidate_all() }
             else if s.glass != had_glass { r.invalidate_all() }
         }
-        if s.quit { return 0 }
+        if s.quit { if lines is .Some(l) { part(mut s, l) }; return 0 }
         if s.menubar != barred { barred = s.menubar; bloodson.media.MediaSys.menubar(if barred { 1 } else { 0 }) }
         if s.mini && !small && r.is_open(.Mini) { small = true; bloodson.media.MediaSys.mini(); show_mini(mut r, mut s) }
         if !s.mini && small { small = false; s.mini_art = ui.ImageId.none(); s.mini_glow = ui.ImageId.none(); r.invalidate_all() }
@@ -378,6 +392,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                 r.invalidate_all()
             }
         }
+        if lines is .None { for a in s.asks.clone() { if a is .History { ask } { bloodson.demo.recall(mut s, ask); r.invalidate_all() } } }
         s.outbox.clear()
         s.asks.clear()
         s.keeps.clear()
@@ -413,11 +428,13 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         bloodson.app.turn_cover(mut s)
         if s.turn != prev_turn { heard = true }
         if heard { r.invalidate_all() }
+        bloodson.app.listen(mut s, std.perf.now_ns(), std.time.wall_ns() / 1_000_000_000)
         announce(s, mut shown, mut at)
         let layout_pending = (!s.update.is_empty() || !s.trouble.is_empty()) != had_banner || s.ready() != was_ready
         sync_clock_overlay(mut r, mut s, !layout_pending)
         bloodson.app.want_words(mut s)
         follow_words(mut r, mut s)
     }
+    if lines is .Some(l) { part(mut s, l) }
     0
 }
