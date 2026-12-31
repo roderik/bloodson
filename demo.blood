@@ -62,6 +62,25 @@ pub fn paint(n: u64, side: u64) -> Vec<u8> {
     out
 }
 
+/// The cover number in `demo/7`.
+pub fn number(url: str) -> u64 { if url.len() < 6 { return 0 }; std.num.parse_u64(url[5..]) catch { _ => 0 } }
+
+/// Plays the part of the speaker for the orders that change the track.
+pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
+    let n = s.items.len()
+    if n == 0 || !s.on_queue() { return }
+    let to = match o {
+        .Next => s.now.index % n
+        .Previous => (s.now.index + n * 2 - 2) % n
+        .PlayQueue { position } => std.num.min(position, n) - 1
+        _ => return
+    }
+    s.now.index = to + 1
+    s.now.track = s.items[to].clone()
+    s.now.state = .Playing
+    s.elapsed_ms = 0
+}
+
 pub fn state(page: str) -> bloodson.app.State {
     let items: Vec<bloodson.model.Item> = [
         track(0, "Paper Lanterns", "North & Pine", "Slow Harbor", 214)

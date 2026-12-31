@@ -8,6 +8,8 @@ pub struct Want { pub url: str, pub song: str = "" }
 pub enum Ask {
     Search { term: str, country: str, account: str }
     Covers { list: Vec<Want>, country: str }
+    /// Wants the playing cover at once, enlarged from the small one on disk.
+    Stand { url: str }
     /// Keeps the view for the next start.
     Keep { last: bloodson.cache.Last }
     Quit
@@ -47,6 +49,11 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     let rest = kept(list, cache, out)
                     if !rest.is_empty() { sort(rest, country, mut quick, mut slow) }
                 }
+                .Stand { url } => {
+                    let side = bloodson.worker.COVER_SIDE.to_u64()
+                    let small = bloodson.cache.get(bloodson.cache.path(cache, "covers", url))
+                    if small.len() == side * side * 4 { let _ = out.send(.Stand { url: url.clone(), side: side * 4, rgba: enlarged(small, side, 4) }) }
+                }
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 _ => {}
             }
@@ -61,6 +68,31 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
             let _ = one(j.url, j.url, cache, out)
         }
     }
+}
+
+/// `side` by `side` pixels made `times` as large, with smooth steps between them.
+pub fn enlarged(rgba: Vec<u8>, side: u64, times: u64) -> Vec<u8> {
+    let to = side * times
+    let out: Vec<u8> = Vec.with_capacity(to * to * 4)
+    let half = times.to_f32() * 0.5 - 0.5
+    for y in 0..to {
+        let fy = std.num.max((y.to_f32() - half) / times.to_f32(), 0.0)
+        let y0 = fy.to_u64()
+        let y1 = std.num.min(y0 + 1, side - 1)
+        let dy = fy - y0.to_f32()
+        for x in 0..to {
+            let fx = std.num.max((x.to_f32() - half) / times.to_f32(), 0.0)
+            let x0 = fx.to_u64()
+            let x1 = std.num.min(x0 + 1, side - 1)
+            let dx = fx - x0.to_f32()
+            for k in 0..4u64 {
+                let a = rgba[(y0 * side + x0) * 4 + k].to_f32() * (1.0 - dx) + rgba[(y0 * side + x1) * 4 + k].to_f32() * dx
+                let b = rgba[(y1 * side + x0) * 4 + k].to_f32() * (1.0 - dx) + rgba[(y1 * side + x1) * 4 + k].to_f32() * dx
+                out.push((a * (1.0 - dy) + b * dy + 0.5).to_u8())
+            }
+        }
+    }
+    out
 }
 
 /// Sends the covers kept on disk and returns the ones to fetch.

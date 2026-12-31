@@ -207,3 +207,56 @@ test "sound settings wait until the room has answered" {
     update(mut s, .Bass(1.0))
     assert s.outbox[1] is .Bass { level: 10, .. }
 }
+
+priv fn image(n: u32) -> ui.ImageId { ui.ImageId { raw: n } }
+
+test "a new cover lies over the one before it" {
+    let s = bloodson.demo.state("")
+    s.art = image(1)
+    s.art_url = "demo/2"
+    bloodson.app.turn_cover(mut s)
+    assert s.top == image(1) && s.asks.is_empty()
+    bloodson.demo.obey(mut s, .Next)
+    bloodson.app.turn_cover(mut s)
+    // The old one stays while the new one is on its way.
+    assert s.top == image(1) && s.asks.len() == 1
+    s.art = image(2)
+    s.art_url = "demo/3"
+    bloodson.app.turn_cover(mut s)
+    assert s.top == image(2) && s.under == image(1) && s.turn == 2
+}
+
+test "an enlarged cover keeps its corners and blends between" {
+    let px: Vec<u8> = []
+    for n in [0u8, 200u8, 0u8, 200u8] { for _ in 0..4u64 { px.push(n) } }
+    let big = bloodson.finder.enlarged(px, 2, 4)
+    assert big.len() == 256 && big[0] == 0 && big[7 * 4] == 200
+    assert big[3 * 4] > 40 && big[3 * 4] < 100
+}
+
+test "a late cover of another track is not shown" {
+    let s = bloodson.demo.state("")
+    s.art = image(1)
+    s.art_url = "demo/2"
+    bloodson.app.turn_cover(mut s)
+    bloodson.demo.obey(mut s, .Next)
+    s.art = image(2)
+    s.art_url = "demo/9"
+    bloodson.app.turn_cover(mut s)
+    assert s.top == image(1)
+    // A track without a cover shows none.
+    s.now.track.art = ""
+    bloodson.app.turn_cover(mut s)
+    assert s.top.is_none()
+}
+
+test "the cover of another room does not stay" {
+    let s = bloodson.demo.state("")
+    s.art = image(1)
+    s.art_url = "demo/2"
+    bloodson.app.turn_cover(mut s)
+    s.host = "demo3"
+    s.now.track.art = "demo/5"
+    bloodson.app.turn_cover(mut s)
+    assert s.top.is_none()
+}

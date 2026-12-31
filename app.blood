@@ -121,7 +121,15 @@ pub struct State {
     /// Tracks in the queue, whatever list is on screen.
     pub queued: u64 = 0
     pub loading: bool = true
+    /// The last large cover that arrived, and the address it belongs to.
     pub art: ui.ImageId = ui.ImageId.none()
+    pub art_url: str = ""
+    /// The cover on screen and the one it fades in over. `turn` counts the changes.
+    pub top: ui.ImageId = ui.ImageId.none()
+    pub under: ui.ImageId = ui.ImageId.none()
+    pub top_host: str = ""
+    pub sought: str = ""
+    pub turn: u64 = 0
     pub trouble: str = ""
     pub outbox: Vec<bloodson.worker.Order> = []
     /// Searches and update requests, for their own background tasks.
@@ -213,6 +221,22 @@ pub fn State.cover(s: State, art: str) -> ui.ImageId {
     let url = bloodson.model.art_url(s.host, art)
     for t in s.thumbs { if t.url == url { return t.image } }
     ui.ImageId.none()
+}
+
+/// Picks the cover to show. Until the one of a new track is here the previous cover stays, unless it
+/// belongs to another room.
+pub fn turn_cover(mut s: State) {
+    let art = s.now.track.art.clone()
+    let url = if art.is_empty() { "" } else { bloodson.model.art_url(s.host, art) }
+    let here = url.is_empty() || s.art_url == url
+    if !here && s.sought != url { s.sought = url.clone(); s.asks.push(.Stand { url: url.clone() }) }
+    if !here && s.top_host == s.host { return }
+    s.top_host = s.host.clone()
+    let best = if here && !url.is_empty() { s.art } else { ui.ImageId.none() }
+    if best == s.top { return }
+    s.under = s.top
+    s.top = best
+    s.turn += 1
 }
 
 /// Asks for the covers of `items`, starting at the playing track.
@@ -740,6 +764,6 @@ pub fn hear(mut s: State, n: bloodson.worker.News) {
         .Update { version } => if s.nightly || !bloodson.update.is_nightly(version) { s.update = version.clone(); s.update_note = "Version $version is ready to install." }
         .UpdateNote { text } => s.update_note = text.clone()
         .Replaced => s.quit = true
-        .Art { .. } | .Cover { .. } => {}
+        .Art { .. } | .Stand { .. } | .Cover { .. } => {}
     }
 }

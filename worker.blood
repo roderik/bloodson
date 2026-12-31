@@ -46,6 +46,8 @@ pub enum News {
     Now { host: str, now: bloodson.player.Now }
     List { host: str, id: str, items: Vec<bloodson.model.Item>, total: u64 }
     Art { url: str, side: u64, rgba: Vec<u8> }
+    /// The small cover enlarged, until the large one is here.
+    Stand { url: str, side: u64, rgba: Vec<u8> }
     Cover { url: str, side: u64, rgba: Vec<u8> }
     Levels { levels: Vec<Level> }
     Sound { member_host: str, sound: bloodson.model.Sound }

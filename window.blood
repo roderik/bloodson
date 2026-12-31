@@ -11,14 +11,25 @@ struct Lines {
     news: std.sync.Channel<bloodson.worker.News>
 }
 
-priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
-    let old = s.art
+/// Uploads a large cover. `old` is the one before it, which may still be fading out.
+priv fn show_art(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State, mut old: ui.ImageId, url: str, side: u64, rgba: Vec<u8>) needs { ui.WindowHost } {
+    let gone = old
     let fresh = ui.ImageId.none()
     let _ = r.with_window(.Main) { mut w =>
-        if !old.is_none() { w.release_image(old) }
+        if !gone.is_none() { w.release_image(gone) }
         if !rgba.is_empty() { fresh = w.upload_image(rgba.view_of(), side, side) }
     }
+    forget(mut s, gone)
+    old = s.art
     s.art = fresh
+    s.art_url = url.clone()
+}
+
+/// Never draws a picture that was released.
+priv fn forget(mut s: bloodson.app.State, gone: ui.ImageId) {
+    if gone.is_none() { return }
+    if s.under == gone { s.under = ui.ImageId.none() }
+    if s.top == gone { s.top = ui.ImageId.none() }
 }
 
 /// Covers kept in the window; the oldest go first.
@@ -30,6 +41,7 @@ priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.
     if s.thumbs.len() >= KEPT {
         let gone = s.thumbs.remove(0) catch { _ => return }
         old = gone.image
+        forget(mut s, old)
         s.asked.retain { u => u != gone.url }
     }
     let _ = r.with_window(.Main) { mut w =>
@@ -51,11 +63,11 @@ priv fn set_glass(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.a
 
 /// Uploads the drawn covers of the demo household.
 priv fn dress(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.app.State) needs { ui.WindowHost } {
-    show_art(mut r, mut s, 640, bloodson.demo.paint(2, 640))
     for i in 0..bloodson.demo.COVERS {
         let side = bloodson.worker.COVER_SIDE.to_u64()
         show_cover(mut r, mut s, "demo/$i", side, bloodson.demo.paint(i, side))
     }
+    bloodson.app.turn_cover(mut s)
 }
 
 /// Keeps the system's own player controls in step with the window. `at` is the position last seen.
@@ -78,6 +90,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     let first = true
     let shown = bloodson.media.Card {}
     let at: u64 = 0
+    let old_art = ui.ImageId.none()
     while r.next(
         mut s,
         |s, mut sh| {
@@ -115,6 +128,16 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             for a in s.asks { let _ = l.asks.send(a.clone()) }
             for k in s.keeps { let _ = l.keeps.send(k.clone()) }
         }
+        if lines is .None {
+            for o in s.outbox.clone() { bloodson.demo.obey(mut s, o); r.invalidate(.Main) }
+            bloodson.app.turn_cover(mut s)
+            if s.art_url != s.now.track.art {
+                let url = s.now.track.art.clone()
+                show_art(mut r, mut s, mut old_art, url, 640, bloodson.demo.paint(bloodson.demo.number(url), 640))
+                bloodson.app.turn_cover(mut s)
+                r.invalidate(.Main)
+            }
+        }
         s.outbox.clear()
         s.asks.clear()
         s.keeps.clear()
@@ -122,16 +145,19 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
         let heard = false
         while (l.news.try_recv()) is .Ok(n) {
             match n {
-                .Art { side, rgba, .. } => {
-                    show_art(mut r, mut s, side, rgba)
+                .Art { url, side, rgba } => {
+                    show_art(mut r, mut s, mut old_art, url, side, rgba)
+                    bloodson.app.turn_cover(mut s)
                     bloodson.media.MediaSys.cover(rgba, side)
                     shown = bloodson.media.Card {}
                 }
+                .Stand { url, side, rgba } => if s.sought == url && s.art_url != url { show_art(mut r, mut s, mut old_art, url, side, rgba); bloodson.app.turn_cover(mut s) }
                 .Cover { url, side, rgba } => show_cover(mut r, mut s, url, side, rgba)
                 _ => bloodson.app.hear(mut s, n)
             }
             heard = true
         }
+        bloodson.app.turn_cover(mut s)
         if heard { r.invalidate(.Main) }
         announce(s, mut shown, mut at)
     }

@@ -144,7 +144,7 @@ priv fn toggle(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, o
         if !label.is_empty() { v.text("label", label, v.style(face(13.0, ui.FACE_REGULAR, c.text))); v.space() }
         let st = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c.lead } else { c.track.with_alpha(0.55) }), pad: ui.Insets.all(2.0) })
         v.row("body", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 21.0 }, align: .Center, justify: if on { .End } else { .Start }, style: st }) { mut v =>
-            v.rect("knob", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(hex(0xFFFFFF)) }) })
+            v.rect("knob", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(hex(0xFFFFFF)), animate: true }) })
         }
     }
 }
@@ -152,7 +152,9 @@ priv fn toggle(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, o
 priv fn cover(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, art: str, side: f32, container: bool) {
     let img = s.cover(art)
     if !img.is_none() {
-        v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v => v.image("picture", ui.Size { w: side, h: side }, img) }
+        v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+            v.col("in", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v => v.image("picture", ui.Size { w: side, h: side }, img) }
+        }
         v.decorative()
         return
     }
@@ -180,7 +182,8 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                 if !s.update.is_empty() { update_bar(s, mut v, c) }
                 if !s.trouble.is_empty() { notice(s, mut v, c) }
                 if !s.ready() { lost(s, mut v, c) } else {
-                    match s.section {
+                    let at: u64 = match s.section { .Now => 0, .Queue => 1, .Favorites => 2, .Playlists => 3, .Library => 4, .Rooms => 5, .Alarms => 6, .Services => 7, .Settings => 8, .Search => 9 }
+                    v.col_ix(at, ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true, enter_dy: 4.0 }) }) { mut v => match s.section {
                         .Now => now_page(s, mut v, c, wide, size.h)
                         .Rooms => rooms_page(s, mut v, c, wide)
                         .Search => search_page(s, mut v, c, wide)
@@ -188,7 +191,7 @@ pub fn draw(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
                         .Services => services_page(s, mut v, c, wide)
                         .Settings => settings_page(s, mut v, c, wide)
                         _ => list_page(s, mut v, c, wide)
-                    }
+                    } }
                     if s.section != .Now && !s.now.track.title.is_empty() { strip(s, mut v, c, wide) }
                 }
             }
@@ -306,9 +309,9 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
 // Header, notices, compact player
 
 priv fn header(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
-    v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+    v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, pad: ui.Insets { left: 24.0, top: 0.0, right: if std.os.target() is .Windows { 152.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
         if !s.path.is_empty() { icon(mut v, c, "back", "Back", "chevron.left", 30.0, false, .Back) }
-        v.text("title", fit(mut v, s.list_title(), width - 400.0, 20.0, ui.FACE_SEMIBOLD), v.style(face(20.0, ui.FACE_SEMIBOLD, c.text)))
+        v.text("title", fit(mut v, s.list_title(), width - if std.os.target() is .Windows { 528.0 } else { 400.0 }, 20.0, ui.FACE_SEMIBOLD), v.style(face(20.0, ui.FACE_SEMIBOLD, c.text)))
         v.describe_heading()
         v.space()
         let pill = v.style(ui.Style { corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets.xy(4.0, 0.0) })
@@ -383,20 +386,20 @@ priv fn strip(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, w
     }
 }
 
+/// The playing cover. A new one fades in over the one before it.
 priv fn art(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, side: f32, radius: f32) {
     let large = side > 100.0
-    if !s.art.is_none() {
-        let st = v.style(ui.Style {
-            radius, clip_children: true, bg: .Some(c.group), shadow_blur: if large { 24.0 } else { 0.0 }, shadow_dy: if large { 9.0 } else { 0.0 }, shadow_alpha: if !large { 0.0 } else if s.look.dark { 0.36 } else { 0.16 }
-        })
-        v.col("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }) { mut v => v.image("picture", ui.Size { w: side, h: side }, s.art) }
-        v.describe_image("Cover of ${s.now.track.album}")
-        return
+    let st = v.style(ui.Style {
+        radius, clip_children: true, bg: .Some(c.group), shadow_blur: if large { 24.0 } else { 0.0 }, shadow_dy: if large { 9.0 } else { 0.0 }, shadow_alpha: if !large { 0.0 } else if s.look.dark { 0.36 } else { 0.16 }
+    })
+    let whole = ui.Size { w: side, h: side }
+    v.stack("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }) { mut v =>
+        if !s.under.is_none() { v.image("under", whole, s.under) }
+        v.col_ix(s.turn, ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(c.group), fade_enter: true }) }) { mut v =>
+            if s.top.is_none() { bloodson.symbols.draw(mut v, "note", "waveform", side * 0.5, side * 0.3, ui.FACE_REGULAR, c.track) } else { v.image("picture", whole, s.top) }
+        }
     }
-    v.col("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius, squircle: true, bg: .Some(c.group) }) }) { mut v =>
-        v.decorative()
-        bloodson.symbols.draw(mut v, "note", "waveform", side * 0.5, side * 0.3, ui.FACE_REGULAR, c.track)
-    }
+    if s.top.is_none() { v.decorative() } else { v.describe_image("Cover of ${s.now.track.album}") }
 }
 
 // Pages
@@ -439,11 +442,11 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
     v.row("now", ui.Box { h: .Fill, justify: .Center, gap }) { mut v =>
         v.col("player", ui.Box { w: .Fixed { pt: first }, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
             art(s, mut v, c, side, 13.0)
-            v.col("words", ui.Box { w: .Fixed { pt: side }, gap: 4.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed { pt: side }, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v => v.col(t.uri, ui.Box { gap: 4.0, style: v.style(ui.Style { fade_enter: true, enter_dy: 5.0 }) }) { mut v =>
                 say(mut v, "title", t.title, side, 24.0, ui.FACE_SEMIBOLD, c.text)
                 let sub = if t.album.is_empty() || t.album == t.title { t.artist.clone() } else if t.artist.is_empty() { t.album.clone() } else { "${t.artist} · ${t.album}" }
                 say(mut v, "sub", sub, side, 14.0, ui.FACE_REGULAR, c.soft)
-            }
+            } }
             let (ratio, at, of) = times(s)
             if t.seconds > 0 {
                 v.col("seek", ui.Box { w: .Fixed { pt: side } }) { mut v =>
@@ -799,6 +802,7 @@ priv fn floating(mut v: ui.View<bloodson.app.Msg>, c: Ink, at: ui.Insets, width:
         v.col("place", ui.Box { h: .Fill, pad: at, align: if top_right { .End } else { .Start }, justify: if top_right { .Start } else { .End } }) { mut v =>
             let st = v.style(ui.Style {
                 overlay: true, blocks_input: true, radius: 16.0, squircle: true, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair)
+                fade_enter: true, enter_dy: if top_right { -6.0 } else { 6.0 }
                 pad: ui.Insets.all(8.0), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.28
             })
             v.col("panel", ui.Box { w: .Fixed { pt: width }, gap: 2.0, style: st }) { mut v => body(mut v) }
@@ -807,12 +811,13 @@ priv fn floating(mut v: ui.View<bloodson.app.Msg>, c: Ink, at: ui.Insets, width:
 }
 
 priv fn sheet(mut v: ui.View<bloodson.app.Msg>, c: Ink, title: str, width: f32, body: (mut ui.View<bloodson.app.Msg>) -> ()) {
-    v.stack("sheet", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(12, 6, 8, 0.38)) }) }) { mut v =>
+    v.stack("sheet", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(12, 6, 8, 0.38)), fade_enter: true, fade_exit: true }) }) { mut v =>
         backdrop(mut v)
         v.describe_dialog()
         v.col("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let st = v.style(ui.Style {
                 overlay: true, blocks_input: true, radius: 20.0, squircle: true, bg: .Some(c.paper), border_w: 1.0, border: .Some(c.hair)
+                fade_enter: true, enter_dy: 10.0
                 pad: ui.Insets.all(22.0), shadow_blur: 36.0, shadow_dy: 14.0, shadow_alpha: 0.32
             })
             v.col("panel", ui.Box { w: .Fixed { pt: width }, gap: 12.0, style: st }) { mut v =>
