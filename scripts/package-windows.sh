@@ -9,6 +9,12 @@ mkdir -p "dist/$name"
 "$BLOOD" build main.blood --release -o "dist/$name/Bloodson.exe"
 cp assets/symbols/symbols.ttf LICENSE "dist/$name/"
 cp assets/symbols/LICENSE "dist/$name/LICENSE-symbols"
+# The Microsoft C++ runtime, which not every Windows has. `-find` prints one path per version.
+vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+for dll in vcruntime140.dll vcruntime140_1.dll; do
+  from="$("$vswhere" -latest -products '*' -find "VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/$dll" | tr -d '\r' | sort -V | tail -1)"
+  cp "$(cygpath -u "$from")" "dist/$name/"
+done
 # The tar that comes with Windows writes zip files; the one in Git Bash does not.
 (cd dist && /c/Windows/System32/tar.exe -a -cf "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256")
 echo "dist/$name.zip"
