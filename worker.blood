@@ -42,6 +42,8 @@ pub enum Order {
     Retry
     PutAlarm { alarm: bloodson.model.Alarm }
     DropAlarm { id: str }
+    /// Push notification received from a speaker's UPnP GENA subscription.
+    Event { kind: bloodson.events.Kind, initial: bool }
     Quit
 }
 
@@ -85,6 +87,11 @@ pub const COVER_SIDE: u32 = 88
 /// The largest list the window asks for.
 pub const LIST_MAX: u64 = 200
 
+priv const SUB_TIMEOUT_S: u64 = 1800
+priv const SUB_RENEW_NS: u64 = 900_000_000_000
+priv const SUB_RETRY_NS: u64 = 60_000_000_000
+priv const RESYNC_NS: u64 = 300_000_000_000
+
 struct Desk {
     seed: str = ""
     host: str = ""
@@ -97,7 +104,8 @@ struct Desk {
     version: u64 = 0
     /// Half seconds left in which the players are asked often, because somebody is at the controls.
     brisk: u64 = 0
-    /// Rooms of the selected group.
+    /// Known household groups and rooms of the selected group.
+    groups: Vec<bloodson.model.Group> = []
     members: Vec<bloodson.model.Member> = []
     memory: str = ""
     /// Folder of kept pictures; empty keeps none.
@@ -105,6 +113,14 @@ struct Desk {
     /// The playlist that holds the cleared queue, and the half seconds it is kept.
     copy: str = ""
     copy_left: u64 = 0
+    /// Ephemeral local port for UPnP GENA NOTIFY callbacks (0 when unavailable).
+    port: u16 = 0
+    subs: Vec<bloodson.events.Sub> = []
+    sub_host: str = ""
+    sub_confirmed: bool = false
+    sub_at_ns: u64 = 0
+    sub_tried_ns: u64 = 0
+    resync_at_ns: u64 = 0
 }
 
 /// Longer than the window offers to undo.
@@ -118,25 +134,82 @@ priv fn drop_copy(mut d: Desk) needs { http.Client } {
 
 priv fn tell(out: std.sync.Channel<News>, move n: News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-/// Half a second, the shortest time between two questions.
+/// Half a second, the shortest time between two fallback questions.
 priv const BEAT: u64 = 500_000_000
 priv const BRISK: u64 = 120
 
-/// Runs until `Quit` or until the window closes the channel. While music plays or somebody is at the
-/// controls the players are asked twice a second whether anything changed, otherwise every two seconds.
-/// They could also call back, but the firewall would have to let them in. An order never waits. `memory` is the file that keeps the
-/// last speaker found, so that the next start does not have to search; empty means no file.
-pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+priv fn unsubscribe_all(mut d: Desk) needs { std.sys.Net } {
+    for sub in d.subs { bloodson.events.unsubscribe(sub) }
+    d.subs.clear()
+    d.sub_host = ""
+    d.sub_confirmed = false
+}
+
+priv fn subscribe_all(mut d: Desk) needs { std.sys.Net } {
+    unsubscribe_all(mut d)
+    let now = std.perf.now_ns()
+    d.sub_tried_ns = now
+    if d.port == 0 || d.host.is_empty() { return }
+    let .Some(local_ip) = bloodson.events.local_ip_for(d.host) else { return }
+    d.sub_host = d.host.clone()
+    d.sub_at_ns = now
+    for k in [bloodson.events.Kind.Transport, .GroupVolume, .Topology, .Content] {
+        if bloodson.events.subscribe(d.host, local_ip, d.port, k, SUB_TIMEOUT_S) is .Some(sub) {
+            d.subs.push(move sub)
+        }
+    }
+    for m in d.members {
+        if bloodson.events.subscribe(m.host, local_ip, d.port, .RoomVolume, SUB_TIMEOUT_S) is .Some(sub) {
+            d.subs.push(move sub)
+        }
+    }
+}
+
+priv fn renew_all(mut d: Desk) needs { std.sys.Net } {
+    if d.subs.is_empty() { subscribe_all(mut d); return }
+    let ok = true
+    for sub in d.subs {
+        if !bloodson.events.renew(sub, SUB_TIMEOUT_S) { ok = false; break }
+    }
+    if ok { d.sub_at_ns = std.perf.now_ns() } else { subscribe_all(mut d) }
+}
+
+/// Runs until `Quit` or until the window closes the channel. Subscribes to speaker UPnP GENA
+/// events so steady-state playback does zero polling, and falls back to `pulse()` polling if a
+/// firewall blocks incoming NOTIFY callbacks.
+pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory: str, cache: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll, std.sys.Fs, std.tasks.Tasks } {
     let d = Desk { memory: memory.clone(), cache: cache.clone() }
+    let ready = std.sync.Channel.new<u16>(1)
+    let stop = std.sync.Channel.new<u8>(1)
+    scope {
+        let listener = fork { bloodson.events.run_listener(ready, stop, orders) }
+        d.port = ready.recv() catch { _ => 0 }
+        work_loop(mut d, orders, out)
+        unsubscribe_all(mut d)
+        let _ = stop.send(1)
+        bloodson.events.wake_listener(d.port)
+        std.tasks.Task.join_ok(move listener)
+    }
+    std.sync.Channel.release(move stop)
+    std.sync.Channel.release(move ready)
+}
+
+priv fn work_loop(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
     let turn: u64 = 0
-    if bloodson.cache.recall(cache) is .Some(last) {
+    if bloodson.cache.recall(d.cache) is .Some(last) {
         // The large cover of the last view, only when it is on disk.
         let url = bloodson.model.art_url(last.host, last.now.track.art)
-        let rgba = scaled(bloodson.cache.get(bloodson.cache.path(cache, "pictures", url)), ART_SIDE)
+        let rgba = scaled(bloodson.cache.get(bloodson.cache.path(d.cache, "pictures", url)), ART_SIDE)
         if !rgba.is_empty() { d.art = url.clone(); tell(out, .Art { url, side: ART_SIDE.to_u64(), rgba }) }
     }
-    let known = bloodson.memory.load(memory)
-    if !known.is_empty() && (try bloodson.player.groups(known)).is_ok() { d.seed = known.clone() }
+    let known = bloodson.memory.load(d.memory)
+    if !known.is_empty() {
+        if (try bloodson.player.groups(known)) is .Ok(gs) {
+            d.seed = known.clone()
+            apply_groups(mut d, out, move gs)
+            turn = 1
+        }
+    }
     loop {
         if d.seed.is_empty() {
             tell(out, .Searching)
@@ -146,26 +219,62 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
                 bloodson.memory.save(d.memory, h)
             }
         }
+        let now_ns = std.perf.now_ns()
         if !d.seed.is_empty() {
-            if turn % 12 == 0 { rooms(mut d, out) }
-            if !d.host.is_empty() {
-                if beat(mut d) || turn % 8 == 0 { refresh(mut d, out) }
-                if turn % 4 == 0 { levels(d, out); follow(mut d, out) }
-                if turn % 24 == 0 {
-                    if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
+            if d.sub_confirmed && !d.host.is_empty() {
+                if d.host != d.sub_host {
+                    subscribe_all(mut d)
+                } else if now_ns - d.sub_at_ns >= SUB_RENEW_NS {
+                    renew_all(mut d)
+                } else if now_ns - d.resync_at_ns >= RESYNC_NS {
+                    refresh(mut d, out)
+                    d.resync_at_ns = now_ns
+                }
+            } else {
+                if turn % 12 == 0 { rooms(mut d, out) }
+                if !d.host.is_empty() {
+                    if beat(mut d) || turn % 8 == 0 { refresh(mut d, out); d.resync_at_ns = now_ns }
+                    if turn % 4 == 0 { levels(d, out); follow(mut d, out) }
+                    if turn % 24 == 0 {
+                        if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
+                    }
+                    if d.port > 0 && (d.sub_host != d.host || now_ns - d.sub_tried_ns >= SUB_RETRY_NS) {
+                        subscribe_all(mut d)
+                    }
                 }
             }
         }
-        let step: u64 = if d.brisk > 0 || d.pulse.state == "PLAYING" { 1 } else { 4 }
-        turn = turn / step * step + step
-        d.brisk = if d.brisk > step { d.brisk - step } else { 0 }
-        d.copy_left = if d.copy_left > step { d.copy_left - step } else { 0 }
-        if d.copy_left == 0 { drop_copy(mut d) }
-        match orders.recv_timeout(BEAT * step) {
+        let wait_ns: u64 = if !d.seed.is_empty() && !d.host.is_empty() && d.sub_confirmed {
+            if d.copy_left > 0 {
+                d.copy_left = if d.copy_left > 4 { d.copy_left - 4 } else { 0 }
+                if d.copy_left == 0 { drop_copy(mut d) }
+                BEAT * 4
+            } else {
+                if !d.copy.is_empty() { drop_copy(mut d) }
+                60_000_000_000
+            }
+        } else {
+            let step: u64 = if d.brisk > 0 || d.pulse.state == "PLAYING" { 1 } else { 4 }
+            turn = turn / step * step + step
+            d.brisk = if d.brisk > step { d.brisk - step } else { 0 }
+            d.copy_left = if d.copy_left > step { d.copy_left - step } else { 0 }
+            if d.copy_left == 0 { drop_copy(mut d) }
+            BEAT * step
+        }
+        match orders.recv_timeout(wait_ns) {
             .Ok(first) => {
-                if !obey_all(mut d, orders, out, first.clone()) { return }
-                turn = 0
-                d.brisk = BRISK
+                let (keep_going, had_cmd) = obey_all(mut d, orders, out, first.clone())
+                if !keep_going { return }
+                if had_cmd {
+                    turn = 0
+                    d.brisk = BRISK
+                    if d.sub_confirmed && !d.host.is_empty() {
+                        if d.host != d.sub_host { subscribe_all(mut d) }
+                        refresh(mut d, out)
+                        levels(d, out)
+                        d.resync_at_ns = std.perf.now_ns()
+                    }
+                }
             }
             .Err(.Timeout) => {}
             .Err(_) => return
@@ -175,10 +284,28 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
 
 /// Carries out `first` and everything queued behind it. Only the newest of several volume or seek
 /// orders in a row is sent, so dragging a slider does not flood the player.
-priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> bool needs { http.Client, bloodson.wake.WakeSys } {
+/// Returns `(keep_going, had_non_event_cmd)`.
+priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> (bool, bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs } {
     let batch: Vec<Order> = [move first]
     let _ = orders.drain(mut batch)
+    let need_transport = false
+    let need_topology = false
+    let need_levels = false
+    let need_content = false
+    let had_cmd = false
     for i in 0..batch.len() {
+        if batch[i] is .Event { kind, initial } {
+            d.sub_confirmed = true
+            if !initial {
+                match kind {
+                    .Transport | .GroupVolume => need_transport = true
+                    .Topology => need_topology = true
+                    .RoomVolume => need_levels = true
+                    .Content => need_content = true
+                }
+            }
+            continue
+        }
         if i + 1 < batch.len() {
             if batch[i] is .Volume { .. } && batch[i + 1] is .Volume { .. } { continue }
             if batch[i] is .Seek { .. } && batch[i + 1] is .Seek { .. } { continue }
@@ -187,10 +314,22 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             if batch[i] is .Bass { .. } && batch[i + 1] is .Bass { .. } { continue }
             if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
-        if batch[i] is .Quit { drop_copy(mut d); return false }
+        if batch[i] is .Quit { drop_copy(mut d); return (false, false) }
+        had_cmd = true
         obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(batch[i].clone()) }) }
     }
-    true
+    if need_topology && !d.seed.is_empty() {
+        rooms(mut d, out)
+        if !d.host.is_empty() { subscribe_all(mut d) }
+    }
+    if need_transport && !d.host.is_empty() {
+        refresh(mut d, out)
+        d.resync_at_ns = std.perf.now_ns()
+        if (try bloodson.player.sleep_left(d.host)) is .Ok(left) { tell(out, .Sleep { left }) }
+    }
+    if need_levels && !d.host.is_empty() { levels(d, out) }
+    if need_content && !d.host.is_empty() { follow(mut d, out) }
+    (true, had_cmd)
 }
 
 priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Client, bloodson.wake.WakeSys } fails { bloodson.player.Error } {
@@ -201,6 +340,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             if !d.host.is_empty() { d.art = "" }
             d.host = host.clone()
             d.coordinator = coordinator.clone()
+            for g in d.groups { if g.coordinator == coordinator { d.members = g.members.clone() } }
             list(mut d, out)
         }
         .Play => bloodson.control.play(h)?
@@ -256,8 +396,8 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
         .ListAlarms => tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? })
         .PutAlarm { alarm } => { bloodson.control.put_alarm(d.seed, alarm)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
         .DropAlarm { id } => { bloodson.control.drop_alarm(d.seed, id)?; tell(out, .Alarms { list: bloodson.player.alarms(d.seed)? }) }
-        .Retry => { d.seed = ""; d.failures = 0 }
-        .Quit => {}
+        .Retry => { d.seed = ""; d.failures = 0; d.sub_confirmed = false }
+        .Event { .. } | .Quit => {}
     }
 }
 
@@ -294,6 +434,13 @@ priv fn levels(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloods
     if all.len() > 0 { tell(out, .Levels { levels: move all }) }
 }
 
+priv fn apply_groups(mut d: Desk, out: std.sync.Channel<News>, move gs: Vec<bloodson.model.Group>) needs { bloodson.wake.WakeSys } {
+    d.failures = 0
+    d.groups = gs.clone()
+    for g in gs { if g.coordinator == d.coordinator { d.members = g.members.clone(); d.host = g.host.clone() } }
+    tell(out, .Rooms { groups: move gs })
+}
+
 priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     let gs = bloodson.player.groups(d.seed) catch { _ => {
         d.failures += 1
@@ -301,9 +448,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, blo
         if d.failures >= 3 { d.seed = ""; d.failures = 0 }
         return
     } }
-    d.failures = 0
-    for g in gs { if g.coordinator == d.coordinator { d.members = g.members.clone(); d.host = g.host.clone() } }
-    tell(out, .Rooms { groups: move gs })
+    apply_groups(mut d, out, move gs)
 }
 
 priv fn refresh(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {

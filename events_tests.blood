@@ -1,0 +1,26 @@
+namespace bloodson.events
+
+test "request line maps to event kind" {
+    assert kind_of_request("NOTIFY /e/t HTTP/1.1\r\nHOST: 10.0.0.2\r\n") == .Some(.Transport)
+    assert kind_of_request("NOTIFY /e/v HTTP/1.1\r\n") == .Some(.GroupVolume)
+    assert kind_of_request("NOTIFY /e/z HTTP/1.1\r\n") == .Some(.Topology)
+    assert kind_of_request("NOTIFY /e/c HTTP/1.1\r\n") == .Some(.Content)
+    assert kind_of_request("NOTIFY /e/r HTTP/1.1\r\n") == .Some(.RoomVolume)
+    assert kind_of_request("GET / HTTP/1.1\r\n").is_none()
+}
+
+test "headers parse SID and initial SEQ case-insensitively" {
+    let h = "HTTP/1.1 200 OK\r\nsid: uuid:RINCON_0001_sub00001\r\nTIMEOUT: Second-1800\r\n"
+    assert header_value(h, "SID") == .Some("uuid:RINCON_0001_sub00001")
+    assert header_value(h, "timeout") == .Some("Second-1800")
+    assert is_initial("NOTIFY /e/t HTTP/1.1\r\nSEQ: 0\r\n")
+    assert !is_initial("NOTIFY /e/t HTTP/1.1\r\nSEQ: 1\r\n")
+}
+
+test "local ip prefers the speaker's /24 subnet" {
+    let a = std.sys.Ipv4Addr.parse("192.168.1.50")?
+    let b = std.sys.Ipv4Addr.parse("10.0.5.20")?
+    assert pick_local_ip("10.0.5.99", [a, b]) == .Some("10.0.5.20")
+    assert pick_local_ip("192.168.1.12", [a, b]) == .Some("192.168.1.50")
+    assert pick_local_ip("10.9.9.1", [b]) == .Some("10.0.5.20")
+}

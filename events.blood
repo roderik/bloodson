@@ -1,0 +1,210 @@
+/// Cross-platform UPnP GENA event subscriptions (`SUBSCRIBE` / `NOTIFY`) over `std.sys.Net` and
+/// `std.sys.Poll`, so speakers push state changes instead of being polled every two seconds.
+namespace bloodson.events
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Transport, GroupVolume, Topology, Content, RoomVolume }
+
+pub struct Sub {
+    pub host: str
+    pub path: str
+    pub sid: str
+    pub kind: Kind
+}
+
+pub fn event_path(k: Kind) -> str {
+    match k {
+        .Transport => "/MediaRenderer/AVTransport/Event"
+        .GroupVolume => "/MediaRenderer/GroupRenderingControl/Event"
+        .Topology => "/ZoneGroupTopology/Event"
+        .Content => "/MediaServer/ContentDirectory/Event"
+        .RoomVolume => "/MediaRenderer/RenderingControl/Event"
+    }
+}
+
+pub fn callback_path(k: Kind) -> str {
+    match k {
+        .Transport => "/e/t"
+        .GroupVolume => "/e/v"
+        .Topology => "/e/z"
+        .Content => "/e/c"
+        .RoomVolume => "/e/r"
+    }
+}
+
+/// Maps the request line `NOTIFY /e/x HTTP/1.1` to its `Kind`.
+pub fn kind_of_request(head: str) -> Option<Kind> {
+    let first = head.lines()
+    if first.is_empty() { return .None }
+    let parts = first[0].split(" ")
+    if parts.len() < 2 { return .None }
+    match parts[1] {
+        "/e/t" => .Some(.Transport)
+        "/e/v" => .Some(.GroupVolume)
+        "/e/z" => .Some(.Topology)
+        "/e/c" => .Some(.Content)
+        "/e/r" => .Some(.RoomVolume)
+        _ => .None
+    }
+}
+
+/// Parses a header value case-insensitively from an HTTP/1.1 header block.
+pub fn header_value(head: str, name: str) -> Option<str> {
+    let want = std.text.ascii_lower_str(name)
+    for line in head.lines() {
+        let colon = line.find(":") catch { _ => continue }
+        if std.text.ascii_lower_str(line[0..colon].trim()) == want {
+            return .Some(line[colon + 1..line.len()].trim().clone())
+        }
+    }
+    .None
+}
+
+/// Whether `head` is the initial `SEQ: 0` snapshot delivered right after `SUBSCRIBE`.
+pub fn is_initial(head: str) -> bool {
+    if header_value(head, "SEQ") is .Some(v) { v == "0" } else { false }
+}
+
+/// Picks the local IPv4 address on the same subnet as `speaker_host`, or the first private IPv4.
+pub fn local_ip_for(speaker_host: str) -> Option<str> needs { std.sys.Net } {
+    let addrs = std.sys.Net.local_addrs() catch { _ => return .None }
+    pick_local_ip(speaker_host, addrs)
+}
+
+pub fn pick_local_ip(speaker_host: str, addrs: Vec<std.sys.Ipv4Addr>) -> Option<str> {
+    let sp = speaker_host.split(".")
+    if sp.len() == 4 {
+        for a in addrs {
+            let t = a.text()
+            let p = t.split(".")
+            if p.len() == 4 && p[0] == sp[0] && p[1] == sp[1] && p[2] == sp[2] { return .Some(t) }
+        }
+        for a in addrs {
+            let t = a.text()
+            let p = t.split(".")
+            if p.len() == 4 && p[0] == sp[0] && p[1] == sp[1] { return .Some(t) }
+        }
+    }
+    for a in addrs {
+        let t = a.text()
+        let p = t.split(".")
+        if p.len() != 4 { continue }
+        let priv_ip = p[0] == "10" || (p[0] == "192" && p[1] == "168")
+            || (p[0] == "172" && (std.num.parse_u64(p[1]) catch { _ => 0 }) / 16 == 1)
+        if priv_ip { return .Some(t) }
+    }
+    .None
+}
+
+priv fn exchange(host: str, req: str) -> Option<str> needs { std.sys.Net } {
+    let ip = std.sys.Ipv4Addr.parse(host) catch { _ => return .None }
+    let wait = std.os.Timespec { sec: 1, nsec: 500_000_000 }
+    let fd = std.sys.Net.connect(.V4 { ip, port: 1400 }, .Some(wait)) catch { _ => return .None }
+    defer { std.sys.Net.close_quiet(move fd) }
+    std.sys.Net.send(fd, req) catch { _ => return .None }
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    let _ = std.sys.Net.recv_upto(fd, mut buf, 4096) catch { _ => return .None }
+    let text = buf.to_str() catch { _ => return .None }
+    .Some(text)
+}
+
+/// Subscribes to `kind` on `host:1400` with callback `http://<local_ip>:<port>/e/<k>`.
+pub fn subscribe(host: str, local_ip: str, port: u16, kind: Kind, timeout_s: u64) -> Option<Sub> needs { std.sys.Net } {
+    let path = event_path(kind)
+    let cb = "http://$local_ip:$port${callback_path(kind)}"
+    let req = "SUBSCRIBE $path HTTP/1.1\r\nHOST: $host:1400\r\nCALLBACK: <$cb>\r\nNT: upnp:event\r\nTIMEOUT: Second-$timeout_s\r\nConnection: close\r\n\r\n"
+    let .Some(resp) = exchange(host, req) else { return .None }
+    if !resp.starts_with("HTTP/1.1 200") && !resp.starts_with("HTTP/1.0 200") { return .None }
+    let .Some(sid) = header_value(resp, "SID") else { return .None }
+    if sid.is_empty() { return .None }
+    .Some(Sub { host: host.clone(), path, sid, kind })
+}
+
+/// Renews an existing subscription; returns `false` when the speaker rejected or missed it.
+pub fn renew(sub: Sub, timeout_s: u64) -> bool needs { std.sys.Net } {
+    let req = "SUBSCRIBE ${sub.path} HTTP/1.1\r\nHOST: ${sub.host}:1400\r\nSID: ${sub.sid}\r\nTIMEOUT: Second-$timeout_s\r\nConnection: close\r\n\r\n"
+    let .Some(resp) = exchange(sub.host, req) else { return false }
+    resp.starts_with("HTTP/1.1 200") || resp.starts_with("HTTP/1.0 200")
+}
+
+/// Best-effort `UNSUBSCRIBE` when switching rooms or shutting down.
+pub fn unsubscribe(sub: Sub) needs { std.sys.Net } {
+    let req = "UNSUBSCRIBE ${sub.path} HTTP/1.1\r\nHOST: ${sub.host}:1400\r\nSID: ${sub.sid}\r\nConnection: close\r\n\r\n"
+    let _ = exchange(sub.host, req)
+}
+
+priv fn find_header_end(b: [u8]) -> Option<u64> {
+    if b.len() < 4 { return .None }
+    for i in 0..b.len() - 3 {
+        if b[i] == 13u8 && b[i + 1] == 10u8 && b[i + 2] == 13u8 && b[i + 3] == 10u8 {
+            return .Some(i + 4)
+        }
+    }
+    .None
+}
+
+priv fn handle_notify(move conn: std.os.Fd, orders: std.sync.Channel<bloodson.worker.Order>) needs { std.sys.Net, std.sys.Poll } {
+    defer { std.sys.Net.close_quiet(move conn) }
+    std.sys.Net.set_nonblocking(conn, true) catch { _ => return }
+    let p = std.sys.Poll.open() catch { _ => return }
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    std.sys.Poll.register_fd(mut p, conn.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => return }
+    let evs: Vec<std.sys.PollEvent> = Vec.with_capacity(4)
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let hdr_end: Option<u64> = .None
+    let content_len: u64 = 0
+    let max_total: u64 = 262_144
+    loop {
+        if buf.len() >= max_total { break }
+        if hdr_end is .Some(he) {
+            if buf.len() >= he + content_len { break }
+        }
+        evs.clear()
+        let n_ev = std.sys.Poll.wait(mut p, mut evs, .Some(500_000_000u64)) catch { _ => break }
+        if n_ev == 0 { break }
+        let got = std.sys.Net.recv_upto(conn, mut buf, 8192) catch { _ => break }
+        if got == 0 { break }
+        if hdr_end is .None {
+            if find_header_end(buf.view_of()) is .Some(he) {
+                hdr_end = .Some(he)
+                let head = std.text.from_utf8_slice(buf.view_of()[0..he]) ?? ""
+                if header_value(head, "Content-Length") is .Some(v) {
+                    content_len = std.num.parse_u64(v) catch { _ => 0 }
+                }
+            }
+        }
+    }
+    let _ = try std.sys.Net.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let .Some(he) = hdr_end else { return }
+    let head = std.text.from_utf8_slice(buf.view_of()[0..he]) ?? ""
+    if kind_of_request(head) is .Some(kind) {
+        let _ = orders.send(.Event { kind, initial: is_initial(head) })
+    }
+}
+
+/// Starts the local UPnP NOTIFY listener, sends its bound port (or 0 on failure) on `ready`,
+/// and serves until `stop` becomes true (woken by a local connect on quit).
+pub fn run_listener(ready: std.sync.Channel<u16>, stop: std.sync.Channel<u8>, orders: std.sync.Channel<bloodson.worker.Order>) needs { std.sys.Net, std.sys.Poll } {
+    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }, std.sys.ListenOptions {}) catch { _ => { let _ = ready.send(0); return } }
+    defer { std.sys.Net.close_quiet(move listener) }
+    let port = std.sys.Net.local_port(listener) catch { _ => { let _ = ready.send(0); return } }
+    let _ = ready.send(port)
+    loop {
+        let conn = std.sys.Net.accept(listener) catch { _ => return }
+        if !(stop.try_recv() is .Err(.Empty)) {
+            std.sys.Net.close_quiet(move conn)
+            return
+        }
+        handle_notify(move conn, orders)
+    }
+}
+
+/// Wakes a listener blocked in `accept` so it observes `stop` and exits cleanly.
+pub fn wake_listener(port: u16) needs { std.sys.Net } {
+    if port == 0 { return }
+    let ip = std.sys.Ipv4Addr.parse("127.0.0.1") catch { _ => return }
+    let wait = std.os.Timespec { sec: 0, nsec: 200_000_000 }
+    if (try std.sys.Net.connect(.V4 { ip, port }, .Some(wait))) is .Ok(fd) {
+        std.sys.Net.close_quiet(move fd)
+    }
+}
