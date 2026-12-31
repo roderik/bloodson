@@ -69,9 +69,10 @@ priv fn announce(s: bloodson.app.State, mut shown: bloodson.media.Card, mut at: 
 }
 
 /// Runs until the window closes. Without `lines` nothing is sent and nothing arrives.
-priv fn window(move start: bloodson.app.State, lines: Option<view Lines>) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys } {
+priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol_file: str) -> u8 needs { ui.WindowHost, bloodson.look.LookSys, bloodson.media.MediaSys } {
     let s = move start
     let r = ui.app.Runner.open<Win, bloodson.app.Msg>()
+    if !(std.os.target() is .MacOs) { r.font(ui.FACE_USER, symbol_file) }
     defer { r.close() }
     s.look = bloodson.look.read()
     let first = true

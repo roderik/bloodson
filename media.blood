@@ -4,13 +4,9 @@
 namespace bloodson.media
 
 pub extern service MediaSys {
-    @target(os = "macos")
     fn show(title: [u8], artist: [u8], album: [u8], length: u64, at: u64, state: u32) = "bloodson_media_show"
-    @target(os = "macos")
     fn cover(rgba: [u8], side: u64) = "bloodson_media_cover"
-    @target(os = "macos")
     fn take() -> u32 = "bloodson_media_take"
-    @target(os = "macos")
     fn position() -> u64 = "bloodson_media_position"
 }
 

@@ -1,13 +1,10 @@
-/// Follows the macOS settings for appearance and accessibility. The app has no setting of its own.
+/// Follows the system settings for appearance and accessibility. The app has no setting of its own.
 namespace bloodson.look
 
 pub extern service LookSys {
-    @target(os = "macos")
     fn look() -> u32 = "bloodson_look"
-    @target(os = "macos")
     fn country_code() -> u32 = "bloodson_region"
     /// For demo pictures only: 1 light, 2 dark.
-    @target(os = "macos")
     fn pose(how: u32) = "bloodson_pose"
 }
 

@@ -1,0 +1,53 @@
+// What the window asks of a Linux desktop. The same functions as mac/look.m and mac/media.m.
+#include <locale.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static uint32_t posed;
+
+// Reads a GNOME setting; false when it is absent or the tool is not installed.
+static int setting(const char *command, char *out, int cap) {
+    FILE *p = popen(command, "r");
+    if (!p) return 0;
+    int ok = fgets(out, cap, p) != NULL;
+    pclose(p);
+    return ok;
+}
+
+// Bit 0: dark. Bit 1: reduce motion. Bit 2: solid surfaces, always. Bit 3: increase contrast.
+uint32_t bloodson_look(void) {
+    static uint32_t kept;
+    static time_t next;
+    if (posed) return (posed == 2 ? 1u : 0u) | 4u;
+    time_t now = time(NULL);
+    if (now < next) return kept;
+    next = now + 10;
+    char line[128];
+    uint32_t out = 4u;
+    if (setting("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null", line, sizeof line) && strstr(line, "dark")) out |= 1u;
+    if (setting("gsettings get org.gnome.desktop.interface enable-animations 2>/dev/null", line, sizeof line) && strstr(line, "false")) out |= 2u;
+    if (setting("gsettings get org.gnome.desktop.a11y.interface high-contrast 2>/dev/null", line, sizeof line) && strstr(line, "true")) out |= 8u;
+    kept = out;
+    return out;
+}
+
+uint32_t bloodson_region(void) {
+    const char *l = getenv("LC_ALL");
+    if (!l || !*l) l = getenv("LANG");
+    const char *u = l ? strchr(l, '_') : NULL;
+    if (!u || u[1] < 'A' || u[1] > 'Z' || u[2] < 'A' || u[2] > 'Z') return 0;
+    return ((uint32_t)u[1] << 8) | (uint32_t)u[2];
+}
+
+void bloodson_pose(uint32_t how) { posed = how; }
+
+// Player controls of the desktop are not connected yet.
+void bloodson_media_show(const uint8_t *a, uint64_t an, const uint8_t *b, uint64_t bn, const uint8_t *c, uint64_t cn, uint64_t length, uint64_t at, uint32_t state) {
+    (void)a; (void)an; (void)b; (void)bn; (void)c; (void)cn; (void)length; (void)at; (void)state;
+}
+void bloodson_media_cover(const uint8_t *rgba, uint64_t n, uint64_t side) { (void)rgba; (void)n; (void)side; }
+uint32_t bloodson_media_take(void) { return 0; }
+uint64_t bloodson_media_position(void) { return 0; }

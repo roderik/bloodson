@@ -1,0 +1,46 @@
+# Checks and tests on every system, and packages Linux and Windows. macOS is packaged where it is signed.
+name: Build
+on:
+  workflow_call:
+    inputs:
+      number:
+        type: string
+        default: "0"
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, name: macos-arm64 }
+          - { os: ubuntu-24.04, name: linux-x86_64, package: scripts/package-linux.sh }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, package: scripts/package-linux.sh }
+          - { os: windows-2025, name: windows-x86_64, package: scripts/package-windows.sh }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          number: ${{ inputs.number }}
+      - run: ~/.blood/bin/blood check --all-errors
+      - run: ~/.blood/bin/blood test
+      - if: matrix.package
+        run: ${{ matrix.package }}
+      - if: matrix.package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 3

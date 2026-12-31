@@ -68,7 +68,7 @@ priv fn icon(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, sym
         v.describe_label(label)
         v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("glyph", symbol, glyph + 6.0, glyph, ui.FACE_MEDIUM, .Color { color: if on { c.lead } else { c.text } })
+            bloodson.symbols.draw(mut v, "glyph", symbol, glyph + 6.0, glyph, ui.FACE_MEDIUM, if on { c.lead } else { c.text })
         }
         if on {
             v.col("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
@@ -89,7 +89,7 @@ priv fn play_button(mut v: ui.View<bloodson.app.Msg>, c: Ink, on: bool, side: f3
         v.describe_label(if on { "Pause" } else { "Play" })
         v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("glyph", if on { "pause.fill" } else { "play.fill" }, side * 0.5, side * 0.42, ui.FACE_SEMIBOLD, .Color { color: c.on_lead })
+            bloodson.symbols.draw(mut v, "glyph", if on { "pause.fill" } else { "play.fill" }, side * 0.5, side * 0.42, ui.FACE_SEMIBOLD, c.on_lead)
         }
     }
 }
@@ -158,7 +158,7 @@ priv fn cover(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, a
     }
     v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, squircle: true, bg: .Some(c.group) }) }) { mut v =>
         v.decorative()
-        v.system_symbol("note", if container { "folder" } else { "music.note" }, 20.0, 15.0, ui.FACE_REGULAR, .Color { color: c.track })
+        bloodson.symbols.draw(mut v, "note", if container { "folder" } else { "music.note" }, 20.0, 15.0, ui.FACE_REGULAR, c.track)
     }
 }
 
@@ -233,7 +233,7 @@ priv fn keys(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>) {
 priv fn rail(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     let back = if s.glass { c.rail.with_alpha(if s.look.dark { 0.45 } else { 0.70 }) } else { c.rail }
     v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, style: v.style(ui.Style { bg: .Some(back) }) }) { mut v =>
-        v.spacer("chrome", .Fill, .Fixed { pt: 52.0 })
+        v.spacer("chrome", .Fill, .Fixed { pt: if std.os.target() is .MacOs { 52.0 } else { 12.0 } })
         v.scroll("nav", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             heading(mut v, c, "music_h", "Music")
             page(s, mut v, c, "now", .Now, "waveform", "")
@@ -265,7 +265,7 @@ priv fn page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, ke
     v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
         v.on_click(.Show(sec))
         v.describe_click_label(bloodson.app.section_title(sec))
-        v.system_symbol("sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+        bloodson.symbols.draw(mut v, "sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, c.lead)
         v.text("name", bloodson.app.section_title(sec), v.style(face(14.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, c.text)))
         if !count.is_empty() { v.space(); v.text("count", count, v.style(digits(12.0, c.soft))) }
     }
@@ -287,13 +287,13 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
         v.row("where", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 9.0, style: st }) { mut v =>
             v.on_click(.Toggle(.Output))
             v.describe_click_label("Playing in $place. Choose another room")
-            v.system_symbol("sym", if all.len() > 1 { "hifispeaker.2.fill" } else { "hifispeaker.fill" }, 22.0, 17.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+            bloodson.symbols.draw(mut v, "sym", if all.len() > 1 { "hifispeaker.2.fill" } else { "hifispeaker.fill" }, 22.0, 17.0, ui.FACE_MEDIUM, c.lead)
             v.col("names", ui.Box { w: .Fixed { pt: 116.0 }, gap: 1.0 }) { mut v =>
                 say(mut v, "lead", lead, 116.0, 13.0, ui.FACE_SEMIBOLD, c.text)
                 if !rest.is_empty() { say(mut v, "rest", rest, 116.0, 12.0, ui.FACE_REGULAR, c.soft) }
             }
             v.space()
-            v.system_symbol("more", "chevron.up.chevron.down", 14.0, 11.0, ui.FACE_MEDIUM, .Color { color: c.soft })
+            bloodson.symbols.draw(mut v, "more", "chevron.up.chevron.down", 14.0, 11.0, ui.FACE_MEDIUM, c.soft)
         }
         v.row("level", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0 }) { mut v =>
             icon(mut v, c, "mute", if s.now.muted { "Unmute $place" } else { "Mute $place" }, if s.now.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 30.0, s.now.muted, .Mute)
@@ -327,7 +327,7 @@ priv fn banner(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, 
     let st = v.style(ui.Style { radius: 10.0, squircle: true, bg: .Some(ui.Color.over_srgb(c.paper, tint, 0.12)), pad: ui.Insets.xy(14.0, 0.0) })
     v.row(key, ui.Box { h: .Fixed { pt: 52.0 }, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 10.0 } }) { mut v =>
         v.row("body", ui.Box { h: .Fill, align: .Center, gap: 10.0, style: st }) { mut v =>
-            v.system_symbol("sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color: tint })
+            bloodson.symbols.draw(mut v, "sym", symbol, 20.0, 15.0, ui.FACE_MEDIUM, tint)
             v.text("text", text, v.style(face(13.0, ui.FACE_MEDIUM, c.text)))
             v.describe_live_polite()
             v.space()
@@ -395,7 +395,7 @@ priv fn art(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, sid
     }
     v.col("art", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { radius, squircle: true, bg: .Some(c.group) }) }) { mut v =>
         v.decorative()
-        v.system_symbol("note", "waveform", side * 0.5, side * 0.3, ui.FACE_REGULAR, .Color { color: c.track })
+        bloodson.symbols.draw(mut v, "note", "waveform", side * 0.5, side * 0.3, ui.FACE_REGULAR, c.track)
     }
 }
 
@@ -404,7 +404,7 @@ priv fn art(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, sid
 /// A centred title with a hint and, below it, whatever `more` draws.
 priv fn blank(mut v: ui.View<bloodson.app.Msg>, c: Ink, symbol: str, title: str, hint: str, more: (mut ui.View<bloodson.app.Msg>) -> ()) {
     v.col("blank", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-        v.system_symbol("sym", symbol, 44.0, 34.0, ui.FACE_LIGHT, .Color { color: c.track })
+        bloodson.symbols.draw(mut v, "sym", symbol, 44.0, 34.0, ui.FACE_LIGHT, c.track)
         v.text_box("t", title, .Hug, .Hug, v.style(face(17.0, ui.FACE_SEMIBOLD, c.text)))
         if !hint.is_empty() { v.text_box("h", hint, .Hug, .Hug, v.style(face(13.0, ui.FACE_REGULAR, c.soft))) }
         more(mut v)
@@ -413,9 +413,9 @@ priv fn blank(mut v: ui.View<bloodson.app.Msg>, c: Ink, symbol: str, title: str,
 
 priv fn lost(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
     if s.searching {
-        blank(mut v, c, "hifispeaker.2", "Looking for speakers…", "macOS may ask to let Bloodson use your local network. It needs that to reach them.") { mut v => v.text_box("where", "System Settings › Privacy & Security › Local Network", .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+        blank(mut v, c, "hifispeaker.2", "Looking for speakers…", if std.os.target() is .MacOs { "macOS may ask to let Bloodson use your local network. It needs that to reach them." } else { "They must be on the same network as this computer." }) { mut v => v.text_box("where", if std.os.target() is .MacOs { "System Settings › Privacy & Security › Local Network" } else { "" }, .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
     } else {
-        blank(mut v, c, "hifispeaker.2", "No speakers found", "Check that this Mac is on the same network, and that Bloodson may use it.") { mut v => v.text_box("where", "System Settings › Privacy & Security › Local Network", .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
+        blank(mut v, c, "hifispeaker.2", "No speakers found", "Check that this computer is on the same network, and that Bloodson may use it.") { mut v => v.text_box("where", if std.os.target() is .MacOs { "System Settings › Privacy & Security › Local Network" } else { "" }, .Hug, .Hug, v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
     }
 }
 
@@ -550,7 +550,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
         v.on_right_click(.Pick(i))
         v.describe_click_label("${it.title}, ${it.artist}. Click twice to play")
         v.row("mark", ui.Box { w: .Fixed { pt: 28.0 }, justify: .End, align: .Center }) { mut v =>
-            if playing { v.system_symbol("now", "waveform", 20.0, 15.0, ui.FACE_SEMIBOLD, .Color { color: c.lead }) }
+            if playing { bloodson.symbols.draw(mut v, "now", "waveform", 20.0, 15.0, ui.FACE_SEMIBOLD, c.lead) }
             else { v.text_box("n", "${i + 1}", .Hug, .Hug, v.style(digits(13.0, c.soft))) }
         }
         cover(s, mut v, c, it.art, 34.0, it.container)
@@ -558,7 +558,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
         say(mut v, "who", it.artist, words * 0.43 - 12.0, 13.0, ui.FACE_REGULAR, c.soft)
         v.row("end", ui.Box { w: .Fixed { pt: tools }, align: .Center, justify: .End, gap: 2.0 }) { mut v =>
             if !on {
-                if it.container { v.system_symbol("open", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, .Color { color: c.track }) }
+                if it.container { bloodson.symbols.draw(mut v, "open", "chevron.right", 16.0, 12.0, ui.FACE_MEDIUM, c.track) }
                 else if it.seconds > 0 { v.text_box("len", bloodson.model.clock(it.seconds), .Hug, .Hug, v.style(digits(13.0, c.soft))) }
                 return
             }
@@ -572,7 +572,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
                         if ev.kind is .Cancel { .Some(.DragOff) } else { .Some(.Drag(i, rows, ev.kind is .End)) }
                     }
                     v.describe_label("Drag to move. Option with an arrow key moves it too")
-                    v.system_symbol("lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, .Color { color: c.soft })
+                    bloodson.symbols.draw(mut v, "lines", "line.3.horizontal", 20.0, 14.0, ui.FACE_MEDIUM, c.soft)
                 }
             } else {
                 icon(mut v, c, "next", "Play next", "text.line.first.and.arrowtriangle.forward", 30.0, false, .QueueRow(i, true))
@@ -617,7 +617,7 @@ priv fn room_row(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
     v.col_ix(m, ui.Box {}) { mut v =>
         hairline(mut v, c, "rule")
         v.row("row", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 10.0 }) { mut v =>
-            v.system_symbol("sym", "hifispeaker", 20.0, 16.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+            bloodson.symbols.draw(mut v, "sym", "hifispeaker", 20.0, 16.0, ui.FACE_MEDIUM, c.lead)
             say(mut v, "name", r.name, 140.0, 13.0, ui.FACE_MEDIUM, c.text)
             let slide = width - 140.0 - 20.0 - 36.0 - 34.0 - 50.0 - if many { 74.0 } else { 0.0 }
             if s.level_of(r.uuid) is .Some(level) {
@@ -773,7 +773,7 @@ priv fn segment(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, 
 
 priv fn service(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, name: str, what: str, status: str, w: f32) {
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 72.0 }, align: .Center, gap: 14.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 0.0) }) }) { mut v =>
-        v.system_symbol("sym", symbol, 28.0, 20.0, ui.FACE_MEDIUM, .Color { color: c.lead })
+        bloodson.symbols.draw(mut v, "sym", symbol, 28.0, 20.0, ui.FACE_MEDIUM, c.lead)
         v.col("words", ui.Box { w: .Fixed { pt: w - 200.0 }, gap: 3.0 }) { mut v =>
             say(mut v, "name", name, w - 200.0, 14.0, ui.FACE_MEDIUM, c.text)
             say(mut v, "what", what, w - 200.0, 13.0, ui.FACE_REGULAR, c.soft)
@@ -829,7 +829,7 @@ priv fn choice(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, o
     v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 8.0, style: st }) { mut v =>
         v.on_click(move msg)
         v.describe_click_label(label)
-        v.row("tick", ui.Box { w: .Fixed { pt: 18.0 } }) { mut v => if on { v.system_symbol("sym", "checkmark", 16.0, 12.0, ui.FACE_SEMIBOLD, .Color { color: c.lead }) } }
+        v.row("tick", ui.Box { w: .Fixed { pt: 18.0 } }) { mut v => if on { bloodson.symbols.draw(mut v, "sym", "checkmark", 16.0, 12.0, ui.FACE_SEMIBOLD, c.lead) } }
         v.text("name", label, v.style(face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, c.text)))
     }
 }

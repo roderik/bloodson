@@ -1,0 +1,13 @@
+namespace bloodson.symbols
+
+test "every symbol the window uses has a glyph" {
+    provide { std.sys.Host } {
+        for name in ["alarm", "antenna.radiowaves.left.and.right", "arrow.down.circle.fill", "backward.fill", "books.vertical", "checkmark", "chevron.down", "chevron.left", "chevron.right", "chevron.up", "chevron.up.chevron.down", "ellipsis", "exclamationmark.triangle.fill", "folder", "forward.fill", "gearshape", "hifispeaker", "hifispeaker.2", "hifispeaker.2.fill", "hifispeaker.fill", "line.3.horizontal", "link", "list.bullet", "magnifyingglass", "minus.circle", "moon.zzz", "moon.zzz.fill", "music.note", "music.note.list", "pause.fill", "play.fill", "repeat", "repeat.1", "shuffle", "slider.vertical.3", "speaker.slash.fill", "speaker.wave.2.fill", "square.stack.3d.up", "star", "text.badge.plus", "text.line.first.and.arrowtriangle.forward", "waveform", "xmark"] { assert !glyph(name).is_empty() }
+        // Names added to the window later must be added to the font as well.
+        let source = std.sys.Fs.read_text("view.blood")?
+        for part in source.split("symbols.draw(mut v, ") {
+            let bits = part.split("\"")
+            if part.starts_with("\"") && bits.len() > 3 && bits[2] == ", " { assert !glyph(bits[3]).is_empty() }
+        }
+    }
+}

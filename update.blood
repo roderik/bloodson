@@ -88,6 +88,7 @@ priv fn previous(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.
 /// Downloads and verifies the next version on the channel beside the running app. Returns its version,
 /// or `None` when this is the one to have.
 pub fn prepare(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail .Off { why: "Bloodson updates itself on macOS only. Download new versions from the project page." } }
     let own = std.sys.Process.self_path() catch { _ => fail .Off { why: "Updates are off." } }
     let .Some(bundle) = bundle_of(own) else { fail .Off { why: "Updates are off in a local build." } }
     let gh = cli()?

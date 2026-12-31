@@ -1,0 +1,63 @@
+/// Symbols by one name on every system: Apple's own on macOS, and glyphs of the bundled Lucide font
+/// (`assets/symbols`) on Linux and Windows, where Apple's may not be used.
+namespace bloodson.symbols
+
+/// The font's file name, beside the program.
+pub const FILE: str = "symbols.ttf"
+
+/// The glyph for a symbol name; empty when the font has none.
+pub fn glyph(name: str) -> str {
+    match name {
+        "waveform" => "\u{e55a}"
+        "list.bullet" => "\u{e106}"
+        "star" => "\u{e176}"
+        "music.note.list" => "\u{e2e0}"
+        "books.vertical" => "\u{e100}"
+        "hifispeaker.2" | "hifispeaker.2.fill" | "hifispeaker" | "hifispeaker.fill" => "\u{e166}"
+        "alarm" => "\u{e03a}"
+        "link" => "\u{e102}"
+        "gearshape" => "\u{e154}"
+        "chevron.left" => "\u{e06e}"
+        "chevron.right" => "\u{e06f}"
+        "chevron.up" => "\u{e070}"
+        "chevron.down" => "\u{e06d}"
+        "chevron.up.chevron.down" => "\u{e211}"
+        "speaker.wave.2.fill" => "\u{e1ab}"
+        "speaker.slash.fill" => "\u{e1ac}"
+        "moon.zzz" | "moon.zzz.fill" => "\u{e11e}"
+        "slider.vertical.3" => "\u{e162}"
+        "magnifyingglass" => "\u{e151}"
+        "xmark" => "\u{e1b2}"
+        "exclamationmark.triangle.fill" => "\u{e193}"
+        "arrow.down.circle.fill" => "\u{e078}"
+        "music.note" => "\u{e122}"
+        "folder" => "\u{e0d7}"
+        "play.fill" => "\u{e13c}"
+        "pause.fill" => "\u{e12e}"
+        "backward.fill" => "\u{e15f}"
+        "forward.fill" => "\u{e160}"
+        "shuffle" => "\u{e15e}"
+        "repeat" => "\u{e146}"
+        "repeat.1" => "\u{e1fd}"
+        "minus.circle" => "\u{e07e}"
+        "line.3.horizontal" => "\u{e115}"
+        "text.badge.plus" => "\u{e23f}"
+        "text.line.first.and.arrowtriangle.forward" => "\u{e2e1}"
+        "checkmark" => "\u{e06c}"
+        "ellipsis" => "\u{e0b6}"
+        "antenna.radiowaves.left.and.right" => "\u{e404}"
+        "square.stack.3d.up" => "\u{e529}"
+        _ => ""
+    }
+}
+
+pub fn draw(mut v: ui.View<bloodson.app.Msg>, key: str, name: str, box: f32, size: f32, weight: u8, color: ui.Color) {
+    if std.os.target() is .MacOs {
+        v.system_symbol(key, name, box, size, weight, .Color { color })
+        return
+    }
+    // The font's glyphs fill their square less than Apple's do.
+    let st = v.style(ui.Style { font: ui.Font.sized(size * 1.12, ui.FACE_USER), color: .Some(color), text_align: .Some(.Center) })
+    v.text_box(key, glyph(name), .Fixed { pt: box }, .Hug, st)
+    v.decorative()
+}

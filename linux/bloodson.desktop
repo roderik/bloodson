@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bloodson
+Comment=Control Sonos speakers on your network
+Exec=Bloodson
+Icon=bloodson
+Categories=AudioVideo;Audio;Player;
+Terminal=false

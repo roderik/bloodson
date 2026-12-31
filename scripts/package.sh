@@ -5,11 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
-version="$(sed -n 's/.*VERSION: str = "\(.*\)"/\1/p' version.blood)"
-base="$version"
-build="$(sed -n 's/.*BUILD: u64 = \([0-9]*\)$/\1/p' version.blood)"
-# The same name that version.blood gives a nightly.
-[ "$build" = 0 ] || version="${base%.*}.$((${base##*.} + 1))-nightly.$build"
+version="$(scripts/version.sh)"
+base="${version%%-*}"
 app=dist/Bloodson.app
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

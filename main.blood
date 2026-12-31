@@ -6,12 +6,16 @@ pub fn main() -> u8 {
         ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, bloodson.look.LookSys, bloodson.media.MediaSys, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
+        // The symbol font lies beside the program, or in the source folder of a local build.
+        let here = std.path.parent(std.sys.Process.self_path() catch { _ => "" }) catch { _ => "." }
+        let beside = "$here/${bloodson.symbols.FILE}"
+        let symbol_file = if std.sys.Fs.exists(beside) catch { _ => false } { beside } else { "./assets/symbols/${bloodson.symbols.FILE}" }
         // `--demo` alone, or `--demo queue dark` and the like for a picture of one page.
         let args = std.os.args()
         for i in 0..args.len() {
             if args[i] != "--demo" { continue }
             if i + 2 < args.len() { bloodson.look.LookSys.pose(if args[i + 2] == "dark" { 2 } else { 1 }) }
-            return window(bloodson.demo.state(if i + 1 < args.len() { args[i + 1].clone() } else { "" }), .None)
+            return window(bloodson.demo.state(if i + 1 < args.len() { args[i + 1].clone() } else { "" }), .None, symbol_file)
         }
         let (file, channel) = if bloodson.memory.folder() is .Some(dir) { ("$dir/speaker", "$dir/channel") } else { ("", "") }
         let cache = bloodson.memory.cache_folder()
@@ -26,7 +30,7 @@ pub fn main() -> u8 {
             let keeper = fork { bloodson.keeper.run(lines.keeps, lines.news, channel) }
             let s = bloodson.app.State { country: bloodson.look.country(), nightly: bloodson.keeper.follows_nightly(channel) }
             if bloodson.cache.recall(cache) is .Some(last) { bloodson.app.resume(mut s, last) }
-            code = window(move s, .Some(lines))
+            code = window(move s, .Some(lines), symbol_file)
             let _ = lines.orders.send(.Quit)
             std.sync.Channel.close(lines.news)
             std.tasks.Task.join_ok(move worker)

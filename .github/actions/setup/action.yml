@@ -1,0 +1,32 @@
+name: Set up
+description: Installs the pinned Blood compiler and what the window needs to build on this system.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: scripts/setup-linux.sh
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        llvm="/c/Program Files/LLVM/bin"
+        "$llvm/clang.exe" --version
+        cygpath -w "$llvm" >> "$GITHUB_PATH"
+        temp="$(cygpath -u "$RUNNER_TEMP")"
+        mkdir -p "$temp/blood-cache" "$temp/blood-store"
+        {
+          echo "BLOOD_CC=$(cygpath -w "$llvm/clang.exe")"
+          echo "BLOOD_CACHE_DIR=$(cygpath -w "$temp/blood-cache")"
+          echo "BLOOD_DB=$(cygpath -w "$temp/blood-store")"
+        } >> "$GITHUB_ENV"
+    - shell: bash
+      run: scripts/install-blood.sh
+    - if: inputs.number != '0'
+      shell: bash
+      run: |
+        sed -i.bak "s/BUILD: u64 = 0$/BUILD: u64 = ${{ inputs.number }}/" version.blood && rm version.blood.bak
+        grep -q "BUILD: u64 = ${{ inputs.number }}$" version.blood
+inputs:
+  number:
+    description: Number of the nightly build, 0 for a release
+    default: "0"

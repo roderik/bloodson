@@ -4,13 +4,21 @@ namespace bloodson.memory
 /// The folder for the app's own files, or `None` when the account has no home folder.
 pub fn folder() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.home_dir() else { return .None }
-    .Some("$home/Library/Application Support/Bloodson")
+    match std.os.target() {
+        .MacOs => .Some("$home/Library/Application Support/Bloodson")
+        .Windows => .Some("${std.sys.Env.var_non_empty("APPDATA") ?? "$home/AppData/Roaming"}/Bloodson")
+        _ => .Some("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/bloodson")
+    }
 }
 
 /// The folder for what can be fetched again, or no path.
 pub fn cache_folder() -> str needs { std.sys.Env } {
     let .Some(home) = std.sys.home_dir() else { return "" }
-    "$home/Library/Caches/Bloodson"
+    match std.os.target() {
+        .MacOs => "$home/Library/Caches/Bloodson"
+        .Windows => "${std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "$home/AppData/Local"}/Bloodson/Cache"
+        _ => "${std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "$home/.cache"}/bloodson"
+    }
 }
 
 /// The remembered address, or nothing. Only an IPv4 address is accepted from the file.
@@ -29,6 +37,6 @@ pub fn keep(file: str, text: str) needs { std.sys.Fs } {
     if file.is_empty() { return }
     let dir = std.path.parent(file) catch { _ => return }
     // The folder usually exists already; the write below decides.
-    let _ = try std.sys.Fs.create_dir(dir)
+    let _ = try std.sys.Fs.make_dir_all(dir)
     let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(text))
 }
