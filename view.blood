@@ -47,8 +47,9 @@ priv fn face(size: f32, weight: u8, color: ui.Color) -> ui.Style { ui.Style { fo
 
 priv fn digits(size: f32, color: ui.Color) -> ui.Style { ui.Style { font: ui.Font { size_pt: size, tabular_digits: true }, color: .Some(color) } }
 
-/// Text cut with an ellipsis so that it fits `width` points.
+/// Text cut with an ellipsis so that it fits `width` points (used only for variable-width labels).
 priv fn fit(mut v: ui.View<bloodson.app.Msg>, text: str, width: f32, size: f32, weight: u8) -> str {
+    if text.len().to_f32() * size * 0.65 <= width { return text.clone() }
     let font = ui.Font.sized(size, weight)
     if v.measure_text(text, font) <= width { return text.clone() }
     let lo: u64 = 0
@@ -63,11 +64,11 @@ priv fn fit(mut v: ui.View<bloodson.app.Msg>, text: str, width: f32, size: f32, 
     "${kept.trim()}…"
 }
 
-/// One line of text in a fixed width.
+/// One line of text in a fixed width, ellipsized natively by the UI backend without layout probes.
 priv fn say(mut v: ui.View<bloodson.app.Msg>, key: str, text: str, width: f32, size: f32, weight: u8, color: ui.Color) {
-    let cut = fit(mut v, text, width, size, weight)
-    v.text_box(key, cut, .Fixed { pt: width }, .Hug, v.style(face(size, weight, color)))
-    if cut != text { v.describe_label(text) }
+    let h = std.f32.ceil(size * 1.35)
+    let st = v.style(ui.Style { text_trim: .Cap, skip_text_measure: true, ..face(size, weight, color) })
+    v.text_box(key, text, .Fixed { pt: width }, .Fixed { pt: h }, st)
 }
 
 /// A round button with a symbol. A switched-on mode shows a dot as well as a colour.
@@ -326,7 +327,10 @@ priv fn page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, ke
 
 /// Where the music plays, kept together with the volume it changes.
 priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) {
-    let all = s.members()
+    let gi: Option<u64> = .None
+    for i in 0..s.groups.len() { if s.groups[i].coordinator == s.coordinator { gi = .Some(i); break } }
+    let .Some(idx) = gi else { return }
+    let all = s.groups[idx].members
     if all.is_empty() { return }
     let lead = all[0].name.clone()
     for m in all { if m.uuid == s.coordinator { lead = m.name.clone() } }
@@ -360,8 +364,9 @@ priv fn output(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink) 
 
 priv fn header(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
     v.row("header", ui.Box { h: .Fixed { pt: HEAD_H }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ground(s, c)) }), pad: ui.Insets { left: 24.0, top: 0.0, right: if std.os.target() is .Windows { 152.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
+        let title_w = std.num.max(width - if std.os.target() is .Windows { 560.0 } else { 464.0 } - if s.path.is_empty() { 0.0 } else { 40.0 }, 80.0)
         if !s.path.is_empty() { icon(mut v, c, "back", "Back", "chevron.left", 30.0, false, .Back) }
-        v.text("title", fit(mut v, s.list_title(), width - if std.os.target() is .Windows { 560.0 } else { 464.0 }, 20.0, ui.FACE_SEMIBOLD), v.style(face(20.0, ui.FACE_SEMIBOLD, c.text)))
+        say(mut v, "title", s.list_title(), title_w, 20.0, ui.FACE_SEMIBOLD, c.text)
         v.describe_heading()
         v.space()
         let pill = v.style(ui.Style { corners: .Capsule, bg: .Some(c.raised), border_w: 1.0, border: .Some(c.hair), pad: ui.Insets.xy(4.0, 0.0) })
@@ -796,7 +801,7 @@ priv fn search_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: 
 }
 
 priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, title: str, k: bloodson.app.Shelf, width: f32) {
-    let list = s.shelf(k)
+    let list = match k { .Songs => s.found.songs.view_of(), .Albums => s.found.albums.view_of(), .Stations => s.found.stations.view_of() }
     v.col(key, ui.Box { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 14.0 } }) { mut v =>
         v.text("head", title, v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..face(17.0, ui.FACE_SEMIBOLD, c.text) }))
         v.describe_heading()
@@ -825,7 +830,7 @@ priv fn shelf(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, k
 }
 
 priv fn room_name(s: bloodson.app.State, uuid: str) -> str {
-    for r in s.rooms() { if r.uuid == uuid { return r.name.clone() } }
+    for g in s.groups { for r in g.members { if r.uuid == uuid { return r.name.clone() } } }
     "A room that is not here"
 }
 

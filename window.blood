@@ -104,13 +104,17 @@ priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.
         let gone = s.thumbs.remove(0) catch { _ => return }
         old = gone.image
         forget(mut s, old)
-        s.asked.retain { u => u != gone.url }
+        let _ = s.thumb_map.remove(gone.url)
+        let _ = s.asked.remove(gone.url)
     }
     let _ = r.with_window(.Main) { mut w =>
         if !old.is_none() { w.release_image(old) }
         fresh = w.upload_image(rgba.view_of(), side, side)
     }
-    if !fresh.is_none() { s.thumbs.push(bloodson.app.Thumb { url: url.clone(), image: fresh }) }
+    if !fresh.is_none() {
+        s.thumbs.push(bloodson.app.Thumb { url: url.clone(), image: fresh })
+        s.thumb_map.insert(url.clone(), fresh)
+    }
 }
 
 /// Native frost behind the whole window. The clear and regular kinds of glass hide what lies behind the

@@ -201,9 +201,10 @@ pub struct State {
     pub click_left: u64 = 0
     /// The queue row being dragged and where it would land.
     pub drag: Option<(u64, u64)> = .None
-    /// Small covers by address, and the addresses asked for.
+    /// Small covers by address (FIFO queue + O(1) lookup map), and the addresses asked for.
     pub thumbs: Vec<Thumb> = []
-    pub asked: Vec<str> = []
+    pub thumb_map: Map<str, ui.ImageId> = Map.new<str, ui.ImageId>()
+    pub asked: Set<str> = Set.new<str>()
     /// Whether the window has native glass behind it.
     pub glass: bool = false
     /// The picked list row, 0-based.
@@ -312,10 +313,9 @@ pub fn State.on_queue(s: State) -> bool { (s.section == .Queue || s.section == .
 
 /// The small cover for an entry, when it has arrived.
 pub fn State.cover(s: State, art: str) -> ui.ImageId {
-    if art.is_empty() { return ui.ImageId.none() }
+    if art.is_empty() || s.thumb_map.len() == 0 { return ui.ImageId.none() }
     let url = bloodson.model.art_url(s.host, art)
-    for t in s.thumbs { if t.url == url { return t.image } }
-    ui.ImageId.none()
+    s.thumb_map.lookup(url) ?? ui.ImageId.none()
 }
 
 /// Picks the cover to show. Until the one of a new track is here the previous cover stays, unless it
@@ -350,7 +350,7 @@ priv fn want(mut s: State, items: Vec<bloodson.model.Item>) {
             if slow == SLOW_COVERS { continue }
             slow += 1
         }
-        s.asked.push(url.clone())
+        let _ = s.asked.insert(url.clone())
         list.push(bloodson.finder.Want { url, song })
     }
     let country = s.country.clone()
