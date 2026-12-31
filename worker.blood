@@ -745,7 +745,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, blo
 
 priv fn now_changed(prev: bloodson.player.Now, prev_ns: u64, cur: bloodson.player.Now, cur_ns: u64) -> bool {
     if prev.state != cur.state || prev.mode != cur.mode || prev.track != cur.track
-        || prev.index != cur.index || prev.volume != cur.volume || prev.muted != cur.muted {
+        || prev.index != cur.index || prev.station != cur.station || prev.volume != cur.volume || prev.muted != cur.muted {
         return true
     }
     if cur.state == .Playing {

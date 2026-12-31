@@ -751,3 +751,25 @@ test "a play from the history plays again or joins the queue" {
     let last = s.asks.len() - 1
     assert s.asks[last] is .History { ask: .Load { from: 44, .. } }
 }
+
+test "the plus button keeps the playing station as a favorite, and nothing else that has no place in the queue" {
+    let s = home()
+    let uri = "x-sonosapi-stream:s100?sid=254"
+    let n = bloodson.player.Now { track: bloodson.model.Item { title: "Low Tide", uri: "aac://song" }, station: bloodson.model.Item { title: "Harbor FM", uri: uri.clone(), meta: "<own/>" } }
+    hear(mut s, .Now { host: "10.0.0.1", now: n })
+    assert s.keepable()
+    update(mut s, .KeepNow)
+    assert s.panel == .Keep && s.keeping.title == "Harbor FM"
+    s.outbox.clear()
+    s.name.set("New")
+    update(mut s, .KeepNew)
+    assert s.outbox.is_empty()
+    update(mut s, .Star)
+    let .Star { item } = s.outbox[0] else { assert false; return }
+    assert item.uri == uri && item.meta == "<own/>" && s.panel == .None
+    // A line-in or a TV has neither a place in the queue nor a station.
+    hear(mut s, .Now { host: "10.0.0.1", now: bloodson.player.Now { track: bloodson.model.Item { title: "TV", uri: "x-sonos-htastream:1" } } })
+    s.outbox.clear()
+    update(mut s, .KeepNow)
+    assert !s.keepable() && s.panel == .None && s.outbox.is_empty()
+}

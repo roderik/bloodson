@@ -41,3 +41,46 @@ test "a station shows its song, or its name, but never its address" {
     name_station(mut t, "NTS 1")
     assert t.title == "NTS 1"
 }
+
+priv const STATION: str = "<DIDL-Lite><item id=\"R:0/0/0\"><dc:title>Harbor &amp; Sea FM</dc:title><desc>SA_RINCON65031_</desc></item></DIDL-Lite>"
+
+/// What one player answers to every question of `now`.
+priv fn playing(source: str, meta: str, song: str) -> Now needs { http.Client, http.ClientStubCtrl } fails { Error } {
+    let track = bloodson.catalog.escaped("<DIDL-Lite><item id=\"-1\"><dc:title>$song</dc:title><r:streamContent>$song</r:streamContent><upnp:albumArtURI>/song.jpg</upnp:albumArtURI><res>x-song:1</res></item></DIDL-Lite>")
+    let doc = "<r><CurrentTransportState>PLAYING</CurrentTransportState><Track>4</Track><TrackMetaData>$track</TrackMetaData><CurrentURI>${bloodson.catalog.escaped(source)}</CurrentURI><CurrentURIMetaData>${bloodson.catalog.escaped(meta)}</CurrentURIMetaData></r>"
+    http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str(doc) }))
+    now("10.0.0.11")?
+}
+
+test "a playing station keeps its own address and description, not those of the song" {
+    provide { http.Client.Stub(.empty()) } {
+        let uri = "x-sonosapi-stream:s100?sid=254&flags=8224&sn=0"
+        let n = playing(uri, STATION, "Low Tide")?
+        assert n.track.title == "Low Tide" && n.index == 0
+        assert n.station.title == "Harbor & Sea FM" && n.station.uri == uri && n.station.meta == STATION
+        // The picture belongs to the song.
+        assert n.station.art == ""
+        let sent = bloodson.control.favorite(n.station)
+        assert sent.contains("s100?sid=254&amp;flags=8224") && sent.contains("SA_RINCON65031_") && !sent.contains("Low Tide")
+    }
+}
+
+test "the queue, a line-in and a TV have no station" {
+    provide { http.Client.Stub(.empty()) } {
+        for source in ["x-rincon-queue:RINCON_AA01#0", "x-rincon-stream:RINCON_AA01", "x-sonos-htastream:RINCON_AA01:spdif"] {
+            let n = playing(source, STATION, "x")?
+            assert n.station == bloodson.model.Item {}
+        }
+        assert playing("x-rincon-queue:RINCON_AA01#0", "", "x")?.index == 4
+    }
+}
+
+test "a station without a description still has a name, and the picture on screen while no song plays" {
+    let it = station_of("x-rincon-mp3radio://radio.test/live", "", bloodson.model.Item { art: "/logo.jpg" })
+    assert it.title == "Radio station" && it.art == "/logo.jpg" && it.uri == "x-rincon-mp3radio://radio.test/live"
+}
+
+test "a view kept by an older version is still read" {
+    let old = std.json.decode<Now>("{\"index\":3,\"volume\":7}")?
+    assert old.index == 3 && old.station.uri == ""
+}

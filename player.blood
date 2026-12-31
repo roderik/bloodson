@@ -144,6 +144,8 @@ pub struct Now {
     pub track: bloodson.model.Item = bloodson.model.Item {}
     /// 1-based position in the queue; 0 when the source is not the queue.
     pub index: u64 = 0
+    /// The radio station that plays, with its own address and description instead of those of the song.
+    pub station: bloodson.model.Item = bloodson.model.Item {}
     pub elapsed: u64 = 0
     pub volume: u64 = 0
     pub muted: bool = false
@@ -161,6 +163,21 @@ pub fn name_station(mut track: bloodson.model.Item, station: str) {
     } else if track.title.is_empty() || track.uri.ends_with(track.title) || track.uri.contains(track.title.replace("&amp;", "&")) { track.title = station.clone() }
 }
 
+/// The station behind `source` as an entry of its own, or an empty one when no station plays. `meta` is
+/// its description and `track` what the player says about the sound.
+pub fn station_of(source: str, meta: str, track: bloodson.model.Item) -> bloodson.model.Item {
+    if !bloodson.control.is_station(source) { return bloodson.model.Item {} }
+    let told = bloodson.model.parse_didl(meta)
+    let out = if told.len() > 0 { told[0].clone() } else { bloodson.model.Item {} }
+    out.uri = source.clone()
+    out.meta = meta.clone()
+    out.container = false
+    if out.title.is_empty() { out.title = "Radio station" }
+    // Without a song the picture on screen is the one of the station.
+    if out.art.is_empty() && bloodson.model.stream_words(track.stream).0.is_empty() { out.art = track.art.clone() }
+    out
+}
+
 pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     let transport = call(host, .Transport, "GetTransportInfo", [instance()])?
     let position = call(host, .Transport, "GetPositionInfo", [instance()])?
@@ -173,7 +190,9 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
     track.seconds = bloodson.model.parse_time(bloodson.soap.field(position, "TrackDuration") ?? "")
     let source = bloodson.soap.field(media, "CurrentURI") ?? ""
     // A radio stream names the station in the media document and the song in the track.
-    let station = bloodson.model.parse_didl(bloodson.soap.field(media, "CurrentURIMetaData") ?? "")
+    let about = bloodson.soap.field(media, "CurrentURIMetaData") ?? ""
+    let station = bloodson.model.parse_didl(about)
+    let kept = station_of(source, about, track)
     if station.len() > 0 && !station[0].title.is_empty() {
         name_station(mut track, station[0].title)
         if track.album.is_empty() { track.album = station[0].title.clone() }
@@ -185,6 +204,7 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
         mode: bloodson.model.PlayMode.parse(bloodson.soap.field(settings, "PlayMode") ?? "")
         track
         index: if source.starts_with("x-rincon-queue:") { number(position, "Track") } else { 0 }
+        station: kept
         elapsed: bloodson.model.parse_time(bloodson.soap.field(position, "RelTime") ?? "")
         volume: number(volume, "CurrentVolume")
         muted: number(mute, "CurrentMute") == 1

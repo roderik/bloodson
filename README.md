@@ -33,7 +33,7 @@ The speech bubble on Now Playing swaps what comes next for the lyrics. The line 
 
 ### Edit playlists and favorites
 
-Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the one that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
+Open a playlist to move, remove, rename or delete. Press **+** on any song, album or station, also on the track or the radio station that plays, to add it to a playlist or to your favorites. The changes are on your speakers, so every app shows them. ⌘Z takes back a removal.
 
 ### Search Apple Music, radio and the services you add
 

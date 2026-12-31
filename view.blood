@@ -604,10 +604,10 @@ priv fn now_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink
         v.col("player", ui.Box { w: .Fixed { pt: first }, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
             art(s, mut v, c, side, 13.0)
             v.col("words", ui.Box { w: .Fixed { pt: side }, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v => v.col(t.uri, ui.Box { gap: 4.0, style: v.style(ui.Style { fade_enter: true, enter_dy: 5.0 }) }) { mut v =>
-                let room = if s.now.index > 0 { side - 42.0 } else { side }
+                let room = if s.keepable() { side - 42.0 } else { side }
                 v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     say(mut v, "title", t.title, room, 24.0, ui.FACE_SEMIBOLD, c.text)
-                    if s.now.index > 0 { icon(mut v, c, "keep", "Add to a playlist or your favorites", "plus", 34.0, false, .KeepNow) }
+                    if s.keepable() { icon(mut v, c, "keep", if s.now.index > 0 { "Add to a playlist or your favorites" } else { "Add this station to your favorites" }, "plus", 34.0, false, .KeepNow) }
                 }
                 credits(s, mut v, c, side)
             } }

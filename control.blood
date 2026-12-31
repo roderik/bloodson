@@ -64,6 +64,10 @@ pub fn is_stream(uri: str) -> bool {
     false
 }
 
+/// Whether a group plays a radio station. A line-in is a stream too, and a TV has an address of its own,
+/// but neither is something to come back to.
+pub fn is_station(uri: str) -> bool { is_stream(uri) && !uri.starts_with("x-rincon-stream:") }
+
 /// Plays a favorite, playlist or library entry. Streams replace the source; everything else is
 /// added to the end of the queue and played from there, so the existing queue is kept.
 pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs { http.Client } fails { bloodson.player.Error } {

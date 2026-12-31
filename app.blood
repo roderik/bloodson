@@ -401,6 +401,9 @@ pub fn State.starred(s: State, uri: str) -> str {
     ""
 }
 
+/// Whether what plays can be kept: a track of the queue, or a radio station.
+pub fn State.keepable(s: State) -> bool { s.now.index > 0 || !s.now.station.uri.is_empty() }
+
 /// The account number of service `id` on the speakers, once an address has shown it.
 pub fn State.account(s: State, id: u64) -> str {
     for a in s.accounts { if a.0 == id { return a.1.clone() } }
@@ -1180,7 +1183,7 @@ priv fn keeping(mut s: State, msg: Msg) {
     match msg {
         .KeepRow(i) => if i < s.items.len() { let it = s.items[i].clone(); hold(mut s, it) }
         .KeepFound(k, i) => { let all = s.shelf(k); if i < all.len() { hold(mut s, all[i]) } }
-        .KeepNow => if s.now.index > 0 { let it = s.now.track.clone(); hold(mut s, it) }
+        .KeepNow => if s.keepable() { let it = if s.now.index > 0 { s.now.track.clone() } else { s.now.station.clone() }; hold(mut s, it) }
         .KeepIn(i) => if s.panel == .Keep && i < s.lists.len() {
             s.panel = .None
             let (id, name, item) = (s.lists[i].id.clone(), s.lists[i].title.clone(), s.keeping.clone())
@@ -1586,7 +1589,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             let drift = if cur_sec >= prev_sec { cur_sec - prev_sec } else { prev_sec - cur_sec }
             let clock_visible = if s.clock_offloaded { drift > 2 } else { drift > 0 }
             let visible = fresh.state != s.now.state || fresh.mode != s.now.mode || fresh.track != s.now.track
-                || fresh.index != s.now.index || fresh.volume != s.now.volume || fresh.muted != s.now.muted
+                || fresh.index != s.now.index || fresh.station != s.now.station || fresh.volume != s.now.volume || fresh.muted != s.now.muted
                 || clock_visible
             s.elapsed_ms = next_elapsed
             s.now = move fresh

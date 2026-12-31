@@ -292,6 +292,12 @@ pub fn state(page: str) -> bloodson.app.State {
     }
     match page {
         "queue" => { s.section = .Queue; s.picked = .Some(4) }
+        "radio" | "station" => {
+            let harbor = track(7, "Harbor FM", "Slow music by the water", "", 0)
+            harbor.uri = "x-sonosapi-stream:s0?sid=254"
+            s.now = bloodson.player.Now { state: .Playing, track: track(7, "Tide Tables", "The Quiet Mile", "Harbor FM", 0), station: harbor, volume: 32 }
+            if page == "station" { bloodson.app.update(mut s, .KeepNow) }
+        }
         "rooms" => s.section = .Rooms
         "search" => { s.section = .Search; s.query.set("harbor"); s.searched = "harbor"; s.picked_found = .Some((.Songs, 0)) }
         "alarms" => s.section = .Alarms
