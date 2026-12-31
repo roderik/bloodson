@@ -197,13 +197,14 @@ On every system Bloodson looks for a new version each hour, checks its signature
 
 ## Keys
 
-On Linux and Windows, use Ctrl for Cmd and Alt for Option.
+On macOS the Controls and View menus list playback and page shortcuts. On Linux and Windows, use Ctrl for Cmd and Alt for Option.
 
 | Key | Action |
 |---|---|
 | Space | Play or pause, on every page |
 | Cmd ← → | Previous, next |
 | Cmd ↑ ↓ | Volume |
+| Cmd Shift M | Mute or unmute on macOS |
 | ↑ ↓, Return | Pick a track, play it |
 | Option ↑ ↓ | Move selected tracks |
 | Delete | Remove selected tracks |

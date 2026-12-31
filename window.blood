@@ -296,6 +296,7 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
     let old_art = ui.ImageId.none()
     let small = false
     let barred = false
+    let menus: u32 = 3
     while r.next(
         mut s,
         |s, mut sh| {
@@ -350,13 +351,24 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
             else if s.glass != had_glass { r.invalidate_all() }
         }
         if s.quit { if lines is .Some(l) { part(mut s, l) }; return 0 }
+        if std.os.target() is .MacOs {
+            let state: u32 = if s.panel != .None { 0 } else if s.ready() && !s.stale { 2 } else { 1 }
+            if menus != state { bloodson.media.MediaSys.menus(state); menus = state }
+        }
         if s.menubar != barred { barred = s.menubar; bloodson.media.MediaSys.menubar(if barred { 1 } else { 0 }) }
         if s.mini && !small && r.is_open(.Mini) { small = true; bloodson.media.MediaSys.mini(); show_mini(mut r, mut s) }
         if !s.mini && small { small = false; s.mini_art = ui.ImageId.none(); s.mini_glow = ui.ImageId.none(); r.invalidate_all() }
         loop {
             let what = bloodson.media.MediaSys.take()
             if what == 0 { break }
-            if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) { bloodson.app.update(mut s, m); r.invalidate_all() }
+            if bloodson.media.message(what, bloodson.media.MediaSys.position(), s.now) is .Some(m) {
+                if m is .Show(_) {
+                    if s.panel != .None { continue }
+                    s.mini = false
+                    let _ = r.send(mut s, .Main, m.clone(), dispatch)
+                } else { bloodson.app.update(mut s, m) }
+                r.invalidate_all()
+            }
         }
         bloodson.app.want_words(mut s)
         if lines is .Some(l) {

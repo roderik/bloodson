@@ -112,6 +112,7 @@ uint32_t bloodson_region(void) {
 void bloodson_pose(uint32_t how) { posed = how; }
 
 // The menu bar item and the mini player exist on a Mac only.
+void bloodson_menus(uint32_t state) { (void)state; }
 void bloodson_menubar(uint32_t on) { (void)on; }
 void bloodson_mini(void) {}
 uint32_t bloodson_pic_decode(const uint8_t *src, uint64_t src_n, uint32_t side, uint8_t *dst, uint64_t dst_cap) {

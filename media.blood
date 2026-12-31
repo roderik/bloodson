@@ -8,6 +8,8 @@ pub extern service MediaSys {
     fn cover(rgba: [u8], side: u64) = "bloodson_media_cover"
     fn take() -> u32 = "bloodson_media_take"
     fn position() -> u64 = "bloodson_media_position"
+    /// The app menus: blocked by a panel (0), navigation only (1), all (2).
+    fn menus(state: u32) = "bloodson_menus"
     /// Shows (1) or removes (0) the menu bar item.
     fn menubar(on: u32) = "bloodson_menubar"
     /// Lets the mini player be moved by its cover and words.
@@ -43,6 +45,13 @@ pub fn message(what: u32, position: u64, n: bloodson.player.Now) -> Option<blood
         7 => .Some(.Mini(true))
         8 => .Some(.Mini(false))
         9 => .Some(.Quit)
+        10 => .Some(.VolumeBy(3))
+        11 => .Some(.VolumeBy(-3))
+        12 => .Some(.Mute)
+        page if page >= 20 && page <= 30 => {
+            let pages: [bloodson.app.Section; 11] = [.Now, .Queue, .Favorites, .Playlists, .Library, .Rooms, .Scenes, .Alarms, .Services, .Search, .Settings]
+            .Some(.Show(pages[what.to_u64() - 20]))
+        }
         _ => .None
     }
 }
