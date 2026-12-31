@@ -11,9 +11,11 @@ pub enum Error { Why { text: str } }
 priv const VERBS: [str; 20] = ["now", "rooms", "favorites", "playlists", "queue", "search", "play", "add", "pause", "resume", "next", "previous", "mute", "unmute", "volume", "sleep", "say", "cast", "mcp", "help"]
 
 /// Whether the first word after the program's name asks for this instead of the window.
-pub fn knows(word: str) -> bool {
+pub fn knows(word: str) -> bool { word == "--help" || !word.starts_with("-") }
+
+priv fn is_verb(word: str) -> bool {
     for v in VERBS { if v == word { return true } }
-    word == "--help"
+    false
 }
 
 pub const HELP: str = "Controls the Sonos speakers on your network.
@@ -320,6 +322,7 @@ priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
 
 pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, bloodson.caster.SoundSys, bloodson.wake.WakeSys, std.sys.Clock } {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
+    if !is_verb(args[0]) { std.sys.Stdio.eprintln("Bloodson has no command “${args[0]}”. See: bloodson help"); return 2 }
     let l = link(file, cache, country)
     if args[0] == "mcp" { serve(mut l); return 0 }
     let r = try {

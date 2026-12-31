@@ -58,3 +58,8 @@ test "the command line keeps to the limits and says so" {
         assert act(Link {}, g, r, [])? == "Volume 60 in Bedroom"
     }
 }
+
+test "a word opens no window, an option may" {
+    assert knows("now") && knows("nonsense") && knows("--help") && !knows("--demo") && !knows("--version")
+    assert is_verb("now") && !is_verb("nonsense")
+}
