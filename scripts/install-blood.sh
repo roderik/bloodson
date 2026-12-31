@@ -24,12 +24,14 @@ else
 fi
 # The archive holds the toolchain either at its top or in one folder.
 root="$(dirname "$(find "$work/out" -maxdepth 3 -type f \( -name blood -o -name blood.exe \) | head -1)")"
+[ "$ext" = tar.gz ] || root="$(dirname "$root")" # blood.exe lies in bin/, beside share/
 dest="$HOME/.blood/toolchains/v$VERSION"
 mkdir -p "$(dirname "$dest")" "$HOME/.blood/bin"
 [ -e "$dest" ] || mv "$root" "$dest"
 if [ "$ext" = zip ]; then
-  # Links need extra rights on Windows; a small launcher does the same.
-  printf '#!/bin/bash\nexec "$HOME/.blood/toolchains/v%s/blood.exe" "$@"\n' "$VERSION" > "$HOME/.blood/bin/blood"
+  # Links need extra rights on Windows; a small launcher does the same. Blood unpacks zip files with
+  # the tar that comes with Windows, so that one goes first.
+  printf '#!/bin/bash\nPATH="/c/Windows/System32:$PATH" exec "$HOME/.blood/toolchains/v%s/bin/blood.exe" "$@"\n' "$VERSION" > "$HOME/.blood/bin/blood"
   chmod +x "$HOME/.blood/bin/blood"
 else
   ln -sfn "toolchains/v$VERSION" "$HOME/.blood/default"
