@@ -12,6 +12,8 @@ pub enum Ask {
     Page { seek: bloodson.catalog.Seek, country: str, account: str }
     /// Wants a cover in the large size.
     Large { url: str }
+    /// Songs that go on from the end of a queue, without those in `skip`.
+    Similar { tail: bloodson.endless.Tail, country: str, account: str, skip: Vec<str> }
     /// Wants the playing cover at once, enlarged from the small one on disk.
     Stand { url: str }
     /// Keeps the view for the next start.
@@ -34,7 +36,7 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
     let lyrics_quiet_ns: u64 = 0
     let quick: Vec<Job> = []
@@ -94,6 +96,10 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                     let rest = kept(list, cache, out)
                     if !rest.is_empty() { sort(rest, country, mut quick, mut slow) }
                 }
+                .Similar { tail, country, account, skip } => {
+                    let items = bloodson.endless.look(tail.last, country, account, skip)
+                    notify(out, .Similar { tail: tail.clone(), items })
+                }
                 .Stand { url } => {
                     let side = bloodson.worker.COVER_SIDE.to_u64()
                     let small = bloodson.cache.get(bloodson.cache.path(cache, "covers", url))
@@ -106,8 +112,8 @@ pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.Ne
                 .Shelved { list } => { let _ = kept(list, cache, out) }
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 .Update { ask } => {
-                    let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. }
-                    if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar) { return }
+                    let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. } || ask is .Endless { .. }
+                    if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar, endless) { return }
                     if !save_only { next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000 }
                 }
                 _ => {}

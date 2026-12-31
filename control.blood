@@ -106,10 +106,10 @@ pub fn stand_at(host: str, coordinator: str, position: u64) needs { http.Client 
     run(host, .Transport, "Seek", [bloodson.soap.arg("Unit", "TRACK_NR"), bloodson.soap.arg("Target", "$position")])?
 }
 
-/// Removes the track at the 1-based `position`.
-pub fn remove(host: str, position: u64) needs { http.Client } fails { bloodson.player.Error } {
+/// Removes the track at the 1-based `position`, or `count` tracks from there on.
+pub fn remove(host: str, position: u64, count: u64 = 1) needs { http.Client } fails { bloodson.player.Error } {
     run(host, .Transport, "RemoveTrackRangeFromQueue", [
-        bloodson.soap.arg("UpdateID", "0"), bloodson.soap.arg("StartingIndex", "$position"), bloodson.soap.arg("NumberOfTracks", "1"),
+        bloodson.soap.arg("UpdateID", "0"), bloodson.soap.arg("StartingIndex", "$position"), bloodson.soap.arg("NumberOfTracks", "$count"),
     ])?
 }
 

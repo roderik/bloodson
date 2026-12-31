@@ -144,6 +144,8 @@ pub struct Now {
     pub track: bloodson.model.Item = bloodson.model.Item {}
     /// 1-based position in the queue; 0 when the source is not the queue.
     pub index: u64 = 0
+    /// Tracks in the queue, when it is the source.
+    pub count: u64 = 0
     /// The radio station that plays, with its own address and description instead of those of the song.
     pub station: bloodson.model.Item = bloodson.model.Item {}
     pub elapsed: u64 = 0
@@ -204,6 +206,7 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
         mode: bloodson.model.PlayMode.parse(bloodson.soap.field(settings, "PlayMode") ?? "")
         track
         index: if source.starts_with("x-rincon-queue:") { number(position, "Track") } else { 0 }
+        count: if source.starts_with("x-rincon-queue:") { number(media, "NrTracks") } else { 0 }
         station: kept
         elapsed: bloodson.model.parse_time(bloodson.soap.field(position, "RelTime") ?? "")
         volume: number(volume, "CurrentVolume")

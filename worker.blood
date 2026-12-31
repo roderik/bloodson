@@ -22,6 +22,12 @@ pub enum Order {
     Remove { position: u64, uri: str }
     Move { from: u64, to: u64, uri: str }
     Clear
+    /// Reads the queue, to find songs that go on from it.
+    Tail { host: str }
+    /// Adds the next song that keeps the queue going.
+    Extend { fill: bloodson.endless.Fill }
+    /// Takes songs out again that were added at the 1-based `first`.
+    TakeBack { first: u64, songs: Vec<bloodson.model.Item> }
     /// Puts a removed entry back at the 1-based `at`.
     Restore { item: bloodson.model.Item, at: u64 }
     /// Puts a cleared queue back from its copy, at `track`, and plays when `play` is set.
@@ -110,6 +116,10 @@ pub enum News {
     UpdateNote { text: str }
     /// The queue of `count` entries was emptied. `copy` holds them for a while; `track` was the one it was at.
     Cleared { copy: str, count: u64, track: u64, play: bool }
+    /// The queue that runs low, songs that go on from it, and how far adding them is.
+    Tail { tail: bloodson.endless.Tail }
+    Similar { tail: bloodson.endless.Tail, items: Vec<bloodson.model.Item> }
+    Extended { fill: bloodson.endless.Fill }
     /// Something worked that the window does not show by itself.
     Note { text: str }
     /// `order` is what failed, when it can be sent again.
@@ -427,7 +437,8 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             if batch[i] is .Treble { .. } && batch[i + 1] is .Treble { .. } { continue }
         }
         if batch[i] is .Quit { drop_copy(mut d); return (false, false) }
-        had_cmd = true
+        // Nobody is at the controls when the queue is kept going.
+        if !(batch[i] is .Tail { .. }) && !(batch[i] is .Extend { .. }) { had_cmd = true }
         obey(mut d, out, batch[i]) catch { e => tell(out, .Trouble { text: e.text(), order: .Some(batch[i].clone()) }) }
     }
     if !d.held.is_empty() { tell_held(mut d, out) }
@@ -504,6 +515,19 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             d.copy_left = COPY_BEATS
             bloodson.control.clear(h)?
             tell(out, .Cleared { copy: d.copy.clone(), count, track: was.index, play: was.state == .Playing })
+            list(mut d, out)
+        }
+        .Tail { host } => {
+            let tail = bloodson.endless.read(host) catch { _ => bloodson.endless.Tail { host: host.clone() } }
+            tell(out, .Tail { tail })
+        }
+        .Extend { fill } => {
+            let next = bloodson.endless.add(fill)
+            if next.rest.is_empty() && !next.done.is_empty() && d.list == "Q:0" && next.host == h { list(mut d, out) }
+            tell(out, .Extended { fill: next })
+        }
+        .TakeBack { first, songs } => {
+            if !bloodson.endless.take_back(h, first, songs)? { tell(out, .Trouble { text: "The queue was changed meanwhile, so the added songs stay in it.", order: .None }) }
             list(mut d, out)
         }
         .Restore { item, at } => { bloodson.control.restore(h, item, at)?; list(mut d, out) }
@@ -745,7 +769,7 @@ priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, blo
 
 priv fn now_changed(prev: bloodson.player.Now, prev_ns: u64, cur: bloodson.player.Now, cur_ns: u64) -> bool {
     if prev.state != cur.state || prev.mode != cur.mode || prev.track != cur.track
-        || prev.index != cur.index || prev.station != cur.station || prev.volume != cur.volume || prev.muted != cur.muted {
+        || prev.index != cur.index || prev.count != cur.count || prev.station != cur.station || prev.volume != cur.volume || prev.muted != cur.muted {
         return true
     }
     if cur.state == .Playing {

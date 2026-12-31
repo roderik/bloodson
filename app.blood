@@ -146,6 +146,8 @@ pub enum Msg {
     /// Swaps the window for the mini player, or brings the window back.
     Mini(bool)
     Menubar(bool)
+    /// Whether songs are added when the queue runs low.
+    Endless(bool)
     Quit
     /// Searches for these words.
     Find(str)
@@ -351,6 +353,12 @@ pub struct State {
     pub wish_at: u64 = 0
     pub mini: bool = false
     pub menubar: bool = false
+    /// Keeps the queue going (`endless.blood`): the switch, whether songs are on their way, the track they
+    /// were last asked for, and every song added since the start.
+    pub endless: bool = false
+    pub filling: bool = false
+    pub filled_for: str = ""
+    pub given: Vec<str> = []
     /// The cover for the mini player, a window of its own, and the pixels to make it from.
     pub mini_art: ui.ImageId = ui.ImageId.none()
     pub mini_glow: ui.ImageId = ui.ImageId.none()
@@ -547,7 +555,7 @@ pub fn State.playing_row(s: State) -> u64 {
     if s.on_queue() { s.now.index } else { 0 }
 }
 
-priv fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
+pub fn offer(mut s: State, text: str, move orders: Vec<bloodson.worker.Order>) {
     if s.stale { return }
     s.undo = Undo { text: text.clone(), orders: move orders, left: UNDO_TICKS }
 }
@@ -881,6 +889,12 @@ pub fn update(mut s: State, move msg: Msg) {
         .Dismiss => { s.trouble = ""; s.failed = .None }
         .Mini(on) => { s.mini = on && std.os.target() is .MacOs; s.panel = .None }
         .Menubar(on) => { s.menubar = on; s.keeps.push(.Menubar { on }) }
+        .Endless(on) => {
+            if on && s.apple.is_empty() { complain(mut s, bloodson.endless.NEEDS); return }
+            s.endless = on
+            s.keeps.push(.Endless { on })
+            bloodson.endless.watch(mut s)
+        }
         .Quit => s.quit = true
         .UndoOff => s.undo = Undo {}
         .Lyrics => s.words.open = !s.words.open
@@ -1594,6 +1608,7 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             s.elapsed_ms = next_elapsed
             s.now = move fresh
             if track_changed { keep(mut s) }
+            bloodson.endless.watch(mut s)
             visible
         }
         .List { host, id, items, total } => {
@@ -1624,6 +1639,9 @@ pub fn hear_changed(mut s: State, n: bloodson.worker.News) -> bool {
             true
         }
         .Cleared { copy, count, track, play } => if count > 0 { offer(mut s, "Cleared $count tracks", [.Refill { copy: copy.clone(), track, play }]); true } else { false }
+        .Tail { tail } => { bloodson.endless.seen(mut s, tail); false }
+        .Similar { tail, items } => bloodson.endless.found(mut s, tail, items)
+        .Extended { fill } => bloodson.endless.added(mut s, fill)
         .Note { text } => { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }
         .Caps { caps } => { let changed = s.caps != caps; s.caps = caps.clone(); changed }
         .Held { text } => if s.undo.can() { false } else { s.undo = Undo { text: text.clone(), left: NOTE_TICKS }; true }

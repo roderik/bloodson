@@ -105,6 +105,22 @@ pub fn obey(mut s: bloodson.app.State, o: bloodson.worker.Order) {
             let total = list.len()
             bloodson.app.hear(mut s, .List { host, id: "Q:0", items: list, total })
         }
+        .Tail { host } => {
+            let list = if s.on_queue() { s.items.clone() } else { queue() }
+            let first = list.len() + 1
+            let songs = [track(4, "Harbor Lights", "North & Pine", "Slow Harbor", 231), track(6, "Harbor in June", "The Quiet Mile", "Soundings", 204), track(1, "Harbor Glass", "Ines Varo", "Night Garden", 188)]
+            for it in songs { list.push(it.clone()) }
+            let total = list.len()
+            bloodson.app.hear(mut s, .List { host: host.clone(), id: "Q:0", items: list, total })
+            bloodson.app.hear(mut s, .Extended { fill: bloodson.endless.Fill { host: host.clone(), version: 0, first, done: songs.to_vec() } })
+        }
+        .TakeBack { first, .. } => {
+            let list = s.items.clone()
+            list.truncate(first - 1)
+            let host = s.host.clone()
+            let total = list.len()
+            bloodson.app.hear(mut s, .List { host, id: "Q:0", items: list, total })
+        }
         .Refill { .. } => {
             let host = s.host.clone()
             let list = queue()
@@ -261,7 +277,7 @@ priv fn queue() -> Vec<bloodson.model.Item> {
 pub fn state(page: str) -> bloodson.app.State {
     let items = queue()
     let now = bloodson.player.Now {
-        state: .Playing, mode: bloodson.model.PlayMode { repeat: .All }, track: items[2].clone(), index: 3, elapsed: 97, volume: 32
+        state: .Playing, mode: bloodson.model.PlayMode { repeat: .All }, track: items[2].clone(), index: 3, count: items.len(), elapsed: 97, volume: 32
     }
     let s = bloodson.app.State {
         searching: false, loading: false, host: "demo1", coordinator: "DEMO_1", now, elapsed_ms: 97_000, total: items.len(), queued: items.len(), items
@@ -297,6 +313,13 @@ pub fn state(page: str) -> bloodson.app.State {
             harbor.uri = "x-sonosapi-stream:s0?sid=254"
             s.now = bloodson.player.Now { state: .Playing, track: track(7, "Tide Tables", "The Quiet Mile", "Harbor FM", 0), station: harbor, volume: 32 }
             if page == "station" { bloodson.app.update(mut s, .KeepNow) }
+        }
+        "endless" => {
+            s.section = .Queue
+            s.now.mode = bloodson.model.PlayMode {}
+            s.now.index = 9
+            s.now.track = s.items[8].clone()
+            bloodson.app.update(mut s, .Endless(true))
         }
         "rooms" => s.section = .Rooms
         "search" => { s.section = .Search; s.query.set("harbor"); s.searched = "harbor"; s.picked_found = .Some((.Songs, 0)) }

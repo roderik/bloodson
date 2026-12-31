@@ -51,3 +51,32 @@ test "a queue entry gets the description its service needs" {
     let own = described(bloodson.model.Item { title: "x", uri: "x-file-cifs://nas/x.mp3" })
     assert own.meta.contains("RINCON_AssociatedZPUDN")
 }
+
+priv fn on(url: str, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on(.Get, .Url { url: url.clone() }, 200, body) }
+
+priv fn sold(n: u64, artist: u64, streams: bool) -> str { "{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":$n,\"artistId\":$artist,\"trackName\":\"Song $n\",\"artistName\":\"Artist $artist\",\"isStreamable\":$streams}" }
+
+test "songs that go on come from the last artists and the chart of their genre" {
+    provide { http.Client.Stub(.empty()) } {
+        on("https://itunes.apple.com/lookup?country=BE&id=11", "{\"results\":[${sold(11, 5, true)}]}")
+        on("https://itunes.apple.com/search?term=Ines+Varo&media=music&entity=musicArtist&attribute=artistTerm&limit=1&country=BE", "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":6}]}")
+        // The last track comes first, and an artist counts once.
+        on("https://itunes.apple.com/lookup?country=BE&id=6,5&entity=song&limit=25", "{\"results\":[{\"wrapperType\":\"artist\",\"artistId\":5,\"primaryGenreId\":20},{\"wrapperType\":\"artist\",\"artistId\":6,\"primaryGenreId\":21},${sold(12, 5, true)},${sold(13, 6, false)}]}")
+        on("https://itunes.apple.com/be/rss/topsongs/limit=100/genre=21/json", "{\"feed\":{\"entry\":[{\"id\":{\"attributes\":{\"im:id\":\"31\"}}},{\"id\":{\"attributes\":{\"im:id\":\"32\"}}}]}}")
+        on("https://itunes.apple.com/lookup?country=BE&id=31,32", "{\"results\":[${sold(31, 8, true)},${sold(32, 9, true)}]}")
+        let own = bloodson.model.Item { title: "x", artist: "Ines Varo", uri: "x-file-cifs://nas/x.mp3" }
+        let (near, alike) = related([bloodson.model.Item { title: "y", artist: "Artist 5", uri: "x-sonos-http:song%3a11.mp4?sid=204&sn=3" }, own.clone(), own], "BE", "3")
+        assert near.len() == 1 && near[0].id == "12" && near[0].uri.ends_with("&sn=3")
+        assert alike.len() == 2 && alike[0].id == "31"
+        assert http.ClientStubCtrl.request_count() == 5
+    }
+}
+
+test "without an answer there is nothing to go on with" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 503 }))
+        let (near, alike) = related([bloodson.model.Item { title: "x", artist: "Halden", uri: "x-file-cifs://nas/x.mp3" }], "US", "3")
+        assert near.is_empty() && alike.is_empty() && http.ClientStubCtrl.request_count() == 1
+        assert parse_chart("<html>").is_empty() && parse_chart("{\"feed\":{}}").is_empty() && parse_genre("{}", 1) == 0
+    }
+}

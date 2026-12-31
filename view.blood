@@ -757,8 +757,25 @@ priv fn list_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: In
             push(mut v, c, "play", "Play all", true, .PlayFolder)
         }
     }
+    if queue { keep_playing(s, mut v, c, width - 48.0) }
     v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 14.0 } }) { mut v =>
         for i in 0..n { line(s, mut v, c, i, width - 48.0) }
+    }
+}
+
+/// The switch that keeps the queue going, and why it is off when it cannot work.
+priv fn keep_playing(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, w: f32) {
+    let on = bloodson.endless.on(s)
+    let what = bloodson.endless.words(s)
+    v.row("endless", ui.Box { h: .Fixed { pt: 66.0 }, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 10.0 } }) { mut v =>
+        v.row("card", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed { pt: w - 76.0 }, gap: 3.0 }) { mut v =>
+                say(mut v, "name", "Keep playing", w - 76.0, 14.0, ui.FACE_MEDIUM, c.text)
+                say(mut v, "what", what, w - 76.0, 13.0, ui.FACE_REGULAR, c.soft)
+            }
+            v.space()
+            v.row("switch", ui.Box { w: .Fixed { pt: 36.0 } }) { mut v => switch_only(mut v, c, "Keep playing. $what", on, .Endless(!on)) }
+        }
     }
 }
 

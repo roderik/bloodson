@@ -204,3 +204,97 @@ pub fn search(term: str, country: str, sn: str) -> Found needs { http.Client } {
     if radio is .Some(d) { out.stations = parse_radio(d) }
     out
 }
+
+// Songs that go on from others
+
+/// How many artists count, the one of the last track first.
+priv const ARTISTS: u64 = 3
+
+priv fn results(doc: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(list) = v.get_view("results") else { return out }
+    for i in 0..list.len() { if list.at_view(i) is .Some(r) { out.push(r.to_owned()) } }
+    out
+}
+
+/// The artist number of each song in a lookup reply, and of each artist under the number 0.
+pub fn parse_artists(doc: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for r in results(doc) { if number(r, "artistId") > 0 { out.push((number(r, "trackId"), number(r, "artistId"))) } }
+    out
+}
+
+/// The genre number of `artist` in a lookup reply, or 0.
+pub fn parse_genre(doc: str, artist: u64) -> u64 {
+    for r in results(doc) { if text(r, "wrapperType") == "artist" && number(r, "artistId") == artist { return number(r, "primaryGenreId") } }
+    0
+}
+
+/// Song numbers in a chart.
+pub fn parse_chart(doc: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let .Some(feed) = v.get_view("feed") else { return out }
+    let .Some(list) = feed.get_view("entry") else { return out }
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        let .Some(id) = r.get_view("id") else { continue }
+        let .Some(a) = id.get_view("attributes") else { continue }
+        let n = text(a, "im:id")
+        if !n.is_empty() { out.push(n) }
+    }
+    out
+}
+
+/// Songs in a lookup reply that Apple Music plays; some are for sale only.
+pub fn parse_streamed(doc: str, sn: str) -> Vec<bloodson.model.Item> {
+    let sold: Vec<str> = []
+    for r in results(doc) { if r.get_view("isStreamable") is .Some(x) { if !(x.as_bool() ?? true) { sold.push("${number(r, "trackId")}") } } }
+    let out = parse_apple(doc, sn)
+    out.retain { it => !it.container && !sold.contains(it.id) }
+    out
+}
+
+priv fn joined(list: Vec<str>) -> str {
+    let out = ""
+    for n in list { if !out.is_empty() { out.push(",") }; out.push(n) }
+    out
+}
+
+/// Songs by the artists of the `last` tracks, and songs from the chart of their genre. Four short questions
+/// for music from Apple; an artist known only by name takes one more.
+pub fn related(last: Vec<bloodson.model.Item>, country: str, sn: str) -> (Vec<bloodson.model.Item>, Vec<bloodson.model.Item>) needs { http.Client } {
+    let songs: Vec<str> = []
+    for it in last { let n = song_in(it.uri); if !n.is_empty() { songs.push(n) } }
+    let known: Vec<(u64, u64)> = []
+    if !songs.is_empty() { if fetch("https://itunes.apple.com/lookup?country=$country&id=${joined(songs)}") is .Some(doc) { known = parse_artists(doc) } }
+    let artists: Vec<str> = []
+    let asked: Vec<str> = []
+    for k in 0..last.len() {
+        if artists.len() == ARTISTS { break }
+        let it = last[last.len() - 1 - k]
+        let song = song_in(it.uri)
+        let artist: u64 = 0
+        for x in known { if !song.is_empty() && "${x.0}" == song { artist = x.1 } }
+        if artist == 0 && !it.artist.is_empty() && !asked.contains(it.artist) {
+            asked.push(it.artist.clone())
+            let q = ""
+            std.url.encode_form(mut q, it.artist)
+            if fetch("https://itunes.apple.com/search?term=$q&media=music&entity=musicArtist&attribute=artistTerm&limit=1&country=$country") is .Some(doc) { for x in parse_artists(doc) { artist = x.1 } }
+        }
+        if artist > 0 && !artists.contains("$artist") { artists.push("$artist") }
+    }
+    if artists.is_empty() { return ([], []) }
+    let .Some(near) = fetch("https://itunes.apple.com/lookup?country=$country&id=${joined(artists)}&entity=song&limit=25") else { return ([], []) }
+    let genre: u64 = 0
+    for a in artists { if genre == 0 { genre = parse_genre(near, std.num.parse_u64(a) catch { _ => 0 }) } }
+    let alike: Vec<bloodson.model.Item> = []
+    if genre > 0 {
+        if fetch("https://itunes.apple.com/${country.lower()}/rss/topsongs/limit=100/genre=$genre/json") is .Some(chart) {
+            let ids = parse_chart(chart)
+            if !ids.is_empty() { if fetch("https://itunes.apple.com/lookup?country=$country&id=${joined(ids)}") is .Some(doc) { alike = parse_streamed(doc, sn) } }
+        }
+    }
+    (parse_streamed(near, sn), alike)
+}
