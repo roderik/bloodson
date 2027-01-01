@@ -1,7 +1,7 @@
 /// Bloodson: an independent native desktop controller for Sonos speakers on the local network.
 Package {
     name: "bloodson"
-    version: "0.2.0"
+    version: "0.2.1"
     entry: "bloodson.main"
     windows: Windows { icon: "assets/icon/bloodson.ico", product: "Bloodson", description: "Bloodson" }
     deps: [
