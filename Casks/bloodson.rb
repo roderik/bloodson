@@ -2,8 +2,8 @@
 
 # Kept at the latest release by .github/workflows/release.yml.
 cask "bloodson" do
-  version "0.2.0"
-  sha256 "3d0a55d0c0520f3816ad1070f0868389c8610bae7c3db44cfb3b2f2f42becd3a"
+  version "0.2.1"
+  sha256 "ea3df4ca6ce2cc7f19814ad88290117aac539de0d1af4a8713721af62d6f1636"
 
   url "https://github.com/roderik/bloodson/releases/download/v#{version}/Bloodson-#{version}-macos-arm64.zip"
   name "Bloodson"
