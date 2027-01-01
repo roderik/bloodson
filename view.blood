@@ -886,7 +886,7 @@ priv fn rooms_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: I
             let here = s.is_current(s.groups[g])
             v.col_ix(g, ui.Box { w: .Fixed { pt: w }, gap: 0.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 8.0), border_w: if here { 1.5 } else { 0.0 }, border: .Some(c.lead) }) }) { mut v =>
                 v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 10.0 }) { mut v =>
-                    say(mut v, "name", s.groups[g].label(), std.num.max(w - 330.0, 80.0), 14.0, ui.FACE_SEMIBOLD, c.text)
+                    say(mut v, "name", s.groups[g].label(), std.num.max(w - if here { 480.0 } else { 330.0 }, 80.0), 14.0, ui.FACE_SEMIBOLD, c.text)
                     v.describe_heading()
                     if here { v.text("here", "Controlled by this window", v.style(face(12.0, ui.FACE_REGULAR, c.soft))) }
                     v.space()
