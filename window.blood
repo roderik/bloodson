@@ -445,6 +445,8 @@ priv fn window(move start: bloodson.app.State, lines: Option<view Lines>, symbol
                 _ => if bloodson.app.hear_changed(mut s, n) { heard = true }
             }
         }
+        // A new version runs already. Nothing may wake a hidden window again, so this cannot wait for the next turn.
+        if s.quit { part(mut s, l); return 0 }
         bloodson.app.turn_cover(mut s)
         if check_next && bloodson.app.next_picture(mut s) is .Some(ask) { let _ = l.asks.send(ask.clone()) }
         if s.turn != prev_turn { heard = true }
