@@ -9,7 +9,7 @@ pub const BUILD: u64 = 0
 pub fn full(version: str, build: u64) -> str {
     if build == 0 { return version.clone() }
     let parts = version.split(".")
-    let patch = std.num.parse_u64(parts[2]) catch { _ => 0u64 }
+    let patch = std.num.parse_u64(parts[2]) ?? 0u64
     "${parts[0]}.${parts[1]}.${patch + 1}-nightly.$build"
 }
 

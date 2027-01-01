@@ -32,7 +32,7 @@ pub enum Panel { None, Output, Sleep, Sound, Save, Clear, Alarm, DropAlarm, Grou
 
 pub enum Msg {
     From(ui.Id, Msg)
-    Extend(u64, bool, bool)
+    Extend(u64, Reach)
     KeepPicked
     Tick
     /// Two ticks in one, while nothing on screen needs the finer step.
@@ -728,7 +728,7 @@ priv fn page_covers(mut s: State) {
 
 /// Goes back from an artist or album page to what lies under it.
 priv fn page_back(mut s: State) {
-    let _ = s.path.pop() catch { _ => return }
+    let _ = s.path.pop() catch { std.NotFound {} => return }
     s.picked_found = .None
     if s.leaf().is_some() { page_covers(mut s); return }
     if s.section == .Search { let f = s.found.clone(); want(mut s, f.songs); want(mut s, f.albums); want(mut s, f.stations); return }
@@ -797,7 +797,7 @@ pub fn account_of(uri: str) -> Option<(u64, str)> {
     if parts.len() != 2 { return .None }
     for pair in parts[1].split("&") {
         if !pair.starts_with("sid=") { continue }
-        let id = std.num.parse_u64(pair[4..pair.len()]) catch { _ => return .None }
+        let id = std.num.parse_u64(pair[4..pair.len()]) catch { std.Overflow {} | std.Malformed { .. } => return .None }
         let .Some(sn) = bloodson.catalog.account_in(uri, id) else { return .None }
         return if sn == "0" { .None } else { .Some((id, sn)) }
     }
@@ -973,7 +973,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let orders = s.undo.orders.clone()
             let scene = s.undo.scene.clone()
             s.undo = Undo {}
-            if scene is .Some((i, x)) { s.scenes.insert(std.num.min(i, s.scenes.len()), x.clone()) catch { _ => return }; keep_scenes(mut s) }
+            if scene is .Some((i, x)) { s.scenes.insert(std.num.min(i, s.scenes.len()), x.clone()) catch { std.NotFound {} => return }; keep_scenes(mut s) }
             if s.ready() { for o in orders { send(mut s, o.clone()) } }
         }
         .Again => {
@@ -1043,7 +1043,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.panel = if s.panel == p { .None } else { p }
             if p == .Save { s.name = ui.TextField {} }
         }
-        .Extend(i, range, add) => extend(mut s, i, range, add)
+        .Extend(i, reach) => extend(mut s, i, reach)
         .KeepPicked => if s.ready() { keep_rows(mut s) }
         .Click(i) => {
             s.selection = Selection {}
@@ -1105,7 +1105,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .OpenPage(kind, from) => if s.ready() { open_page(mut s, kind, from) }
         .PageAgain => if s.leaf() is .Some(at) { let seek = s.leaves[at].seek.clone(); look_up(mut s, seek) }
         .Back => if s.leaf().is_some() { page_back(mut s) } else if !s.path.is_empty() {
-            let _ = s.path.pop() catch { _ => return }
+            let _ = s.path.pop() catch { std.NotFound {} => return }
             open(mut s, false)
         }
         .OpenService(id) => {
@@ -1192,7 +1192,7 @@ priv fn edit(mut s: State, msg: Msg) {
             if i >= s.items.len() { return }
             let list = s.playlist()
             if !list.is_empty() || s.section == .Favorites {
-                let gone = s.items.remove(i) catch { _ => return }
+                let gone = s.items.remove(i) catch { std.NotFound {} => return }
                 if s.total > 0 { s.total -= 1 }
                 s.picked = if s.items.is_empty() { .None } else { .Some(std.num.min(i, s.items.len() - 1)) }
                 if list.is_empty() {
@@ -1206,7 +1206,7 @@ priv fn edit(mut s: State, msg: Msg) {
                 return
             }
             if !s.on_queue() { return }
-            let gone = s.items.remove(i) catch { _ => return }
+            let gone = s.items.remove(i) catch { std.NotFound {} => return }
             if s.total > 0 { s.total -= 1 }
             s.queued = s.total
             if s.now.index > i + 1 { s.now.index -= 1 }
@@ -1216,9 +1216,9 @@ priv fn edit(mut s: State, msg: Msg) {
         }
         .MoveRow(from, to) => {
             if !s.sortable() || from == to || from >= s.items.len() || to >= s.items.len() { return }
-            let it = s.items.remove(from) catch { _ => return }
+            let it = s.items.remove(from) catch { std.NotFound {} => return }
             let uri = it.uri.clone()
-            s.items.insert(to, move it) catch { _ => return }
+            s.items.insert(to, move it) catch { std.NotFound {} => return }
             s.picked = .Some(to)
             let list = s.playlist()
             if !list.is_empty() {
@@ -1429,7 +1429,7 @@ priv fn scene(mut s: State, msg: Msg) {
             keep_scenes(mut s)
         }
         .DropScene(i) => {
-            let gone = s.scenes.remove(i) catch { _ => return }
+            let gone = s.scenes.remove(i) catch { std.NotFound {} => return }
             s.undo = Undo { text: "Removed “${gone.name}”", scene: .Some((i, gone.clone())), left: UNDO_TICKS }
             keep_scenes(mut s)
         }

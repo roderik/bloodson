@@ -17,7 +17,7 @@ pub fn set_group(host: str, members: Vec<bloodson.model.Member>, level: u64, cap
     } else {
         for m in members {
             // A room that does not answer keeps the volume it has.
-            let v = bloodson.player.room_volume(m.host) catch { _ => continue }
+            let .Ok(v) = try bloodson.player.room_volume(m.host) else { continue }
             here.push(m.clone())
             had.push((m.uuid.clone(), v))
         }

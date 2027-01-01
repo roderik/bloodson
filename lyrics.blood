@@ -59,8 +59,8 @@ pub fn song_of(t: bloodson.model.Item) -> Option<Song> {
 priv fn stamp(text: str) -> Option<u64> {
     let parts = text.split(":")
     if parts.len() != 2 { return .None }
-    let m = std.num.parse_u64(parts[0].trim()) catch { _ => return .None }
-    let s = std.num.parse_f64(parts[1].trim()) catch { _ => return .None }
+    let m = std.num.parse_u64(parts[0].trim()) catch { std.Overflow {} | std.Malformed { .. } => return .None }
+    let s = std.num.parse_f64(parts[1].trim()) catch { std.Malformed { .. } => return .None }
     if m > 600 || !(s >= 0.0 && s < 60.0) { return .None }
     .Some(m * 60_000 + (s * 1000.0 + 0.5).to_u64())
 }
@@ -72,7 +72,7 @@ pub fn parse(text: str) -> Vec<Line> {
         let rest = raw.trim().clone()
         let times: Vec<u64> = []
         while rest.starts_with("[") {
-            let end = rest.find("]") catch { _ => break }
+            let end = rest.find("]") catch { std.NotFound {} => break }
             let .Some(at) = stamp(rest[1..end]) else { break }
             times.push(at)
             rest = rest[end + 1..rest.len()].trim().clone()
@@ -81,7 +81,7 @@ pub fn parse(text: str) -> Vec<Line> {
     }
     out.sort_by_key { l => l.at }
     // An empty last line only marks the end.
-    while out.len() > 0 && out[out.len() - 1].text.is_empty() { let _ = out.pop() catch { _ => break } }
+    while out.len() > 0 && out[out.len() - 1].text.is_empty() { let _ = out.pop() catch { std.NotFound {} => break } }
     out
 }
 
@@ -187,14 +187,14 @@ priv fn record(v: std.json.Value) -> Reply {
 }
 
 pub fn parse_one(doc: str) -> Option<Reply> {
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return .None }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return .None }
     if v.get_view("id").is_none() { return .None }
     .Some(record(v))
 }
 
 /// The best of a list of records: as long as the track, and with times when there is one.
 pub fn parse_list(doc: str, seconds: u64) -> Option<Reply> {
-    let list = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return .None }
+    let list = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return .None }
     if !list.is_array() { return .None }
     let best = Reply {}
     for i in 0..list.len() {
@@ -221,12 +221,13 @@ priv enum Page { Text(str), None, Busy(u64), Failed }
 priv fn fetch(url: str) -> Page needs { http.Client } {
     let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, total_ms: 10_000 }).with_max_response_bytes(2_000_000)
     // Says what kind of program asks, and nothing about who uses it.
-    req = (move req).with_header("User-Agent", "desktop-music-player/1.0") catch { _ => return .Failed }
-    let resp = http.Client.execute(req) catch { _ => return .Failed }
+    let .Ok(named) = try (move req).with_header("User-Agent", "desktop-music-player/1.0") else { return .Failed }
+    req = move named
+    let .Ok(resp) = try http.Client.execute(req) else { return .Failed }
     if resp.status == 404 { return .None }
     if resp.status == 429 || resp.status == 503 { return .Busy(resp.retry_after_secs() ?? 30) }
     if resp.status != 200 { return .Failed }
-    let doc = std.text.from_utf8_slice(resp.body) catch { _ => return .Failed }
+    let doc = std.text.from_utf8_slice(resp.body) catch { std.Malformed { .. } => return .Failed }
     .Text(doc)
 }
 
@@ -254,10 +255,10 @@ pub fn file_of(root: str, song: Song) -> str { bloodson.cache.path(root, "lyrics
 priv fn kept(file: str) -> Option<Reply> needs { std.sys.Fs, std.sys.Clock } {
     let bytes = bloodson.cache.get(file)
     if bytes.is_empty() { return .None }
-    let doc = std.text.from_utf8_slice(bytes) catch { _ => return .None }
-    let r = std.json.decode<Reply>(doc) catch { _ => return .None }
+    let doc = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+    let r = std.json.decode<Reply>(doc) catch { std.json.Bad { .. } => return .None }
     if r.none() {
-        let st = std.sys.Fs.stat(file) catch { _ => return .None }
+        let st = std.sys.Fs.stat(file) catch { std.sys.IoError { .. } => return .None }
         if std.sys.Clock.wall().ns - st.modified.ns > MISSING_NS { return .None }
     }
     .Some(r)

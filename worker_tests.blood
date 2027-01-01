@@ -134,3 +134,28 @@ test "a prepared cover is used once and only at its own address" {
     desk.prepared = .Some(("demo/5", [5]))
     assert prepared(mut desk, "demo/7").is_none()
 }
+
+test "the copy of a cleared queue is kept in mind until the player answers" {
+    let d = Desk { host: "10.0.0.1", copy: "SQ:9" }
+    provide { http.Client.Stub(.empty()) } { drop_copy(mut d) }
+    assert d.copy == "SQ:9"
+}
+
+test "settings that could not be saved are reported, saved ones are not" {
+    provide { std.sys.Host, bloodson.wake.WakeSys } {
+        let dir = "${std.sys.temp_dir()}/bloodson-save-${std.sys.Process.pid()}"
+        std.sys.Fs.remove_tree(dir) ?? ()
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/file", [1])?
+        assert bloodson.memory.keep("", "on") && bloodson.memory.keep("$dir/menubar", "on") && std.sys.Fs.read_text("$dir/menubar")? == "on"
+        // No folder can be made where a file is.
+        assert !bloodson.memory.keep("$dir/file/menubar", "on")
+        let out = std.sync.Channel.unbounded<News>()
+        bloodson.keeper.saved(true, "Your scenes", out)
+        assert out.try_recv() is .Err(.Empty)
+        bloodson.keeper.saved(bloodson.scenes.save("$dir/file/scenes.json", []), "Your scenes", out)
+        if out.try_recv() is .Ok(.Trouble { text, .. }) { assert text.starts_with("Your scenes could not be saved") } else { assert false }
+        std.sync.Channel.release(move out)
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

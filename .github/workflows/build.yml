@@ -41,6 +41,9 @@ jobs:
         with:
           number: ${{ inputs.number }}
       - run: ~/.blood/bin/blood check --all-errors
+      # The same findings on every system, so one is enough.
+      - if: matrix.name == 'linux-x86_64'
+        run: ~/.blood/bin/blood lint
       - run: ~/.blood/bin/blood test
       - if: matrix.package
         run: ${{ matrix.package }}

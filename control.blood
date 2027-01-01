@@ -76,7 +76,7 @@ pub fn play_item(host: str, coordinator: str, item: bloodson.model.Item) needs {
         let r = try play(host)
         if r is .Err(e) {
             // A player answers only once a slow station sends; it is on its way then.
-            let busy = e is .Unreachable && (bloodson.player.connecting(host) catch { _ => false })
+            let busy = e is .Unreachable && (bloodson.player.connecting(host) ?? false)
             if !busy { fail e }
         }
         return
@@ -91,7 +91,7 @@ pub fn enqueue(host: str, item: bloodson.model.Item, position: u64) -> u64 needs
         bloodson.soap.arg("InstanceID", "0"), bloodson.soap.arg("EnqueuedURI", item.uri), bloodson.soap.arg("EnqueuedURIMetaData", item.meta),
         bloodson.soap.arg("DesiredFirstTrackNumberEnqueued", "$position"), bloodson.soap.arg("EnqueueAsNext", if position > 0 { "1" } else { "0" }),
     ])?
-    std.num.parse_u64(bloodson.soap.field(doc, "FirstTrackNumberEnqueued") ?? "1") catch { _ => 1 }
+    std.num.parse_u64(bloodson.soap.field(doc, "FirstTrackNumberEnqueued") ?? "1") ?? 1
 }
 
 /// Puts `item` back at the 1-based `position` and checks where it landed.
@@ -182,13 +182,16 @@ pub fn change_list(host: str, id: str, from: u64, to: Option<u64>, uri: str) -> 
 /// Commas separate values in this call, so the ones in a name are marked.
 priv fn title_tag(name: str) -> str { "<dc:title>${bloodson.catalog.escaped(name).replace("\\", "\\\\").replace(",", "\\,")}</dc:title>" }
 
-pub fn rename_list(host: str, id: str, was: str, name: str) needs { http.Client } fails { bloodson.player.Error } {
-    let _ = bloodson.player.call(host, .Content, "UpdateObject", [bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("CurrentTagValue", title_tag(was)), bloodson.soap.arg("NewTagValue", title_tag(name))])?
+/// The title a playlist has and the one it gets.
+pub struct Retitle { pub was: str, pub name: str }
+
+pub fn rename_list(host: str, id: str, title: Retitle) needs { http.Client } fails { bloodson.player.Error } {
+    let _ = bloodson.player.call(host, .Content, "UpdateObject", [bloodson.soap.arg("ObjectID", id), bloodson.soap.arg("CurrentTagValue", title_tag(title.was)), bloodson.soap.arg("NewTagValue", title_tag(title.name))])?
 }
 
 /// What a favorite looks like to the players.
 pub fn favorite(item: bloodson.model.Item) -> str {
-    let scheme = item.uri[0..(item.uri.find(":") catch { _ => 0 })].clone()
+    let scheme = item.uri[0..(item.uri.find(":") ?? 0)].clone()
     let ns = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\""
     "<DIDL-Lite $ns><item id=\"\" parentID=\"FV:2\" restricted=\"false\"><dc:title>${bloodson.catalog.escaped(item.title)}</dc:title><upnp:class>object.itemobject.item.sonos-favorite</upnp:class><upnp:albumArtURI>${bloodson.catalog.escaped(item.art)}</upnp:albumArtURI><r:type>instantPlay</r:type><r:description>${bloodson.catalog.escaped(item.artist)}</r:description><res protocolInfo=\"$scheme:*:*:*\">${bloodson.catalog.escaped(item.uri)}</res><r:resMD>${bloodson.catalog.escaped(item.meta)}</r:resMD></item></DIDL-Lite>"
 }

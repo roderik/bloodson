@@ -62,7 +62,7 @@ pub fn field(doc: str, tag: str) -> Option<str> {
     let inside = false
     let text = ""
     loop {
-        let step = s.next() catch { _ => return .None }
+        let .Ok(step) = try s.next() else { return .None }
         match step {
             .Token { token } => {
                 match token.kind {
@@ -82,6 +82,6 @@ pub fn field(doc: str, tag: str) -> Option<str> {
 /// The UPnP error code of a fault reply.
 pub fn fault_code(doc: str) -> Option<u64> {
     let .Some(code) = field(doc, "errorCode") else { return .None }
-    let n = std.num.parse_u64(code.trim()) catch { _ => return .None }
+    let n = std.num.parse_u64(code.trim()) catch { std.Overflow {} | std.Malformed { .. } => return .None }
     .Some(n)
 }

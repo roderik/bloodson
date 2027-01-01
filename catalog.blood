@@ -33,7 +33,7 @@ pub fn account_in(uri: str, sid: u64) -> Option<str> {
 pub fn song_in(uri: str) -> str {
     if !uri.contains("sid=$APPLE&") { return "" }
     for mark in ["song%3a", "librarytrack%3aa."] {
-        let at = uri.find(mark) catch { _ => continue }
+        let at = uri.find(mark) catch { std.NotFound {} => continue }
         let out = ""
         for ch in uri[at + mark.len()..uri.len()].chars() { if ch >= '0' && ch <= '9' { out.push_char(ch) } else { break } }
         return out
@@ -44,7 +44,7 @@ pub fn song_in(uri: str) -> str {
 /// Small cover addresses in an Apple lookup reply, by song number.
 pub fn parse_covers(doc: str, side: u32) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(list) = v.get_view("results") else { return out }
     for i in 0..list.len() {
         let .Some(r) = list.at_view(i) else { continue }
@@ -95,8 +95,8 @@ pub fn described(it: bloodson.model.Item) -> bloodson.model.Item {
     let id = "-1"
     let account = "RINCON_AssociatedZPUDN"
     if !song_in(it.uri).is_empty() {
-        let from = it.uri.find(":") catch { _ => 0 }
-        let to = it.uri.find("?") catch { _ => it.uri.len() }
+        let from = it.uri.find(":") ?? 0
+        let to = it.uri.find("?") ?? it.uri.len()
         // The player refuses the name of the file it plays (error 800): `song%3a12.mp4` is `song%3a12`.
         let name = it.uri[from + 1..to].clone().replace(".mp4", "").replace(".m4a", "")
         id = "00032020$name"
@@ -125,7 +125,7 @@ priv fn larger(art: str) -> str { art.replace("100x100bb", "300x300bb") }
 /// Songs and albums in an Apple lookup reply. `sn` is the household's account number.
 pub fn parse_apple(doc: str, sn: str) -> Vec<bloodson.model.Item> {
     let out: Vec<bloodson.model.Item> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(list) = v.get_view("results") else { return out }
     let account = "SA_RINCON${type_of(APPLE)}_X_#Svc${type_of(APPLE)}-0-Token"
     for i in 0..list.len() {
@@ -154,7 +154,7 @@ pub fn parse_apple(doc: str, sn: str) -> Vec<bloodson.model.Item> {
 /// Stations in a radio lookup reply. Topics and shows are left out.
 pub fn parse_radio(doc: str) -> Vec<bloodson.model.Item> {
     let out: Vec<bloodson.model.Item> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(list) = v.get_view("body") else { return out }
     for i in 0..list.len() {
         let .Some(r) = list.at_view(i) else { continue }
@@ -172,9 +172,9 @@ pub fn parse_radio(doc: str) -> Vec<bloodson.model.Item> {
 
 priv fn fetch(url: str) -> Option<str> needs { http.Client } {
     let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, total_ms: 12_000 })
-    let resp = http.Client.execute(req) catch { _ => return .None }
+    let .Ok(resp) = try http.Client.execute(req) else { return .None }
     if resp.status != 200 { return .None }
-    let doc = std.text.from_utf8_slice(resp.body) catch { _ => return .None }
+    let doc = std.text.from_utf8_slice(resp.body) catch { std.Malformed { .. } => return .None }
     .Some(doc)
 }
 
@@ -212,7 +212,7 @@ priv const ARTISTS: u64 = 3
 
 priv fn results(doc: str) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(list) = v.get_view("results") else { return out }
     for i in 0..list.len() { if list.at_view(i) is .Some(r) { out.push(r.to_owned()) } }
     out
@@ -234,7 +234,7 @@ pub fn parse_genre(doc: str, artist: u64) -> u64 {
 /// Song numbers in a chart.
 pub fn parse_chart(doc: str) -> Vec<str> {
     let out: Vec<str> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(feed) = v.get_view("feed") else { return out }
     let .Some(list) = feed.get_view("entry") else { return out }
     for i in 0..list.len() {
@@ -288,7 +288,7 @@ pub fn related(last: Vec<bloodson.model.Item>, country: str, sn: str) -> (Vec<bl
     if artists.is_empty() { return ([], []) }
     let .Some(near) = fetch("https://itunes.apple.com/lookup?country=$country&id=${joined(artists)}&entity=song&limit=25") else { return ([], []) }
     let genre: u64 = 0
-    for a in artists { if genre == 0 { genre = parse_genre(near, std.num.parse_u64(a) catch { _ => 0 }) } }
+    for a in artists { if genre == 0 { genre = parse_genre(near, std.num.parse_u64(a) ?? 0) } }
     let alike: Vec<bloodson.model.Item> = []
     if genre > 0 {
         if fetch("https://itunes.apple.com/${country.lower()}/rss/topsongs/limit=100/genre=$genre/json") is .Some(chart) {

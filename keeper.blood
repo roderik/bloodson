@@ -6,24 +6,31 @@ pub enum Ask { Check, Follow { nightly: bool }, Install { version: str }, Scenes
 
 /// The remembered channel. Without one, a nightly build follows nightlies and a release does not.
 pub fn follows_nightly(file: str) -> bool needs { std.sys.Fs } {
-    let text = if file.is_empty() { "" } else { std.sys.Fs.read_text(file) catch { _ => "" } }
+    let text = if file.is_empty() { "" } else { std.sys.Fs.read_text(file) ?? "" }
     match text.trim() { "nightly" => true, "stable" => false, _ => bloodson.version.BUILD > 0 }
 }
 
 /// Whether the menu bar item shows; it does until it is switched off.
-pub fn shows_menubar(file: str) -> bool needs { std.sys.Fs } { file.is_empty() || (std.sys.Fs.read_text(file) catch { _ => "" }).trim() != "off" }
+pub fn shows_menubar(file: str) -> bool needs { std.sys.Fs } { file.is_empty() || (std.sys.Fs.read_text(file) ?? "").trim() != "off" }
 
 /// Whether the queue is kept going; it is not until it is switched on.
-pub fn keeps_playing(file: str) -> bool needs { std.sys.Fs } { !file.is_empty() && (std.sys.Fs.read_text(file) catch { _ => "" }).trim() == "on" }
+pub fn keeps_playing(file: str) -> bool needs { std.sys.Fs } { !file.is_empty() && (std.sys.Fs.read_text(file) ?? "").trim() == "on" }
+
+/// Says so when something could not be written down.
+pub fn saved(done: bool, what: str, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys } {
+    if done { return }
+    let _ = out.send(.Trouble { text: "$what could not be saved on this computer and will be lost when Bloodson closes.", order: .None })
+    bloodson.wake.WakeSys.ring()
+}
 
 /// Handles one update or persistence request; returns `false` when the app should exit.
-pub fn step(mut nightly: bool, ask: Ask, out: std.sync.Channel<bloodson.worker.News>, file: str, scenes: str, menubar: str, endless: str) -> bool needs { bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } {
+pub fn step(mut nightly: bool, ask: Ask, out: std.sync.Channel<bloodson.worker.News>, files: bloodson.memory.Files) -> bool needs { bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } {
     match ask {
         .Quit => return false
-        .Scenes { all } => bloodson.scenes.save(scenes, all)
-        .Limits { all } => bloodson.limits.save(bloodson.limits.beside(scenes), all)
-        .Menubar { on } => bloodson.memory.keep(menubar, if on { "on" } else { "off" })
-        .Endless { on } => bloodson.memory.keep(endless, if on { "on" } else { "off" })
+        .Scenes { all } => saved(bloodson.scenes.save(files.scenes, all), "Your scenes", out)
+        .Limits { all } => saved(bloodson.limits.save(bloodson.limits.beside(files.scenes), all), "Your quiet hours", out)
+        .Menubar { on } => saved(bloodson.memory.keep(files.menubar, if on { "on" } else { "off" }), "This setting", out)
+        .Endless { on } => saved(bloodson.memory.keep(files.endless, if on { "on" } else { "off" }), "This setting", out)
         .Install { version } => {
             let done = try bloodson.update.install(version)
             match done {
@@ -33,31 +40,12 @@ pub fn step(mut nightly: bool, ask: Ask, out: std.sync.Channel<bloodson.worker.N
         }
         .Follow { nightly: on } => {
             nightly = on
-            bloodson.memory.keep(file, if on { "nightly" } else { "stable" })
+            saved(bloodson.memory.keep(files.channel, if on { "nightly" } else { "stable" }), "This setting", out)
             check(nightly, out)
         }
         .Check => check(nightly, out)
     }
     true
-}
-
-/// Looks for updates until told to quit. `file` keeps the channel, `scenes` the scenes, `menubar`
-/// whether the menu bar item shows and `endless` whether the queue is kept going.
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str, scenes: str, menubar: str, endless: str) needs { bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } {
-    let nightly = follows_nightly(file)
-    let wait = bloodson.update.FIRST_CHECK_S
-    loop {
-        match asks.recv_timeout(wait * 1_000_000_000) {
-            .Ok(ask) => {
-                let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. } || ask is .Endless { .. }
-                if !step(mut nightly, ask, out, file, scenes, menubar, endless) { return }
-                if save_only { continue }
-            }
-            .Err(.Timeout) => check(nightly, out)
-            .Err(_) => return
-        }
-        wait = bloodson.update.CHECK_EVERY_S
-    }
 }
 
 pub fn check(nightly: bool, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys, bloodson.update.UpdateSys, std.sys.Process, std.sys.Fs } {

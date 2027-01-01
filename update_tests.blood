@@ -75,3 +75,7 @@ test "the tags are read from GitHub's list" {
     let list = "[{\"url\": \"https://x\", \"tag_name\": \"v0.2.0\", \"name\": \"tag\"}, {\"tag_name\":\"v0.2.1-nightly.4\"}]"
     assert tags_of(list) == ["v0.2.0", "v0.2.1-nightly.4"] && tags_of("").is_empty() && tags_of("{\"message\": \"limit\"}").is_empty()
 }
+
+test "a failed update never claims an old version that did not come back" {
+    assert undone(true).text().contains("still installed") && !undone(false).text().contains("still installed")
+}

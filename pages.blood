@@ -52,7 +52,7 @@ priv const SONGS_MAX: u64 = 12
 priv const ALBUMS_MAX: u64 = 100
 
 priv fn digits_after(uri: str, mark: str) -> str {
-    let at = uri.find(mark) catch { _ => return "" }
+    let at = uri.find(mark) catch { std.NotFound {} => return "" }
     let out = ""
     for ch in uri[at + mark.len()..uri.len()].chars() { if ch >= '0' && ch <= '9' { out.push_char(ch) } else { break } }
     out
@@ -96,7 +96,7 @@ priv fn before(text: str, marks: [str]) -> str {
     let low = text.lower()
     // Some letters change length in lower case; then the name stays whole.
     if low.len() != end { return text.clone() }
-    for m in marks { let at = low.find(m) catch { _ => continue }; if at > 0 && at < end { end = at } }
+    for m in marks { let at = low.find(m) catch { std.NotFound {} => continue }; if at > 0 && at < end { end = at } }
     text[0..end].trim().clone()
 }
 
@@ -111,7 +111,7 @@ struct Fact { song: u64, wrapper: str, artist: str, artist_number: u64, album: s
 /// The parts of a reply that `parse_apple` leaves out, row by row.
 priv fn facts(doc: str) -> Vec<Fact> {
     let out: Vec<Fact> = []
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return out }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return out }
     let .Some(list) = v.get_view("results") else { return out }
     for i in 0..list.len() {
         let .Some(r) = list.at_view(i) else { continue }

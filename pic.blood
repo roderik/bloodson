@@ -15,8 +15,8 @@ pub fn scale(bytes: Vec<u8>, side: u32) -> Vec<u8> needs { PicSys } {
         let ok = PicSys.decode(bytes.view_of(), side, mut out.items.slice_mut(0, n))
         if ok != 0 { out } else { [] }
     } else {
-        let full = image.decode(bytes, image.Caps.default()) catch { _ => return [] }
-        let small = image.resize(full, side, side) catch { _ => return [] }
+        let .Ok(full) = try image.decode(bytes, image.Caps.default()) else { return [] }
+        let .Ok(small) = try image.resize(full, side, side) else { return [] }
         small.pixels
     }
 }

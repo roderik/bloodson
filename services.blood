@@ -89,12 +89,12 @@ pub fn parse_services(doc: str) -> Vec<Service> {
     s.finish()
     let cur = Service {}
     loop {
-        let step = s.next() catch { _ => break }
+        let .Ok(step) = try s.next() else { break }
         let .Token { token } = step else { break }
         let buf = s.buffer()
         if token.kind is .StartTag || token.kind is .EmptyTag {
             if token.named(buf, "Service") {
-                cur = Service { id: std.num.parse_u64(attr(token, buf, "Id")) catch { _ => 0 }, name: attr(token, buf, "Name"), url: attr(token, buf, "SecureUri") }
+                cur = Service { id: std.num.parse_u64(attr(token, buf, "Id")) ?? 0, name: attr(token, buf, "Name"), url: attr(token, buf, "SecureUri") }
             } else if token.named(buf, "Policy") {
                 cur.door = match attr(token, buf, "Auth") { "Anonymous" => .Open, "DeviceLink" => .Code, _ => .App }
             } else if token.named(buf, "Manifest") { cur.manifest = attr(token, buf, "Uri") }
@@ -141,7 +141,7 @@ priv const NOTE: str = "BloodsonServices"
 pub fn parse_note(text: str) -> Vec<u64> {
     let out: Vec<u64> = []
     for part in text.split(",") {
-        let id = std.num.parse_u64(part.trim()) catch { _ => continue }
+        let id = std.num.parse_u64(part.trim()) catch { std.Overflow {} | std.Malformed { .. } => continue }
         if !out.contains(id) { out.push(id) }
     }
     out
@@ -156,15 +156,17 @@ pub fn note_of(ids: Vec<u64>) -> str {
 /// The services added so far, from the first of `hosts` that has the note. None when no player gave one.
 pub fn added(hosts: Vec<str>) -> Option<Vec<u64>> needs { http.Client } {
     for h in hosts {
-        let doc = bloodson.player.call(h, .System, "GetString", [bloodson.soap.arg("VariableName", NOTE)]) catch { _ => continue }
+        let .Ok(doc) = try bloodson.player.call(h, .System, "GetString", [bloodson.soap.arg("VariableName", NOTE)]) else { continue }
         return .Some(parse_note(bloodson.soap.field(doc, "StringValue") ?? ""))
     }
     .None
 }
 
-/// Writes the note to every player, because each one keeps only its own.
-pub fn note(hosts: Vec<str>, ids: Vec<u64>) needs { http.Client } {
-    for h in hosts { let _ = try bloodson.player.call(h, .System, "SetString", [bloodson.soap.arg("VariableName", NOTE), bloodson.soap.arg("StringValue", note_of(ids))]) }
+/// Writes the note to every player, because each one keeps only its own. Returns whether one of them took it.
+pub fn note(hosts: Vec<str>, ids: Vec<u64>) -> bool needs { http.Client } {
+    let taken = false
+    for h in hosts { if (try bloodson.player.call(h, .System, "SetString", [bloodson.soap.arg("VariableName", NOTE), bloodson.soap.arg("StringValue", note_of(ids))])).is_ok() { taken = true } }
+    taken
 }
 
 priv fn element(mut out: std.bytes.Bytes, name: str, value: str) {
@@ -249,7 +251,7 @@ pub fn opened(uri: str) -> Option<(u64, str, str)> {
     if !uri.starts_with(OPEN) { return .None }
     let parts = uri.split(":")
     if parts.len() != 4 { return .None }
-    let id = std.num.parse_u64(parts[1]) catch { _ => return .None }
+    let id = std.num.parse_u64(parts[1]) catch { std.Overflow {} | std.Malformed { .. } => return .None }
     .Some((id, parts[2].clone(), decoded(parts[3])))
 }
 
@@ -259,8 +261,8 @@ pub fn place(id: u64, shelf: str) -> str { "svc:$id:$shelf" }
 pub fn placed(id: str) -> Option<(u64, str)> {
     if !id.starts_with("svc:") { return .None }
     let rest = id[4..id.len()].clone()
-    let at = rest.find(":") catch { _ => return .None }
-    let n = std.num.parse_u64(rest[0..at]) catch { _ => return .None }
+    let at = rest.find(":") catch { std.NotFound {} => return .None }
+    let n = std.num.parse_u64(rest[0..at]) catch { std.Overflow {} | std.Malformed { .. } => return .None }
     .Some((n, rest[at + 1..rest.len()].clone()))
 }
 
@@ -310,7 +312,7 @@ pub fn parse_page(doc: str, x: Service, sn: str) -> Page {
     let depth: u64 = 0
     let text = ""
     loop {
-        let step = s.next() catch { _ => break }
+        let .Ok(step) = try s.next() else { break }
         let .Token { token } = step else { break }
         let buf = s.buffer()
         match token.kind {
@@ -332,7 +334,7 @@ pub fn parse_page(doc: str, x: Service, sn: str) -> Page {
                 let word = text.trim().clone()
                 text = ""
                 if depth == 0 {
-                    if name == "total" { out.total = std.num.parse_u64(word) catch { _ => 0 } }
+                    if name == "total" { out.total = std.num.parse_u64(word) ?? 0 }
                     continue
                 }
                 if depth == 1 {
@@ -356,7 +358,7 @@ pub fn parse_page(doc: str, x: Service, sn: str) -> Page {
                     "artist" => if it.artist.is_empty() || !outer { it.artist = word }
                     "summary" | "subtitle" | "currentShow" => if it.artist.is_empty() { it.artist = word }
                     "album" => it.album = word
-                    "duration" => it.seconds = std.num.parse_u64(word) catch { _ => 0 }
+                    "duration" => it.seconds = std.num.parse_u64(word) ?? 0
                     "albumArtURI" | "logo" => if it.art.is_empty() && word.starts_with("http") { it.art = word }
                     _ => {}
                 }
@@ -395,7 +397,7 @@ pub fn parse_categories(doc: str) -> Vec<Category> {
     s.push(doc)
     s.finish()
     loop {
-        let step = s.next() catch { _ => break }
+        let .Ok(step) = try s.next() else { break }
         let .Token { token } = step else { break }
         let buf = s.buffer()
         if !(token.kind is .StartTag || token.kind is .EmptyTag) || !token.named(buf, "Category") { continue }
@@ -415,16 +417,16 @@ pub fn parse_categories(doc: str) -> Vec<Category> {
 priv fn page_of(url: str) -> Option<str> needs { http.Client } {
     if !url.starts_with("https://") { return .None }
     let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, total_ms: 12_000 })
-    let resp = http.Client.execute(req) catch { _ => return .None }
+    let .Ok(resp) = try http.Client.execute(req) else { return .None }
     if resp.status != 200 { return .None }
-    let doc = std.text.from_utf8_slice(resp.body) catch { _ => return .None }
+    let doc = std.text.from_utf8_slice(resp.body) catch { std.Malformed { .. } => return .None }
     .Some(doc)
 }
 
 /// How a service can be searched; empty for one that can only be opened.
 pub fn categories(x: Service) -> Vec<Category> needs { http.Client } {
     let .Some(doc) = page_of(x.manifest) else { return [] }
-    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { _ => return [] }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(doc), 16) catch { std.json.Bad { .. } => return [] }
     let .Some(map) = v.get_view("presentationMap") else { return [] }
     let .Some(uri) = map.get_view("uri") else { return [] }
     let .Some(found) = page_of(uri.as_str() ?? "") else { return [] }
@@ -514,7 +516,7 @@ pub fn followed(uri: str) -> Option<str> needs { http.Client } {
     let moved = false
     for _ in 0..5u64 {
         let req = http.ClientRequest.head(url).with_timeout(http.ClientTimeout { connect_ms: 3_000, headers_ms: 5_000, total_ms: 6_000 })
-        let resp = http.Client.execute(req) catch { _ => break }
+        let .Ok(resp) = try http.Client.execute(req) else { break }
         if !http.is_redirect(resp.status) { break }
         let to = resp.header("Location") ?? ""
         if !to.starts_with("http://") && !to.starts_with("https://") { break }

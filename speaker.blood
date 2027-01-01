@@ -29,7 +29,7 @@ pub const NAME_MAX: u64 = 64
 pub fn line_in_uri(uuid: str) -> str { "x-rincon-stream:$uuid" }
 
 priv fn ask(host: str, s: bloodson.soap.Service, action: str, tag: str) -> Option<str> needs { http.Client } {
-    let doc = bloodson.player.call(host, s, action, []) catch { _ => return .None }
+    let .Ok(doc) = try bloodson.player.call(host, s, action, []) else { return .None }
     bloodson.soap.field(doc, tag)
 }
 
@@ -41,7 +41,7 @@ priv fn switched(word: Option<str>) -> Option<bool> {
 /// The numbers in a version such as `86.7-77050`.
 priv fn numbers(version: str) -> Vec<u64> {
     let out: Vec<u64> = []
-    for part in version.trim().replace("-", ".").split(".") { out.push(std.num.parse_u64(part) catch { _ => return [] }) }
+    for part in version.trim().replace("-", ".").split(".") { out.push(std.num.parse_u64(part) catch { std.Overflow {} | std.Malformed { .. } => return [] }) }
     out
 }
 
@@ -59,7 +59,7 @@ pub fn offered(doc: str) -> str {
     s.push(doc)
     s.finish()
     loop {
-        let step = s.next() catch { _ => return "" }
+        let .Ok(step) = try s.next() else { return "" }
         match step {
             .Token { token } => {
                 if !(token.kind is .StartTag) && !(token.kind is .EmptyTag) { continue }
@@ -73,11 +73,11 @@ pub fn offered(doc: str) -> str {
 
 /// `CachedOnly` keeps the speaker from asking its maker: only what it knows already is read.
 priv fn software(host: str) -> Software needs { http.Client } {
-    let info = bloodson.player.call(host, .Device, "GetZoneInfo", []) catch { _ => return .Unknown }
+    let .Ok(info) = try bloodson.player.call(host, .Device, "GetZoneInfo", []) else { return .Unknown }
     let runs = bloodson.soap.field(info, "SoftwareVersion") ?? ""
-    let doc = bloodson.player.call(host, .Topology, "CheckForUpdate", [
+    let .Ok(doc) = try bloodson.player.call(host, .Topology, "CheckForUpdate", [
         bloodson.soap.arg("UpdateType", "Software"), bloodson.soap.arg("CachedOnly", "1"), bloodson.soap.arg("Version", ""),
-    ]) catch { _ => return .Unknown }
+    ]) else { return .Unknown }
     let newest = offered(bloodson.soap.field(doc, "UpdateItem") ?? "")
     if numbers(runs).is_empty() || numbers(newest).is_empty() { return .Unknown }
     if later(newest, runs) { .Waiting { version: newest } } else { .Current { version: runs } }

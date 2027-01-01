@@ -18,7 +18,7 @@ You need one of these:
 git clone https://source.tanstack.com/@roderik/bloodson.git && cd bloodson
 scripts/install-blood.sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood check && blood test
+blood check && blood lint && blood test
 ```
 
 Read the Blood skill at `~/.blood/default/share/skill/SKILL.md` before you write Blood. Look a
@@ -67,7 +67,7 @@ signature up in `std.sig` or `pkg.sig` in that folder instead of guessing.
 - Keep the design original. Do not copy screens, artwork or names from another company's app.
 - Appearance follows the system. Do not add a setting for it.
 - Add no telemetry, and no new network destination without saying so in the issue.
-- `blood check` and `blood test` must pass on your final tree. Say which systems you ran them on.
+- `blood check` and `blood test` must pass and `blood lint` must report 0 findings on your final tree. Name the failure you expect, or give it a default with `??`; tell the person when something they asked for did not happen. Say which systems you ran them on.
 
 ## 4. Open the issue
 

@@ -25,7 +25,7 @@ priv const WAITING: u64 = 288_000
 
 pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>) needs { http.Client, SoundSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll } {
     loop {
-        let ask = asks.recv() catch { _ => return }
+        let ask = asks.recv() catch { std.sync.ChannelClosed {} => return }
         match ask {
             .Quit => return
             .Stop => {}
@@ -64,11 +64,11 @@ pub fn wav_head(rate: u64) -> Vec<u8> {
 priv fn play(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, host: str, coordinator: str, track: u64, trial: bool) -> (str, bool) needs { http.Client, SoundSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Poll } {
     let closed = "The speaker cannot fetch the sound: this computer does not let Bloodson listen."
     let .Some(own) = bloodson.events.local_ip_for(host) else { return ("This computer has no address that the speaker can reach.", false) }
-    let ip = std.sys.Ipv4Addr.parse(own) catch { _ => return ("This computer has no address that the speaker can reach.", false) }
-    let listener = std.sys.Net.listen(.V4 { ip, port: 0 }, std.sys.ListenOptions {}) catch { _ => return (closed.clone(), false) }
+    let ip = std.sys.Ipv4Addr.parse(own) catch { std.Malformed { .. } => return ("This computer has no address that the speaker can reach.", false) }
+    let listener = std.sys.Net.listen(.V4 { ip, port: 0 }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => return (closed.clone(), false) }
     defer { std.sys.Net.close_quiet(move listener) }
-    let port = std.sys.Net.local_port(listener) catch { _ => return (closed.clone(), false) }
-    std.sys.Net.set_nonblocking(listener, true) catch { _ => return (closed.clone(), false) }
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => return (closed.clone(), false) }
+    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => return (closed.clone(), false) }
     let rate = SoundSys.open(if trial { 1 } else { 0 }).to_u64()
     if rate == 0 { return (nothing(), false) }
     defer { SoundSys.close() }

@@ -38,10 +38,10 @@ pub fn reply_host(reply: str) -> Option<str> {
 /// one has answered and 300 ms pass without another: one player is enough to read the topology.
 pub fn discover(wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
     let found: Vec<str> = []
-    let fd = std.sys.bind_udp(.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }) catch { _ => return found }
+    let fd = std.sys.bind_udp(.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }) catch { std.sys.IoError { .. } => return found }
     defer { std.sys.Net.close_quiet(move fd) }
-    std.sys.Net.set_nonblocking(fd, true) catch { _ => return found }
-    let group = std.sys.Ipv4Addr.parse("239.255.255.250") catch { _ => return found }
+    std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => return found }
+    let group = std.sys.Ipv4Addr.parse("239.255.255.250") catch { std.Malformed { .. } => return found }
     let waited: u64 = 0
     let quiet: u64 = 0
     while waited < wait_ms {
@@ -57,7 +57,7 @@ pub fn discover(wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks }
             continue
         }
         if found.len() > 0 && quiet >= 300 { break }
-        std.tasks.sleep(std.time.millis(50)) catch { _ => break }
+        std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => break }
         waited += 50
         quiet += 50
     }
@@ -69,7 +69,7 @@ pub fn neighbors(own: std.sys.Ipv4Addr) -> Vec<str> {
     let out: Vec<str> = []
     let parts = own.text().split(".")
     let home = parts[0] == "10" || (parts[0] == "192" && parts[1] == "168")
-        || (parts[0] == "172" && (std.num.parse_u64(parts[1]) catch { _ => 0 }) / 16 == 1)
+        || (parts[0] == "172" && (std.num.parse_u64(parts[1]) ?? 0) / 16 == 1)
     if !home { return out }
     for i in 1..255u64 {
         let last = "$i"
@@ -81,15 +81,15 @@ pub fn neighbors(own: std.sys.Ipv4Addr) -> Vec<str> {
 /// Local addresses that accept a connection on the player port.
 pub fn sweep() -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
     let found: Vec<str> = []
-    let mine = std.sys.Net.local_addrs() catch { _ => return found }
+    let mine = std.sys.Net.local_addrs() catch { std.sys.IoError { .. } => return found }
     for own in mine {
         let hosts = neighbors(own)
         if hosts.is_empty() { continue }
         let open = std.sync.Mutex.new<Vec<str>>([])
         std.tasks.for_n_bounded(hosts.len(), 128) { i =>
-            let ip = std.sys.Ipv4Addr.parse(hosts[i]) catch { _ => return }
+            let ip = std.sys.Ipv4Addr.parse(hosts[i]) catch { std.Malformed { .. } => return }
             let wait = std.os.Timespec { sec: 0, nsec: 500_000_000 }
-            let fd = std.sys.Net.connect(.V4 { ip, port: 1400 }, .Some(wait)) catch { _ => return }
+            let fd = std.sys.Net.connect(.V4 { ip, port: 1400 }, .Some(wait)) catch { std.sys.IoError { .. } => return }
             std.sys.Net.close_quiet(move fd)
             open.with { mut v => v.push(hosts[i].clone()) }
         }
@@ -128,7 +128,7 @@ priv fn instance() -> bloodson.soap.Arg { bloodson.soap.arg("InstanceID", "0") }
 
 priv fn number(doc: str, tag: str) -> u64 {
     let .Some(t) = bloodson.soap.field(doc, tag) else { return 0 }
-    std.num.parse_u64(t.trim()) catch { _ => 0 }
+    std.num.parse_u64(t.trim()) ?? 0
 }
 
 pub fn groups(host: str) -> Vec<bloodson.model.Group> needs { http.Client } fails { Error } {
@@ -218,7 +218,7 @@ pub fn now(host: str) -> Now needs { http.Client } fails { Error } {
 
 /// The address of what the player plays from, or nothing.
 pub fn source(host: str) -> str needs { http.Client } {
-    let doc = call(host, .Transport, "GetMediaInfo", [instance()]) catch { _ => return "" }
+    let .Ok(doc) = try call(host, .Transport, "GetMediaInfo", [instance()]) else { return "" }
     bloodson.soap.field(doc, "CurrentURI") ?? ""
 }
 
@@ -288,7 +288,7 @@ pub fn browse(host: str, id: str, from: u64, count: u64) -> Page needs { http.Cl
 /// The bytes of an artwork address, or none when it cannot be read.
 pub fn art_bytes(url: str) -> Vec<u8> needs { http.Client } {
     let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 6_000, total_ms: 10_000 })
-    let resp = http.Client.execute(req) catch { _ => return [] }
+    let .Ok(resp) = try http.Client.execute(req) else { return [] }
     if resp.status == 200 { resp.body } else { [] }
 }
 
@@ -305,19 +305,19 @@ pub fn room_muted(member_host: str) -> bool needs { http.Client } fails { Error 
 pub fn in_library(host: str, term: str) -> Vec<bloodson.model.Item> needs { http.Client } {
     let out: Vec<bloodson.model.Item> = []
     for shelf in ["A:ALBUM", "A:TRACKS"] {
-        let p = browse(host, "$shelf:${bloodson.services.encoded(term)}", 0, 8) catch { _ => continue }
+        let .Ok(p) = try browse(host, "$shelf:${bloodson.services.encoded(term)}", 0, 8) else { continue }
         for it in p.items { out.push(it.clone()) }
     }
     out
 }
 
 priv fn level(doc: str, tag: str) -> i64 {
-    std.num.parse_i64((bloodson.soap.field(doc, tag) ?? "0").trim()) catch { _ => 0 }
+    std.num.parse_i64((bloodson.soap.field(doc, tag) ?? "0").trim()) ?? 0
 }
 
 /// A home cinema setting, or `None` when the room refuses the question because it has no such thing.
 priv fn extra(member_host: str, e: bloodson.model.Extra) -> Option<i64> needs { http.Client } {
-    let doc = call(member_host, .Rendering, "GetEQ", [instance(), bloodson.soap.arg("EQType", e.word())]) catch { _ => return .None }
+    let .Ok(doc) = try call(member_host, .Rendering, "GetEQ", [instance(), bloodson.soap.arg("EQType", e.word())]) else { return .None }
     .Some(level(doc, "CurrentValue"))
 }
 

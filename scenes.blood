@@ -15,13 +15,13 @@ pub struct Scene {
 
 pub fn load(file: str) -> Vec<Scene> needs { std.sys.Fs } {
     if file.is_empty() { return [] }
-    let text = std.sys.Fs.read_text(file) catch { _ => return [] }
-    let all = std.json.decode<Vec<Scene>>(text) catch { _ => return [] }
+    let text = std.sys.Fs.read_text(file) catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let all = std.json.decode<Vec<Scene>>(text) catch { std.json.Bad { .. } => return [] }
     all.retain { x => !x.name.is_empty() && !x.rooms.is_empty() && x.rooms.len() == x.levels.len() }
     all
 }
 
-pub fn save(file: str, all: Vec<Scene>) needs { std.sys.Fs } { bloodson.memory.keep(file, std.json.encode(all)) }
+pub fn save(file: str, all: Vec<Scene>) -> bool needs { std.sys.Fs } { bloodson.memory.keep(file, std.json.encode(all)) }
 
 /// The rooms and volumes of the group led by `coordinator`, as a scene.
 pub fn capture(name: str, coordinator: str, members: Vec<bloodson.model.Member>, levels: Vec<bloodson.worker.Level>) -> Scene {

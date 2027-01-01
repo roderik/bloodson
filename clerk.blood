@@ -66,26 +66,6 @@ pub fn Desk.step(mut d: Desk, ask: Ask, out: std.sync.Channel<bloodson.worker.Ne
 
 priv fn tell(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, out: std.sync.Channel<bloodson.worker.News>, file: str) needs { bloodson.wake.WakeSys, http.Client, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, std.tasks.Tasks } {
-    let d = open_desk(file)
-    loop {
-        let batch: Vec<Ask> = []
-        if d.waiting() {
-            match asks.recv_timeout(EVERY) { .Ok(a) => batch.push(a.clone()), .Err(.Timeout) => { d.poll(out); continue }, .Err(_) => return }
-        } else {
-            let first = asks.recv() catch { _ => return }
-            batch.push(first.clone())
-        }
-        let _ = asks.drain(mut batch)
-        let newest: Option<u64> = .None
-        for i in 0..batch.len() { if batch[i] is .Quit { return }; if batch[i] is .Search { .. } { newest = .Some(i) } }
-        for i in 0..batch.len() {
-            if batch[i] is .Search { .. } && newest != .Some(i) { continue }
-            if !d.step(batch[i], out) { return }
-        }
-    }
-}
-
 priv fn report(d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.wake.WakeSys } {
     let signed: Vec<u64> = []
     for p in d.passes { if p.household == d.household { signed.push(p.id) } }
@@ -95,14 +75,17 @@ priv fn report(d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { blo
 /// Reads the list of services and what was added. Another computer may have changed it.
 priv fn meet(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>) needs { bloodson.vault.VaultSys, bloodson.wake.WakeSys, http.Client } {
     if d.hosts.is_empty() { return }
-    let household = bloodson.services.household(d.hosts[0]) catch { _ => return }
+    let .Ok(household) = try bloodson.services.household(d.hosts[0]) else { return }
     if household != d.household { d.all = [] }
     if !d.opened {
         d.opened = true
         if bloodson.vault.load(d.file) is .Some(list) { d.passes = list.clone() } else { d.shut = true }
     }
     d.household = household
-    if d.all.is_empty() { d.all = bloodson.services.list(d.hosts[0]) catch { _ => return } }
+    if d.all.is_empty() {
+        let .Ok(all) = try bloodson.services.list(d.hosts[0]) else { return }
+        d.all = move all
+    }
     d.added = bloodson.services.added(d.hosts) ?? []
     report(d, out)
 }
@@ -116,8 +99,9 @@ priv fn change(mut d: Desk, out: std.sync.Channel<bloodson.worker.News>, id: u64
     if bloodson.services.added(d.hosts) is .Some(noted) { d.added = noted.clone() }
     d.added.retain { k => k != id }
     if on { d.added.push(id) }
-    bloodson.services.note(d.hosts, d.added)
+    let noted = bloodson.services.note(d.hosts, d.added)
     report(d, out)
+    if !noted { tell(out, .Trouble { text: "${x.name} was ${if on { "added" } else { "removed" }}, but no speaker kept a note of it, so this list may be wrong next time.", order: .None }); return }
     tell(out, .Note { text: if on { "Added ${x.name} to your speakers" } else { "Removed ${x.name} from your speakers" } })
 }
 

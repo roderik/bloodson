@@ -2,7 +2,6 @@
 /// Colours follow the system appearance; `design/SPEC.md` holds the measurements.
 namespace bloodson.view
 
-@derive(Copy)
 struct Ink {
     paper: ui.Color, group: ui.Color, rail: ui.Color, raised: ui.Color, pick: ui.Color, text: ui.Color, soft: ui.Color
     lead: ui.Color, on_lead: ui.Color, warn: ui.Color, track: ui.Color, hair: ui.Color, edge: ui.Color, rest: ui.Color
@@ -872,7 +871,7 @@ priv fn line(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, i:
     if queue || list {
         v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
             if ev.kind is .Down { button: .Left, .. } && (ev.mods.shift || ev.mods.cmd || ev.mods.ctrl) {
-                return .Send(.Extend(i, ev.mods.shift, ev.mods.cmd || ev.mods.ctrl))
+                return .Send(.Extend(i, bloodson.app.Reach { range: ev.mods.shift, add: ev.mods.cmd || ev.mods.ctrl }))
             }
             .Pass
         }
@@ -1044,8 +1043,8 @@ priv fn switch_only(mut v: ui.View<bloodson.app.Msg>, c: Ink, label: str, on: bo
 priv fn services_page(s: bloodson.app.State, mut v: ui.View<bloodson.app.Msg>, c: Ink, width: f32) {
     let w = width - 48.0
     v.scroll("services", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 20.0 } }) { mut v =>
-        service(mut v, c, "apple", "music.note", "Apple Music", if s.apple.is_empty() { "Search works. No account was seen on your speakers yet." } else { "Search and play, with the account on your speakers." }, if s.apple.is_empty() { "Not seen yet" } else { "Account detected" }, w)
-        service(mut v, c, "radio", "antenna.radiowaves.left.and.right", "TuneIn", "Search and play radio stations.", "Always in search", w)
+        service(mut v, c, Source { key: "apple", symbol: "music.note", name: "Apple Music", what: if s.apple.is_empty() { "Search works. No account was seen on your speakers yet." } else { "Search and play, with the account on your speakers." }, status: if s.apple.is_empty() { "Not seen yet" } else { "Account detected" } }, w)
+        service(mut v, c, Source { key: "radio", symbol: "antenna.radiowaves.left.and.right", name: "TuneIn", what: "Search and play radio stations.", status: "Always in search" }, w)
         if s.services.is_empty() { v.text("wait", "Reading the list of services…", v.style(ui.Style { pad: ui.Insets.xy(4.0, 10.0), ..face(13.0, ui.FACE_REGULAR, c.soft) })); return }
         let mine: Vec<bloodson.services.Service> = []
         let shut: Vec<bloodson.services.Service> = []
@@ -1143,7 +1142,10 @@ priv fn segment(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, label: str, 
     v.describe_label(if on { "$label, chosen" } else { label })
 }
 
-priv fn service(mut v: ui.View<bloodson.app.Msg>, c: Ink, key: str, symbol: str, name: str, what: str, status: str, w: f32) {
+priv struct Source { key: str, symbol: str, name: str, what: str, status: str }
+
+priv fn service(mut v: ui.View<bloodson.app.Msg>, c: Ink, x: Source, w: f32) {
+    let Source { key, symbol, name, what, status } = x
     let room = w - 36.0 - 28.0 - 42.0 - v.measure_text(status, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 72.0 }, align: .Center, gap: 14.0, style: v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(c.group), pad: ui.Insets.xy(18.0, 0.0) }) }) { mut v =>
         bloodson.symbols.draw(mut v, "sym", symbol, 28.0, 20.0, ui.FACE_MEDIUM, c.lead)

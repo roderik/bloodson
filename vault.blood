@@ -25,7 +25,7 @@ pub fn load(file: str) -> Option<Vec<Entry>> needs { VaultSys } {
 }
 
 pub fn parse(text: str) -> Option<Vec<Entry>> {
-    let list = std.json.decode<Vec<Entry>>(text) catch { _ => return .None }
+    let list = std.json.decode<Vec<Entry>>(text) catch { std.json.Bad { .. } => return .None }
     .Some(list)
 }
 

@@ -42,8 +42,8 @@ priv fn numbers(v: str) -> Option<[u64; 4]> {
     let parts = halves[0].split(".")
     if parts.len() != 3 { return .None }
     let out: [u64; 4] = [0, 0, 0, 18446744073709551615]
-    for i in 0..3u64 { out[i] = std.num.parse_u64(parts[i]) catch { _ => return .None } }
-    if halves.len() == 2 { out[3] = std.num.parse_u64(halves[1]) catch { _ => return .None } }
+    for i in 0..3u64 { out[i] = std.num.parse_u64(parts[i]) catch { std.Overflow {} | std.Malformed { .. } => return .None } }
+    if halves.len() == 2 { out[3] = std.num.parse_u64(halves[1]) catch { std.Overflow {} | std.Malformed { .. } => return .None } }
     .Some(out)
 }
 
@@ -102,8 +102,8 @@ priv fn hidden(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sy
     // More than one may run at a time.
     let out = "$own.${std.perf.now_ns()}.output"
     let code = UpdateSys.quiet(std.bytes.of_str(line), std.bytes.of_str(out), seconds * 1000)
-    let text = std.sys.Fs.read_text(out) catch { _ => "" }
-    let _ = try std.sys.Fs.remove(out)
+    let text = std.sys.Fs.read_text(out) ?? ""
+    std.sys.Fs.remove(out) ?? ()
     if code == 0 { return text.trim().clone() }
     fail .Failed { why: if text.trim().is_empty() { "$program could not be run." } else { text.trim().clone() } }
 }
@@ -114,7 +114,7 @@ pub fn curl() -> str { if std.os.target() is .Windows { "C:/Windows/System32/cur
 /// Reads `url` with the system's own curl: into `file`, or as text when `file` is empty.
 priv fn fetch(url: str, file: str, seconds: u64) -> str needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
     let curl = curl()
-    if !(std.sys.Fs.exists(curl) catch { _ => false }) { fail .Off { why: "Updates need curl, which is not installed." } }
+    if !(std.sys.Fs.exists(curl) ?? false) { fail .Off { why: "Updates need curl, which is not installed." } }
     let args: Vec<str> = ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "$seconds"]
     if !file.is_empty() { args.push("--output"); args.push(file.clone()) }
     args.push(url.clone())
@@ -132,7 +132,7 @@ pub fn tags_of(list: str) -> Vec<str> {
     tags
 }
 
-priv fn parent(bundle: str) -> str { std.path.parent(bundle) catch { _ => "/" } }
+priv fn parent(bundle: str) -> str { std.path.parent(bundle) ?? "/" }
 
 priv fn staging(bundle: str) -> str { std.path.join(parent(bundle), ".Bloodson.incoming") }
 
@@ -154,13 +154,18 @@ pub fn prepare(nightly: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs
     let .Some(tag) = next_tag(nightly)? else { return .None }
     let version = tag[1..tag.len()].clone()
     let dir = staging(bundle)
-    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.remove_tree(dir) ?? ()
     std.sys.Fs.create_dir(dir) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
     let zip = "Bloodson-$version-macos-arm64.zip"
     let _ = fetch(file_url(tag, zip), "$dir/$zip", 600)?
     let _ = run("/usr/bin/ditto", ["-x", "-k", "$dir/$zip", dir.clone()], 120)?
     verify("$dir/Bloodson.app", version)?
     .Some(version)
+}
+
+/// What to say when an update did not get into place. `back` tells whether the old version did.
+pub fn undone(back: bool) -> Error {
+    .Failed { why: if back { "The update could not be put in place. The old version is still installed." } else { "The update could not be put in place, and the old version could not be put back completely. Download Bloodson again and install it before you close this window." } }
 }
 
 /// Accepts a bundle only with the release certificate, an intact seal and the expected version.
@@ -180,18 +185,17 @@ pub fn install(version: str) needs { std.sys.Process, std.sys.Fs, UpdateSys } fa
     // Checked again: it may have waited on disk for days.
     verify(fresh, version)?
     let old = previous(bundle)
-    let _ = try std.sys.Fs.remove_tree(old)
+    std.sys.Fs.remove_tree(old) ?? ()
     std.sys.Fs.rename(bundle, old) catch { _ => fail .Failed { why: "macOS did not let Bloodson replace itself." } }
     std.sys.Fs.rename(fresh, bundle) catch { _ => {
-        let _ = try std.sys.Fs.rename(old, bundle)
-        fail .Failed { why: "The update could not be put in place. The old version is still installed." }
+        fail undone((try std.sys.Fs.rename(old, bundle)).is_ok())
     } }
     let _ = run("/usr/bin/open", ["-n", bundle.clone()], 30) catch { e => {
-        let _ = try std.sys.Fs.rename(bundle, fresh)
-        let _ = try std.sys.Fs.rename(old, bundle)
-        fail e
+        let back = (try std.sys.Fs.rename(bundle, fresh)).is_ok() && (try std.sys.Fs.rename(old, bundle)).is_ok()
+        if back { fail e }
+        fail undone(false)
     } }
-    let _ = try std.sys.Fs.remove_tree(staging(bundle))
+    std.sys.Fs.remove_tree(staging(bundle)) ?? ()
 }
 
 // Linux and Windows: a folder with the program and its files
@@ -214,8 +218,8 @@ pub fn signed(key: str, version: str, name: str, archive: Vec<u8>, signature: st
     let sum: Vec<u8> = []
     for b in std.crypto.sha256(archive) { sum.push(b) }
     let message = "bloodson $version $name ${std.text.to_hex(sum)}"
-    let k = std.text.from_hex(key) catch { _ => return false }
-    let sig = std.text.from_hex(signature.trim()) catch { _ => return false }
+    let k = std.text.from_hex(key) catch { std.Malformed { .. } => return false }
+    let sig = std.text.from_hex(signature.trim()) catch { std.Malformed { .. } => return false }
     if k.len() != 32 || sig.len() != 64 { return false }
     let fixed: [u8; 32] = [0; 32]
     for i in 0..32u64 { fixed[i] = k[i] }
@@ -233,8 +237,8 @@ priv fn prepare_archive(nightly: bool) -> Option<str> needs { std.sys.Process, s
     let .Some(tag) = next_tag(nightly)? else { return .None }
     let version = tag[1..tag.len()].clone()
     let dir = "$folder/.incoming"
-    let _ = try std.sys.Fs.remove_tree(dir)
-    let _ = try std.sys.Fs.remove_tree("$folder/.previous")
+    std.sys.Fs.remove_tree(dir) ?? ()
+    std.sys.Fs.remove_tree("$folder/.previous") ?? ()
     std.sys.Fs.create_dir(dir) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
     let name = archive_name(version)
     for n in [name.clone(), "$name.sig"] { let _ = fetch(file_url(tag, n), "$dir/$n", 600)? }
@@ -246,7 +250,7 @@ priv fn prepare_archive(nightly: bool) -> Option<str> needs { std.sys.Process, s
 priv fn unpack(dir: str, version: str) needs { std.sys.Process, std.sys.Fs, UpdateSys } fails { Error } {
     let name = archive_name(version)
     let archive = std.sys.Fs.read("$dir/$name") catch { _ => fail .Failed { why: "The update did not arrive." } }
-    let signature = std.sys.Fs.read_text("$dir/$name.sig") catch { _ => "" }
+    let signature = std.sys.Fs.read_text("$dir/$name.sig") ?? ""
     if !signed(KEY, version, name, archive, signature) { fail .Failed { why: "The update is not signed by the Bloodson project. It was not installed." } }
     let tar = if std.os.target() is .Windows { "C:/Windows/System32/tar.exe" } else { "/bin/tar" }
     let _ = run(tar, ["-xf", "$dir/$name", "-C", dir.clone()], 120)?
@@ -258,23 +262,24 @@ pub fn swap(folder: str, fresh: str, old: str) needs { std.sys.Fs } fails { Erro
     let names: Vec<str> = []
     for e in std.sys.Fs.list(fresh) catch { _ => fail .Failed { why: "The update is incomplete." } } { if e.kind == .File { names.push(e.name.clone()) } }
     if names.is_empty() { fail .Failed { why: "The update is incomplete." } }
-    let _ = try std.sys.Fs.remove_tree(old)
+    std.sys.Fs.remove_tree(old) ?? ()
     std.sys.Fs.create_dir(old) catch { _ => fail .Failed { why: "The folder that holds Bloodson cannot be written to." } }
     let gone: Vec<str> = []
     let came: Vec<str> = []
-    let ok = true
-    for n in names {
-        if std.sys.Fs.exists("$folder/$n") catch { _ => false } {
-            if (try std.sys.Fs.rename("$folder/$n", "$old/$n")).is_err() { ok = false; break }
+    let ok = for n in names {
+        // When nobody can tell, the move below decides, so that nothing is overwritten.
+        if std.sys.Fs.exists("$folder/$n") ?? true {
+            if (try std.sys.Fs.rename("$folder/$n", "$old/$n")).is_err() { break false }
             gone.push(n.clone())
         }
-        if (try std.sys.Fs.rename("$fresh/$n", "$folder/$n")).is_err() { ok = false; break }
+        if (try std.sys.Fs.rename("$fresh/$n", "$folder/$n")).is_err() { break false }
         came.push(n.clone())
-    }
+    } else { true }
     if ok { return }
-    for n in came { let _ = try std.sys.Fs.rename("$folder/$n", "$fresh/$n") }
-    for n in gone { let _ = try std.sys.Fs.rename("$old/$n", "$folder/$n") }
-    fail .Failed { why: "The update could not be put in place. The old version is still installed." }
+    let back = true
+    for n in came { if (try std.sys.Fs.rename("$folder/$n", "$fresh/$n")).is_err() { back = false } }
+    for n in gone { if (try std.sys.Fs.rename("$old/$n", "$folder/$n")).is_err() { back = false } }
+    fail undone(back)
 }
 
 /// Puts the prepared version in place and, with `start`, starts it.
@@ -285,17 +290,17 @@ pub fn install_archive(version: str, start: bool) needs { std.sys.Process, std.s
     let name = archive_name(version)
     let fresh = "$dir/${name.replace(".tar.gz", "").replace(".zip", "")}"
     // Checked and unpacked again: it may have waited on disk for days.
-    let _ = try std.sys.Fs.remove_tree(fresh)
+    std.sys.Fs.remove_tree(fresh) ?? ()
     unpack(dir, version)?
     swap(folder, fresh, old)?
     let program = "$folder/${if std.os.target() is .Windows { "Bloodson.exe" } else { "Bloodson" }}"
     if start && UpdateSys.start(std.bytes.of_str(program)) != 1 {
         fail .Failed { why: "Bloodson ${version} is installed but did not start. Close Bloodson and open it again." }
     }
-    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.remove_tree(dir) ?? ()
 }
 
-priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
 
 /// `--update nightly` or `--update stable`: updates from a terminal, without starting the new version.
 /// 0 when updated, 3 when there is nothing newer, 1 when it failed.

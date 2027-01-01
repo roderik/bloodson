@@ -41,15 +41,15 @@ priv const TOGETHER: u64 = 12
 
 priv fn notify(out: std.sync.Channel<bloodson.worker.News>, move n: bloodson.worker.News) needs { bloodson.wake.WakeSys } { let _ = out.send(move n); bloodson.wake.WakeSys.ring() }
 
-pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker.Order>, out: std.sync.Channel<bloodson.worker.News>, cache: str, channel: str, scenes: str, menubar: str, endless: str, nightly_init: bool, history: str, signins: str) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, bloodson.net.NetSys, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
+pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker.Order>, out: std.sync.Channel<bloodson.worker.News>, cache: str, files: bloodson.memory.Files, nightly_init: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, bloodson.update.UpdateSys, bloodson.browser.BrowserSys, bloodson.vault.VaultSys, bloodson.net.NetSys, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
     let trimmed = false
     let lyrics_quiet_ns: u64 = 0
-    let quick: Vec<Job> = []
+    let quick: std.VecDeque<Job> = std.VecDeque.new()
     // Left to the players, which serve one cover at a time.
-    let slow: Vec<Job> = []
+    let slow: std.VecDeque<Job> = std.VecDeque.new()
     let nightly = nightly_init
-    let log = bloodson.history.Log { file: history.clone() }
-    let clerk = bloodson.clerk.open_desk(signins)
+    let log = bloodson.history.Log { file: files.history.clone() }
+    let clerk = bloodson.clerk.open_desk(files.signins)
     let next_update_ns = std.perf.now_ns() + bloodson.update.FIRST_CHECK_S * 1_000_000_000
     let next_visit_ns: u64 = 0
     loop {
@@ -149,7 +149,7 @@ pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker
                 .Keep { last } => bloodson.cache.remember(cache, last)
                 .Update { ask } => {
                     let save_only = ask is .Scenes { .. } || ask is .Limits { .. } || ask is .Menubar { .. } || ask is .Endless { .. }
-                    if !bloodson.keeper.step(mut nightly, ask, out, channel, scenes, menubar, endless) { return }
+                    if !bloodson.keeper.step(mut nightly, ask, out, files) { return }
                     if !save_only { next_update_ns = std.perf.now_ns() + bloodson.update.CHECK_EVERY_S * 1_000_000_000 }
                 }
                 .Clerk { ask } => {
@@ -173,11 +173,13 @@ pub fn run(asks: std.sync.Channel<Ask>, orders: std.sync.Channel<bloodson.worker
         }
         if !quick.is_empty() {
             let now: Vec<Job> = []
-            while now.len() < TOGETHER && !quick.is_empty() { now.push(quick.remove(0) catch { _ => break }) }
+            while now.len() < TOGETHER {
+                let .Some(j) = quick.pop_front() else { break }
+                now.push(move j)
+            }
             let missed = together(now, cache, out)
-            for j in missed { slow.push(Job { url: j.url.clone(), quick: "" }) }
-        } else if !slow.is_empty() {
-            let j = slow.remove(0) catch { _ => continue }
+            for j in missed { slow.push_back(Job { url: j.url.clone(), quick: "" }) }
+        } else if slow.pop_front() is .Some(j) {
             let _ = one(j.url, j.url, cache, out)
         }
     }
@@ -230,13 +232,13 @@ priv fn kept(list: Vec<Want>, cache: str, out: std.sync.Channel<bloodson.worker.
 /// Makes a small cover from the large one on disk, so that the history has it later without asking anyone.
 priv fn shelve(url: str, cache: str) needs { bloodson.pic.PicSys, std.sys.Fs } {
     let small = bloodson.cache.path(cache, "covers", url)
-    if small.is_empty() || (std.sys.Fs.exists(small) catch { _ => true }) { return }
+    if small.is_empty() || (std.sys.Fs.exists(small) ?? true) { return }
     let large = bloodson.cache.get(bloodson.cache.path(cache, "pictures", url))
     if !large.is_empty() { bloodson.cache.put(small, bloodson.pic.scale(large, bloodson.worker.COVER_SIDE)) }
 }
 
 /// Splits wanted covers by where they come from. The newest list goes first.
-priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<Job>) needs { http.Client } {
+priv fn sort(list: Vec<Want>, country: str, mut quick: std.VecDeque<Job>, mut slow: std.VecDeque<Job>) needs { http.Client } {
     let known: Vec<(str, str)> = []
     let at: u64 = 0
     while at < list.len() {
@@ -252,10 +254,9 @@ priv fn sort(list: Vec<Want>, country: str, mut quick: Vec<Job>, mut slow: Vec<J
         if !w.song.is_empty() { for k in known { if k.0 == w.song { found = k.1.clone(); break } } }
         if found.is_empty() { rest.push(Job { url: w.url.clone(), quick: "" }) } else { fast.push(Job { url: w.url.clone(), quick: found }) }
     }
-    for j in quick { fast.push(Job { url: j.url.clone(), quick: j.quick.clone() }) }
-    for j in slow { rest.push(Job { url: j.url.clone(), quick: "" }) }
-    quick = move fast
-    slow = move rest
+    // The new ones go first, in their own order.
+    for i in 0..fast.len() { let j = fast[fast.len() - 1 - i]; quick.push_front(Job { url: j.url.clone(), quick: j.quick.clone() }) }
+    for i in 0..rest.len() { let j = rest[rest.len() - 1 - i]; slow.push_front(Job { url: j.url.clone(), quick: "" }) }
 }
 
 /// Fetches in two lanes (this task + one helper) to keep pool thread memory lean; returns failed jobs.

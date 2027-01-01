@@ -253,9 +253,10 @@ priv fn cast(g: bloodson.model.Group, trial: bool) -> u8 needs { http.Client, bl
         let caster = fork { bloodson.caster.run(asks, news) }
         let _ = asks.send(.Start { host: g.host.clone(), coordinator: g.coordinator.clone(), track: now.index, trial })
         if (try news.recv()) is .Ok(.Casting { host }) { if !host.is_empty() {
-            let _ = try std.sys.Stdio.write_out("This computer plays in ${g.label()}. Press Return to stop.\n")
+            let _ = print("This computer plays in ${g.label()}. Press Return to stop.\n")
             let key = std.bytes.Bytes.new()
-            let _ = try std.sys.Stdio.read_in_max(mut key, 64)
+            // Ends with Return, and as well when there is no input to read.
+            let _ = std.sys.Stdio.read_in_max(mut key, 64) ?? 0
         } }
         let _ = asks.send(.Quit)
         std.tasks.Task.join_ok(move caster)
@@ -320,8 +321,11 @@ priv fn link(file: str, cache: str, country: str) -> Link needs { std.sys.Fs } {
     l
 }
 
+/// Writes `text` to the terminal. Returns the exit status: 1 when nobody could read it.
+pub fn print(text: str) -> u8 needs { std.sys.Stdio } { if (try std.sys.Stdio.write_out(text)).is_ok() { 0 } else { 1 } }
+
 pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, bloodson.caster.SoundSys, bloodson.wake.WakeSys, std.sys.Clock } {
-    if args.is_empty() || args[0] == "help" || args[0] == "--help" { let _ = try std.sys.Stdio.write_out(HELP); return 0 }
+    if args.is_empty() || args[0] == "help" || args[0] == "--help" { return print(HELP) }
     if !is_verb(args[0]) { std.sys.Stdio.eprintln("Bloodson has no command “${args[0]}”. See: bloodson help"); return 2 }
     let l = link(file, cache, country)
     if args[0] == "mcp" { serve(mut l); return 0 }
@@ -333,7 +337,7 @@ pub fn run(args: Vec<str>, file: str, cache: str, country: str) -> u8 needs { ht
         obey(mut l, r)?
     }
     match r {
-        .Ok(text) => { let _ = try std.sys.Stdio.write_out("$text\n"); 0 }
+        .Ok(text) => print("$text\n")
         .Err(.Why { text }) => { std.sys.Stdio.eprintln(text); 1 }
     }
 }
@@ -386,10 +390,10 @@ priv fn said(text: str, bad: bool) -> str { "{\"content\":[{\"type\":\"text\",\"
 
 /// The answer to one line. Nothing for a notification.
 priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs, std.tasks.Tasks, bloodson.update.UpdateSys, bloodson.net.NetSys, std.sys.Clock } {
-    let v = std.json.decode_value_bytes(std.bytes.of_str(text), 32) catch { _ => return failed("null", -32700, "This is not JSON.") }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(text), 32) catch { std.json.Bad { .. } => return failed("null", -32700, "This is not JSON.") }
     let .Some(given) = v.get_view("id") else { return "" }
     let id = given.encode()
-    let params = v.get("params") catch { _ => std.json.Value.Null }
+    let params = v.get("params") ?? std.json.Value.Null
     match word(v, "method") {
         "initialize" => {
             let version = word(params, "protocolVersion")
@@ -399,10 +403,10 @@ priv fn answer(mut l: Link, text: str) -> str needs { http.Client, std.sys.Net, 
         "ping" => result(id, "{}")
         "tools/list" => result(id, "{\"tools\":${TOOLS.replace("\n", "")}}")
         "tools/call" => {
-            let args = params.get("arguments") catch { _ => std.json.Value.Null }
+            let args = params.get("arguments") ?? std.json.Value.Null
             let .Some(r) = request_of(word(params, "name"), args) else { return failed(id, -32602, "There is no such tool or action.") }
             let done = try obey(mut l, r)
-            match done { .Ok(text) => result(id, said(text, false)), .Err(.Why { text }) => result(id, said(text, true)) }
+            match done { .Ok(reply) => result(id, said(reply, false)), .Err(.Why { text: reason }) => result(id, said(reason, true)) }
         }
         _ => failed(id, -32601, "Unknown method.")
     }
@@ -415,7 +419,7 @@ priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Poll, std.s
     let held: Vec<u8> = []
     loop {
         let more = std.bytes.Bytes.new()
-        let n = std.sys.Stdio.read_in_max(mut more, 65536) catch { _ => return }
+        let n = std.sys.Stdio.read_in_max(mut more, 65536) catch { std.sys.IoError { .. } => return }
         if n == 0 { return }
         for b in more.view_of() {
             if b != 10 { if held.len() < LINE_MAX { held.push(b) }; continue }
@@ -423,7 +427,7 @@ priv fn serve(mut l: Link) needs { http.Client, std.sys.Net, std.sys.Poll, std.s
             held = []
             if text.is_empty() { continue }
             let reply = answer(mut l, text)
-            if !reply.is_empty() { let _ = std.sys.Stdio.write_out(reply) catch { _ => return } }
+            if !reply.is_empty() { let _ = std.sys.Stdio.write_out(reply) catch { std.sys.IoError { .. } => return } }
         }
     }
 }

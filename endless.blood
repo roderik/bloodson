@@ -40,7 +40,7 @@ pub struct Fill {
 /// The first name of several: `Halden & Ines Varo` is Halden.
 priv fn lead(artist: str) -> str {
     let out = artist.lower().trim().clone()
-    for mark in [", ", " & ", " feat", " ft."] { let at = out.find(mark) catch { _ => continue }; if at > 0 { out = out[0..at].clone() } }
+    for mark in [", ", " & ", " feat", " ft."] { let at = out.find(mark) catch { std.NotFound {} => continue }; if at > 0 { out = out[0..at].clone() } }
     out
 }
 
@@ -48,7 +48,7 @@ priv fn lead(artist: str) -> str {
 /// on many albums.
 pub fn keys(it: bloodson.model.Item) -> Vec<str> {
     let title = it.title.lower().trim().clone()
-    for mark in [" (", " [", " - "] { let at = title.find(mark) catch { _ => continue }; if at > 0 { title = title[0..at].clone() } }
+    for mark in [" (", " [", " - "] { let at = title.find(mark) catch { std.NotFound {} => continue }; if at > 0 { title = title[0..at].clone() } }
     let out: Vec<str> = ["$title|${lead(it.artist)}"]
     let song = bloodson.catalog.song_in(it.uri)
     if !song.is_empty() { out.push("#$song") }
@@ -100,7 +100,7 @@ pub fn pick(near: Vec<bloodson.model.Item>, alike: Vec<bloodson.model.Item>, las
             if found.is_some() { break }
         }
         let .Some((j, i)) = found else { break }
-        let it = lists[j].remove(i) catch { _ => break }
+        let it = lists[j].remove(i) catch { std.NotFound {} => break }
         for key in keys(it) { used.push(key.clone()) }
         let a = lead(it.artist)
         if a == who { row += 1 } else { who = a; row = 1 }
@@ -140,9 +140,9 @@ pub fn read(host: str) -> Tail needs { http.Client } fails { bloodson.player.Err
 /// one the songs were chosen for any more.
 pub fn add(f: Fill) -> Fill needs { http.Client } {
     let out = f.clone()
-    let there = bloodson.player.queue_version(f.host) catch { _ => { out.rest.clear(); return out } }
+    let .Ok(there) = try bloodson.player.queue_version(f.host) else { out.rest.clear(); return out }
     if there != f.version { out.rest.clear(); return out }
-    let it = out.rest.remove(0) catch { _ => return out }
+    let it = out.rest.remove(0) catch { std.NotFound {} => return out }
     let r = try bloodson.control.enqueue(f.host, it, 0)
     match r {
         .Ok(at) => {
@@ -150,7 +150,8 @@ pub fn add(f: Fill) -> Fill needs { http.Client } {
             // Somebody added something in the same moment.
             if at != out.first + out.done.len() { out.rest.clear(); return out }
             out.done.push(it.clone())
-            out.version = bloodson.player.queue_version(f.host) catch { _ => { out.rest.clear(); return out } }
+            let .Ok(version) = try bloodson.player.queue_version(f.host) else { out.rest.clear(); return out }
+            out.version = version
         }
         // This one is not to be had here; the next one may be.
         .Err(.Refused { .. }) => out.refused += 1

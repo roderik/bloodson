@@ -6,7 +6,12 @@ pub struct Selection {
     pub rows: Vec<u64> = []
 }
 
-fn extend(mut s: State, i: u64, range: bool, add: bool) {
+/// How a click changes the selection: `range` takes all rows from the anchor (Shift), `add` keeps the others (Cmd or Ctrl).
+@derive(Copy)
+pub struct Reach { pub range: bool = false, pub add: bool = false }
+
+fn extend(mut s: State, i: u64, reach: Reach) {
+    let Reach { range, add } = reach
     if !s.sortable() || i >= s.items.len() { return }
     s.click_left = 0
     let anchor = s.selection.anchor ?? (s.picked ?? i)

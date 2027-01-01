@@ -242,3 +242,17 @@ test "the switch is remembered" {
         assert records(FILE)
     }
 }
+
+test "a switch that cannot be read keeps the plays unwritten, a missing one does not" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.temp_dir()}/bloodson-switch-${std.sys.Process.pid()}"
+        std.sys.Fs.remove_tree(dir) ?? ()
+        std.sys.Fs.make_dir_all(dir)?
+        let file = "$dir/history.jsonl"
+        assert records(file)
+        // A folder in its place exists but has no text.
+        std.sys.Fs.make_dir_all(switch_of(file))?
+        assert !records(file)
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

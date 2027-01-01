@@ -21,22 +21,32 @@ pub fn cache_folder() -> str needs { std.sys.Env } {
     }
 }
 
+/// The app's own small files. One without a name is neither read nor written.
+pub struct Files {
+    pub history: str = "", pub speaker: str = "", pub channel: str = "", pub scenes: str = "", pub menubar: str = "", pub endless: str = "", pub signins: str = ""
+}
+
+pub fn files(dir: str) -> Files {
+    Files { history: "$dir/history.jsonl", speaker: "$dir/speaker", channel: "$dir/channel", scenes: "$dir/scenes.json", menubar: "$dir/menubar", endless: "$dir/endless", signins: "$dir/signins" }
+}
+
 /// The remembered address, or nothing. Only an IPv4 address is accepted from the file.
 pub fn load(file: str) -> str needs { std.sys.Fs } {
     if file.is_empty() { return "" }
-    let text = std.sys.Fs.read_text(file) catch { _ => return "" }
+    let text = std.sys.Fs.read_text(file) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
     let host = text.trim().clone()
-    let _ = std.sys.Ipv4Addr.parse(host) catch { _ => return "" }
+    let _ = std.sys.Ipv4Addr.parse(host) catch { std.Malformed { .. } => return "" }
     host
 }
 
-pub fn save(file: str, host: str) needs { std.sys.Fs } { keep(file, host) }
+/// A forgotten address is only searched for again.
+pub fn save(file: str, host: str) needs { std.sys.Fs } { let _ = keep(file, host) }
 
-/// Writes a small file in the app's own folder; a failure only means that it is forgotten.
-pub fn keep(file: str, text: str) needs { std.sys.Fs } {
-    if file.is_empty() { return }
-    let dir = std.path.parent(file) catch { _ => return }
+/// Writes a small file in the app's own folder. Returns whether it is there; without a name there is nothing to keep.
+pub fn keep(file: str, text: str) -> bool needs { std.sys.Fs } {
+    if file.is_empty() { return true }
+    let dir = std.path.parent(file) ?? ""
     // The folder usually exists already; the write below decides.
-    let _ = try std.sys.Fs.make_dir_all(dir)
-    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(text))
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    (try std.sys.Fs.write_atomic(file, std.bytes.of_str(text))).is_ok()
 }

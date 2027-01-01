@@ -114,7 +114,7 @@ priv fn send_one(req: http.ClientRequest) -> (u16, http.ClientHeaders, Vec<u8>) 
     }
     let headers = http.ClientHeaders.new()
     if req.method == .Head {
-        if !out.is_empty() { let _ = try http.ClientHeaders.set(mut headers, "Location", std.text.from_utf8_lossy(out)) }
+        if !out.is_empty() { http.ClientHeaders.set(mut headers, "Location", std.text.from_utf8_lossy(out)) ?? () }
         out = []
     }
     (status.to_u16(), move headers, move out)
@@ -128,7 +128,7 @@ priv fn store_open(store: std.sync.Shared<std.sync.Mutex<Store>>, req: http.Clie
     std.sync.Shared.with_mutex<Store, ()>(store, |mut st: Store| {
         cap = st.cap
         if !st.free.is_empty() {
-            let idx = st.free.pop() catch { _ => 0u32 }
+            let idx = st.free.pop() ?? 0u32
             slot_id = idx
             gen = st.slots[idx.to_u64()].gen
             st.slots[idx.to_u64()] = Slot { live: true, gen, method: req.method, url: req.url.clone(), body: move body, cursor: 0u64 }

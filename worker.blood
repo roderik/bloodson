@@ -223,9 +223,10 @@ struct Desk {
 /// Longer than the window offers to undo.
 priv const COPY_BEATS: u64 = 40
 
-/// Removes the copy of a cleared queue, which would otherwise show up between the playlists.
+/// Removes the copy of a cleared queue, which would otherwise show up between the playlists. When the
+/// player does not answer, it is tried again later; one that refuses has no such copy any more.
 priv fn drop_copy(mut d: Desk) needs { http.Client } {
-    if !d.copy.is_empty() { let _ = try bloodson.control.drop_playlist(d.host, d.copy) }
+    if !d.copy.is_empty() && (try bloodson.control.drop_playlist(d.host, d.copy)) is .Err(.Unreachable) { return }
     d.copy = ""
 }
 
@@ -266,10 +267,9 @@ priv fn subscribe_all(mut d: Desk) needs { std.sys.Net } {
 
 priv fn renew_all(mut d: Desk) needs { std.sys.Net } {
     if d.subs.is_empty() { subscribe_all(mut d); return }
-    let ok = true
-    for sub in d.subs {
-        if !bloodson.events.renew(sub, SUB_TIMEOUT_S) { ok = false; break }
-    }
+    let ok = for sub in d.subs {
+        if !bloodson.events.renew(sub, SUB_TIMEOUT_S) { break false }
+    } else { true }
     if ok { d.sub_at_ns = std.perf.now_ns() } else { subscribe_all(mut d) }
 }
 
@@ -288,7 +288,7 @@ pub fn run(orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, memory:
         let stop = std.sync.Channel.new<u8>(1)
         scope {
             let listener = fork { bloodson.events.run_listener(ready, stop, orders, true) }
-            d.port = ready.recv() catch { _ => 0 }
+            d.port = ready.recv() ?? 0
             work_loop(mut d, orders, out)
             unsubscribe_all(mut d)
             let _ = stop.send(1)
@@ -427,13 +427,15 @@ priv fn work_loop(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Ch
 priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Channel<News>, move first: Order) -> (bool, bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let batch: Vec<Order> = [move first]
     let _ = orders.drain(mut batch)
+    // The oldest order comes off the end.
+    batch.reverse()
     let need_transport = false
     let need_topology = false
     let need_levels = false
     let need_content = false
     let had_cmd = false
     while !batch.is_empty() {
-        let item = batch.remove(0) catch { _ => break }
+        let item = batch.pop() catch { std.NotFound {} => break }
         if item is .Prepared { .. } {
             if move item is .Prepared { host, url, rgba } {
                 if host == d.host && url != d.art { d.prepared = .Some((move url, move rgba)) }
@@ -453,12 +455,12 @@ priv fn obey_all(mut d: Desk, orders: std.sync.Channel<Order>, out: std.sync.Cha
             continue
         }
         if !batch.is_empty() {
-            if item is .Volume { .. } && batch[0] is .Volume { .. } { continue }
-            if item is .Seek { .. } && batch[0] is .Seek { .. } { continue }
-            if item is .RoomVolume { member_host: a, .. } && batch[0] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
-            if item is .Extra { extra: .SubLevel, .. } && batch[0] is .Extra { extra: .SubLevel, .. } { continue }
-            if item is .Bass { .. } && batch[0] is .Bass { .. } { continue }
-            if item is .Treble { .. } && batch[0] is .Treble { .. } { continue }
+            if item is .Volume { .. } && batch[batch.len() - 1] is .Volume { .. } { continue }
+            if item is .Seek { .. } && batch[batch.len() - 1] is .Seek { .. } { continue }
+            if item is .RoomVolume { member_host: a, .. } && batch[batch.len() - 1] is .RoomVolume { member_host: b, .. } { if a == b { continue } }
+            if item is .Extra { extra: .SubLevel, .. } && batch[batch.len() - 1] is .Extra { extra: .SubLevel, .. } { continue }
+            if item is .Bass { .. } && batch[batch.len() - 1] is .Bass { .. } { continue }
+            if item is .Treble { .. } && batch[batch.len() - 1] is .Treble { .. } { continue }
         }
         if item is .Quit { drop_copy(mut d); return (false, false) }
         // Nobody is at the controls when the queue is kept going.
@@ -549,7 +551,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             list(mut d, out)
         }
         .Tail { host } => {
-            let tail = bloodson.endless.read(host) catch { _ => bloodson.endless.Tail { host: host.clone() } }
+            let tail = bloodson.endless.read(host) ?? bloodson.endless.Tail { host: host.clone() }
             tell(out, .Tail { tail })
         }
         .Extend { fill } => {
@@ -586,7 +588,7 @@ priv fn obey(mut d: Desk, out: std.sync.Channel<News>, o: Order) needs { http.Cl
             list(mut d, out)
             if !r? { tell(out, .Trouble { text: "The playlist was changed somewhere else. Here is the newest one.", order: .None }) }
         }
-        .RenameList { id, was, name } => { bloodson.control.rename_list(h, id, was, name)?; lists(d, out)?; list(mut d, out) }
+        .RenameList { id, was, name } => { bloodson.control.rename_list(h, id, bloodson.control.Retitle { was: was.clone(), name: name.clone() })?; lists(d, out)?; list(mut d, out) }
         .Drop { id } => {
             bloodson.control.drop_playlist(h, id)?
             if id.starts_with("FV:") { favorites(d, out)? } else { lists(d, out)? }
@@ -645,7 +647,7 @@ fn lists(d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wak
 
 /// The entry with the address of its sound. Nothing when its service gives none, which the window is told.
 priv fn sounded(mut d: Desk, out: std.sync.Channel<News>, item: bloodson.model.Item) -> Option<bloodson.model.Item> needs { bloodson.wake.WakeSys, http.Client } {
-    if d.services.is_empty() && (item.uri.starts_with("open-service:") || item.meta.contains("-0-Token")) { d.services = bloodson.services.list(d.host) catch { _ => [] } }
+    if d.services.is_empty() && (item.uri.starts_with("open-service:") || item.meta.contains("-0-Token")) { d.services = bloodson.services.list(d.host) ?? [] }
     let .Some((id, _, _)) = bloodson.services.opened(item.uri) else { return .Some(item.clone()) }
     let name = "The service"
     for x in d.services { if x.id == id { name = x.name.clone() } }
@@ -669,7 +671,7 @@ priv fn unknown(d: Desk, out: std.sync.Channel<News>, item: bloodson.model.Item,
 priv fn beat(mut d: Desk, now_ns: u64) -> (bool, bool) needs { http.Client } {
     let dt_s = if d.pulse_at_ns > 0 && now_ns > d.pulse_at_ns { (now_ns - d.pulse_at_ns) / 1_000_000_000 } else { 0 }
     let check_vol = d.pulse_at_ns == 0 || d.brisk > 0 || d.vol_at_ns == 0 || now_ns - d.vol_at_ns >= VOL_CALM_NS
-    let p = bloodson.player.pulse_step(d.host, d.pulse, dt_s, check_vol) catch { _ => return (false, false) }
+    let .Ok(p) = try bloodson.player.pulse_step(d.host, d.pulse, dt_s, check_vol) else { return (false, false) }
     if check_vol { d.vol_at_ns = now_ns }
     let vol_changed = d.pulse_at_ns > 0 && p.volume != d.pulse.volume
     let seek_jumped = if d.pulse_at_ns > 0 && p.state == "PLAYING" && d.pulse.state == "PLAYING" {
@@ -686,7 +688,7 @@ priv fn beat(mut d: Desk, now_ns: u64) -> (bool, bool) needs { http.Client } {
 /// Reads the queue again when somebody changed it.
 priv fn follow(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
     if d.list != "Q:0" { return }
-    let v = bloodson.player.queue_version(d.host) catch { _ => return }
+    let .Ok(v) = try bloodson.player.queue_version(d.host) else { return }
     if v != d.version { list(mut d, out) }
 }
 
@@ -705,8 +707,12 @@ priv fn levels(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bl
     let alone = d.members.len() == 1 && d.pulse_at_ns > 0 && !d.sub_confirmed
     let alone_muted: Option<bool> = if alone { if d.last_now is .Some(n) { .Some(n.muted) } else { .None } } else { .None }
     for m in d.members {
-        let volume = if alone { d.pulse.volume } else { bloodson.player.room_volume(m.host) catch { _ => continue } }
-        let muted = if alone_muted is .Some(v) { v } else { bloodson.player.room_muted(m.host) catch { _ => false } }
+        let volume = d.pulse.volume
+        if !alone {
+            let .Ok(read) = try bloodson.player.room_volume(m.host) else { continue }
+            volume = read
+        }
+        let muted = if alone_muted is .Some(v) { v } else { bloodson.player.room_muted(m.host) ?? false }
         all.push(Level { uuid: m.uuid.clone(), volume, muted })
     }
     if all.len() == 0 { return }
@@ -799,12 +805,12 @@ priv fn apply_groups(mut d: Desk, out: std.sync.Channel<News>, move gs: Vec<bloo
 }
 
 priv fn rooms(mut d: Desk, out: std.sync.Channel<News>) needs { http.Client, bloodson.wake.WakeSys } {
-    let gs = bloodson.player.groups(d.seed) catch { _ => {
+    let .Ok(gs) = try bloodson.player.groups(d.seed) else {
         d.failures += 1
         // The player used as the entry point may be gone; search again after three misses.
         if d.failures >= 3 { d.seed = ""; d.failures = 0 }
         return
-    } }
+    }
     apply_groups(mut d, out, move gs)
 }
 
@@ -824,7 +830,7 @@ priv fn now_changed(prev: bloodson.player.Now, prev_ns: u64, cur: bloodson.playe
 }
 
 priv fn refresh(mut d: Desk, out: std.sync.Channel<News>, force: bool) needs { http.Client, bloodson.pic.PicSys, bloodson.wake.WakeSys, std.sys.Fs } {
-    let n = bloodson.player.now(d.host) catch { _ => return }
+    let .Ok(n) = try bloodson.player.now(d.host) else { return }
     let now_ns = std.perf.now_ns()
     let url = bloodson.model.art_url(d.host, n.track.art)
     let send = force || match d.last_now {

@@ -142,8 +142,10 @@ priv fn show_cover(mut r: ui.app.Runner<Win, bloodson.app.Msg>, mut s: bloodson.
     let fresh = ui.ImageId.none()
     let old: Vec<ui.ImageId> = []
     let most = if s.leaf().is_some() { KEPT_PAGE } else { KEPT }
-    while s.thumbs.len() >= most {
-        let gone = s.thumbs.remove(0) catch { _ => return }
+    let many = if s.thumbs.len() >= most { s.thumbs.len() - most + 1 } else { 0 }
+    let out = s.thumbs[0..many].to_vec()
+    s.thumbs = s.thumbs[many..s.thumbs.len()].to_vec()
+    for gone in out {
         old.push(gone.image)
         forget(mut s, gone.image)
         let _ = s.thumb_map.remove(gone.url)

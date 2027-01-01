@@ -2,7 +2,7 @@ namespace bloodson.app
 
 priv fn deliver(mut s: State) {
     assert s.outbox.len() == 1
-    let order = s.outbox.pop() catch { _ => return }
+    let order = s.outbox.pop() catch { std.NotFound {} => return }
     bloodson.demo.obey(mut s, order)
 }
 
@@ -11,8 +11,8 @@ test "selection removal works downwards and one undo restores both lists" {
         let s = bloodson.demo.state(page)
         let before = s.items.clone()
         update(mut s, .Pick(1))
-        update(mut s, .Extend(4, true, false))
-        update(mut s, .Extend(2, false, true))
+        update(mut s, .Extend(4, Reach { range: true }))
+        update(mut s, .Extend(2, Reach { add: true }))
         update(mut s, .RemovePicked)
         let .Batch { steps, .. } = s.outbox[0] else { assert false; return }
         assert steps.len() == 3 && steps[0] is .Remove(4, _) && steps[1] is .Remove(3, _) && steps[2] is .Remove(1, _)
@@ -30,7 +30,7 @@ test "selection moves preserve order and undo even above the first picked row" {
             let s = bloodson.demo.state(page)
             let before = s.items.clone()
             update(mut s, .Pick(1))
-            update(mut s, .Extend(3, false, true))
+            update(mut s, .Extend(3, Reach { add: true }))
             update(mut s, .MoveRow(1, if up { 0 } else { 4 }))
             deliver(mut s)
             let at: u64 = if up { 0 } else { 3 }

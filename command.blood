@@ -24,8 +24,8 @@ pub fn read(text: str) -> Wish {
         if number is .Some(n) {
             if n <= 100 && (words.len() == 1 || words[0] != "sleep") {
                 out.level = .Some(n)
-                let _ = words.pop() catch { _ => return out }
-                if words.len() > 0 && (words[words.len() - 1] == "at" || words[words.len() - 1] == "volume" || words[words.len() - 1] == "to") { let _ = words.pop() catch { _ => return out } }
+                let _ = words.pop() catch { std.NotFound {} => return out }
+                if words.len() > 0 && (words[words.len() - 1] == "at" || words[words.len() - 1] == "volume" || words[words.len() - 1] == "to") { let _ = words.pop() catch { std.NotFound {} => return out } }
             }
         }
     }
@@ -82,7 +82,7 @@ pub fn rows(s: bloodson.app.State, text: str) -> Vec<Row> {
             if hit("shuffle", what) { out.push(row("shuffle", if s.now.mode.shuffle { "Turn shuffle off" } else { "Shuffle" }, "Player", [.Shuffle, .ClosePanel])) }
             if hit("mute unmute", what) { out.push(row("speaker.slash.fill", if s.now.muted { "Unmute" } else { "Mute" }, "Player", [.Mute, .ClosePanel])) }
             if what.starts_with("sleep") {
-                let n = std.num.parse_u64(what.replace("sleep", "").trim()) catch { _ => 30 }
+                let n = std.num.parse_u64(what.replace("sleep", "").trim()) ?? 30
                 if n > 0 && n <= 720 { out.push(row("moon.zzz.fill", "Stop the music after $n minutes", "Sleep timer", [.SleepAfter(n), .ClosePanel])) }
             }
         }
