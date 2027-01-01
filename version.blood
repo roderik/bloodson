@@ -1,7 +1,7 @@
 namespace bloodson.version
 
 /// The released version. A release tag must match it, and so must `package.blood`.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 /// Number of the nightly build, 0 in a release. The CI workflow fills it in.
 pub const BUILD: u64 = 0
 
