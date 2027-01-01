@@ -110,3 +110,10 @@ If you cannot fix it, open the issue anyway with parts 1, 2, 4, 5 and 6, and sta
 A security problem goes through a [private advisory on GitHub](https://github.com/roderik/bloodson/security/advisories/new), not an issue.
 
 By opening an issue with a patch you license that patch under the project's [MIT license](LICENSE).
+
+## Releases (the maintainer's agent)
+
+1. Set the version in `version.blood` and `package.blood`, run `blood check`, `blood lint` and `blood test`, and push to `main`.
+2. Push the tag `vX.Y.Z`. GitHub builds, signs, notarizes and publishes it, and updates the Homebrew cask.
+3. Write the release notes on GitHub.
+4. Run `scripts/release-to-source.sh vX.Y.Z`, which copies the release to source.tanstack.com. Nothing does this by itself.
